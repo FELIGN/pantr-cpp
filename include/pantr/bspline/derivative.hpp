@@ -92,6 +92,82 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
   }
 }
 
+/// A hodograph's knots and control points with every knot copy past `degree + 1` dropped, each with
+/// its basis function.
+///
+/// The hodograph of a run of `p + 1` equal knots (a `C^-1` knot of the original, or an end class
+/// followed by an external knot) is a run of `p + 1` at degree `p - 1`, more than a space accepts
+/// (`check_no_class_exceeds_degree_plus_one`). In a class of `m > degree + 1` knots starting at
+/// index `a`, the functions `a .. a + m - degree - 2` have all their `degree + 2` knots in the
+/// class, so they are identically zero once the class is snapped onto one value, which the space
+/// built from the result does; each other function keeps its knots, since it reaches at most
+/// `degree + 1` copies of the class and that many remain. Dropping those functions and as many
+/// copies therefore leaves the spline unchanged. Their control points are the masked zeros of
+/// `derivative_ctrl_1d` wherever the class's knots are equal, as they are after snapping.
+///
+/// The copies dropped are taken after a class's first one and before its last, so the vector's
+/// first and last knots, and with them its tolerance (`knot_tolerance`), stay what the space built
+/// from it computes; the classes are grouped at that tolerance, as the space groups them. Degree 0
+/// is not limited, as the space does not limit it.
+///
+/// Args:
+///     knots (std::span<const T>): The hodograph's knot vector.
+///     degree (int): The hodograph's degree, `>= 0`.
+///     ctrl (NdArray<T>): Its control points, extents `(knots.size() - degree - 1, cols)`.
+///
+/// Returns:
+///     std::pair<std::vector<T>, NdArray<T>>: The knots and control points, unchanged where no
+///     class exceeds `degree + 1`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::pair<std::vector<T>, NdArray<T>> drop_excess_copies(std::span<const T> knots,
+                                                                       int degree,
+                                                                       NdArray<T> ctrl) {
+  std::vector<T> out_knots(knots.begin(), knots.end());
+  if (degree == 0) {
+    return {std::move(out_knots), std::move(ctrl)};
+  }
+  const KnotClasses<T> classes = classify_knots<T>(knots, degree, knot_tolerance<T>(knots)).classes;
+  const auto limit = static_cast<std::int64_t>(degree) + 1;
+  std::vector<bool> keep_knot(knots.size(), true);
+  std::vector<bool> keep_row(ctrl.shape()[0], true);
+  std::size_t start = 0;
+  bool any = false;
+  for (const std::int64_t m : classes.multiplicities) {
+    if (m > limit) {
+      const auto excess = static_cast<std::size_t>(m - limit);
+      for (std::size_t j = 0; j < excess; ++j) {
+        keep_knot[start + 1 + j] = false;
+        keep_row[start + j] = false;
+      }
+      any = true;
+    }
+    start += static_cast<std::size_t>(m);
+  }
+  if (!any) {
+    return {std::move(out_knots), std::move(ctrl)};
+  }
+  out_knots.clear();
+  for (std::size_t i = 0; i < knots.size(); ++i) {
+    if (keep_knot[i]) {
+      out_knots.push_back(knots[i]);
+    }
+  }
+  const std::size_t cols = ctrl.shape()[1];
+  const auto kept = static_cast<std::size_t>(std::count(keep_row.begin(), keep_row.end(), true));
+  NdArray<T> out_ctrl({kept, cols}, for_overwrite);
+  std::size_t r = 0;
+  for (std::size_t i = 0; i < keep_row.size(); ++i) {
+    if (keep_row[i]) {
+      std::copy(ctrl.data() + i * cols, ctrl.data() + (i + 1) * cols, out_ctrl.data() + r * cols);
+      ++r;
+    }
+  }
+  return {std::move(out_knots), std::move(out_ctrl)};
+}
+
 }  // namespace detail
 
 /// Compute the partial derivative of a non-rational B-spline.
@@ -100,6 +176,10 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
 /// to the full representation (`full[i] = stored[i mod n_stored]`), the derivative formula is
 /// applied, and the result is trimmed back to the periodic count. The other directions are
 /// unchanged.
+///
+/// The knot vector of `direction` loses its first and last knots, and then, where a knot repeated
+/// `p + 1` times leaves more copies than degree `p - 1` allows, the extra copies with their
+/// identically zero functions (`detail::drop_excess_copies`).
 ///
 /// Args:
 ///     b (const Bspline<T>&): A non-rational B-spline.
@@ -139,16 +219,20 @@ template <StorageFloat T>
         } else {
           deriv = derivative_ctrl_1d<T>(knots, p, flat);
         }
+        auto [kept_knots, kept_deriv] =
+            detail::drop_excess_copies<T>(new_knots, new_degree, std::move(deriv));
+        deriv = std::move(kept_deriv);
         if (periodic) {
           // Trim to the periodic control point count of the derivative's knot vector.
           const auto n_new = static_cast<std::size_t>(
-              num_basis<T>(new_knots, new_degree, true, space.tolerance()));
+              num_basis<T>(std::span<const T>(kept_knots), new_degree, true, space.tolerance()));
           const std::size_t cols = deriv.shape()[1];
           NdArray<T> trimmed({n_new, cols}, for_overwrite);
           std::copy(deriv.data(), deriv.data() + n_new * cols, trimmed.data());
           deriv = std::move(trimmed);
         }
-        return {BsplineSpace1D<T>(new_knots, new_degree, periodic), std::move(deriv)};
+        return {BsplineSpace1D<T>(std::span<const T>(kept_knots), new_degree, periodic),
+                std::move(deriv)};
       });
 }
 
