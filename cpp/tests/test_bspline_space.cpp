@@ -203,6 +203,35 @@ TEST_CASE("space1d: the last knot may repeat degree + 1 times, not more, at posi
   CHECK_NOTHROW(bs::BsplineSpace1D<double>(sp(std::vector<double>{0, 0, 0, 0, 1, 1, 1}), 2));
 }
 
+TEST_CASE("space1d: a class of more than degree + 1 knots is refused wherever it lies") {
+  // Issue #60: a start or interior excess used to construct a space with an identically zero
+  // basis function, which most later operations then refused with differing messages.
+  const auto refused = [](const std::vector<double>& k, const std::string& message) {
+    CAPTURE(message);
+    CHECK_THROWS_WITH_AS(static_cast<void>(bs::BsplineSpace1D<double>(sp(k), 2)), message.c_str(),
+                         pantr::value_error);
+  };
+  refused({0, 0, 0, 0, 0.5, 1, 1, 1},
+          "the knot 0.0 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 "
+          "times.");
+  refused({0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1},
+          "the knot 0.5 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 "
+          "times.");
+  refused({0, 0, 0, 0.5, 1, 1, 1, 1},
+          "the knot 1.0 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 "
+          "times.");
+  // The excess at the domain's end is caught with an external knot after it.
+  refused({0, 0, 0, 0.5, 1, 1, 1, 1, 1.5},
+          "the knot 1.0 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 "
+          "times.");
+  // A float32 knot is named as the float32 value it is.
+  const std::vector<float> k32 = {0, 0, 0, 0.1F, 0.1F, 0.1F, 0.1F, 1, 1, 1};
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<float>(sp(k32), 2)),
+      "the knot 0.1 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 times.",
+      pantr::value_error);
+}
+
 TEST_CASE(
     "space1d: snapping merges a class onto its first knot, and a mesh it collapses is refused") {
   // Tolerance 8 eps 1 = 1.8e-15; the second 0.5 is 6 ulp (6.7e-16) above the first.

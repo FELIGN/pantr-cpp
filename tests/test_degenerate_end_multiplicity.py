@@ -141,3 +141,33 @@ def test_a_vector_that_fails_two_rules_is_told_about_the_interval_first() -> Non
     # shadows it.
     with pytest.raises(ValueError, match="spans no interval"):
         BsplineSpace1D(np.zeros(8), 2)
+
+
+_CEILING = "a knot may repeat at most degree + 1 = 3 times."
+
+
+@pytest.mark.parametrize(
+    ("knots", "message"),
+    [
+        ([0, 0, 0, 0, 0.5, 1, 1, 1], "the knot 0.0 repeats 4 times at degree 2: "),
+        ([0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1], "the knot 0.5 repeats 4 times at degree 2: "),
+        ([0, 0, 0, 0.5, 1, 1, 1, 1], "the knot 1.0 repeats 4 times at degree 2: "),
+        ([0, 0, 0, 0.5, 1, 1, 1, 1, 1.5], "the knot 1.0 repeats 4 times at degree 2: "),
+    ],
+    ids=["start", "interior", "end", "end-with-external-knot"],
+)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_an_excess_class_is_refused_with_one_message_wherever_it_lies(
+    knots: list[float], message: str, dtype: type[Any]
+) -> None:
+    # Issue #60: a start or interior excess used to construct a space with an
+    # identically zero basis function, which most later operations then refused, each
+    # with its own message. All four positions now get the same one, at construction.
+    with pytest.raises(ValueError, match="^" + re.escape(message + _CEILING) + "$"):
+        BsplineSpace1D(np.array(knots, dtype=dtype), 2)
+
+
+def test_a_float32_excess_is_named_as_the_float32_knot() -> None:
+    knots = np.array([0, 0, 0, 0.1, 0.1, 0.1, 0.1, 1, 1, 1], dtype=np.float32)
+    with pytest.raises(ValueError, match="^the knot 0\\.1 repeats 4 times at degree 2: "):
+        BsplineSpace1D(knots, 2)
