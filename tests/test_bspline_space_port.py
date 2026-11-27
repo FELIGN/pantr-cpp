@@ -59,13 +59,6 @@ _EMPTY_FIRST_SPAN = [-1, 0, 0, 0, 1, 1, 1]
 """Degree 2, the start repeated ``p + 1`` times after an external knot: the span just left of 0
 is empty, as a start repeated ``p + 2`` times (now refused) made it."""
 
-_CLAMPED = [0, 0, 0, 1, 1, 1]
-"""Degree 2, both ends repeated ``p + 1`` times: the Bernstein basis on [0, 1]."""
-
-_TWO_SPANS = [0, 0, 0, 1, 2, 2, 2]
-"""Degree 2 with two spans, so that ``_FAR_POINT`` divides by zero. Observed, not derived: on the
-single span of ``_CLAMPED`` the same point does not raise."""
-
 _BAND_POINT = -1e-17
 """Left of 0 by far less than the knot tolerance (8 eps), so inside the band validation admits."""
 
@@ -95,7 +88,7 @@ def test_a_zero_divisor_raises_at_every_batch_size(n: int, position: str, dtype:
     Catches: the status of the C++ kernel lost on the pool path (a chunk's failure not reaching
     the caller), or reported only for small batches, as the previous release did.
     """
-    space = BsplineSpace1D(np.array(_TWO_SPANS, dtype=dtype), 2)
+    space = BsplineSpace1D(np.array(_EMPTY_FIRST_SPAN, dtype=dtype), 2)
     at = {"first": 0, "middle": n // 2, "last": n - 1}[position]
     pts = _batch(n, dtype, at, _FAR_POINT)
 
@@ -150,14 +143,15 @@ def test_order_zero_at_the_band_point_is_the_basis_at_the_start(n: int) -> None:
 def test_the_same_space_without_the_offending_point_is_the_bernstein_basis(
     n: int, dtype: type
 ) -> None:
-    """Control: in-domain points on this space give the quadratic Bernstein basis, first index 0.
+    """Control: in-domain points on this space give the quadratic Bernstein basis, first index 1.
 
-    On [0, 1] the three functions are the Bernstein polynomials ((1-x)^2, 2x(1-x), x^2) and their
-    derivatives (-2(1-x), 2-4x, 2x), (2, -4, 2) and 0. Tolerances: the values 16 eps (8 p eps), the
+    The first function lies wholly before the domain, so on [0, 1] the other three are the
+    Bernstein polynomials ((1-x)^2, 2x(1-x), x^2) and their derivatives (-2(1-x), 2-4x, 2x),
+    (2, -4, 2) and 0. Tolerances: the values 16 eps (8 p eps), the
     first derivative row 16 (p + 1) eps (2p)^1 and the second 16 (p + 1) eps (2p)^2 with unit knot
     gaps.
     """
-    space = BsplineSpace1D(np.array(_CLAMPED, dtype=dtype), 2)
+    space = BsplineSpace1D(np.array(_EMPTY_FIRST_SPAN, dtype=dtype), 2)
     x = _batch(n, dtype, None)
     xd = x.astype(np.float64)
     want = np.empty((n, 4, 3))
@@ -170,7 +164,7 @@ def test_the_same_space_without_the_offending_point_is_the_bernstein_basis(
 
     values, first = space.tabulate_basis_derivatives(x, 3)
 
-    assert np.all(first == 0)
+    assert np.all(first == 1)
     assert np.all(np.abs(values.astype(np.float64) - want) <= tol)
 
 

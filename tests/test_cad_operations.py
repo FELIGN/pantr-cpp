@@ -208,9 +208,14 @@ class TestRuled:
     @pytest.mark.parametrize(
         ("u_knots", "nu", "shapes"),
         [
+            (
+                [-1.0, 0.0, 0.0, 1.0, 1.0],
+                3,
+                r"\(3, 2\) and \(2, 3\)",
+            ),  # a function before the start
             ([-1.0, 0.0, 0.0, 1.0, 1.0, 2.0], 4, r"\(4, 2\) and \(2, 4\)"),  # knots off the domain
         ],
-        ids=["knots-outside-the-domain"],
+        ids=["function-before-the-start", "knots-outside-the-domain"],
     )
     def test_ruled_refuses_nets_of_one_size_and_different_shapes(
         self, u_knots: list[float], nu: int, shapes: str

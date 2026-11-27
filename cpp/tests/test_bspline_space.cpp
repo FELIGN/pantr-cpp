@@ -74,6 +74,18 @@ TEST_CASE("space1d: derived state of a table of spaces, worked out by hand") {
       {"interior double knot", {0, 0, 0, 1, 1, 2, 2, 2}, 2, 5, 2, {0, 2}, true, true, false, 0, 2},
       {"degree 0", {0, 1, 3}, 0, 2, 2, {0, 1}, true, true, false, 0, 3},
       {"degree 0, one cell", {0, 1}, 0, 1, 1, {0}, true, true, true, 0, 1},
+      // The start class continues past knots[degree]: the first interval's first function is 1.
+      {"empty first span after an external knot",
+       {-1, 0, 0, 0, 1, 1, 1},
+       2,
+       4,
+       1,
+       {1},
+       false,
+       true,
+       false,
+       0,
+       1},
   };
   for (const Row& r : rows) {
     CAPTURE(std::string(r.name));
@@ -238,6 +250,19 @@ TEST_CASE("space1d: a class of more than degree + 1 knots is refused wherever it
   CHECK_THROWS_WITH_AS(
       static_cast<void>(bs::BsplineSpace1D<float>(sp(k32), 2)),
       "the knot 0.1 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 times.",
+      pantr::value_error);
+}
+
+TEST_CASE("space1d: a class among the external knots and a periodic interior class are refused") {
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(
+          bs::BsplineSpace1D<double>(sp(std::vector<double>{-1, -1, -1, -1, 0, 1, 2, 3, 4, 5}), 2)),
+      "the knot -1.0 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 times.",
+      pantr::value_error);
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<double>(
+          sp(std::vector<double>{-0.5, -0.2, 0, 0.5, 0.5, 0.5, 0.5, 0.8, 1, 1.5, 1.5}), 2, true)),
+      "the knot 0.5 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 times.",
       pantr::value_error);
 }
 

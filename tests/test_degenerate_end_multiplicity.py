@@ -31,7 +31,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from pantr.bspline import BsplineSpace1D
+from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D
 
 _TOO_MANY = re.compile(r"repeats \d+ times at degree \d+: a knot may repeat at most degree \+ 1")
 """Match the refusal without pinning the whole message."""
@@ -149,3 +149,32 @@ def test_a_float32_excess_is_named_as_the_float32_knot() -> None:
     knots = np.array([0, 0, 0, 0.1, 0.1, 0.1, 0.1, 1, 1, 1], dtype=np.float32)
     with pytest.raises(ValueError, match="^the knot 0\\.1 repeats 4 times at degree 2: "):
         BsplineSpace1D(knots, 2)
+
+
+@pytest.mark.parametrize(
+    ("knots", "periodic", "message"),
+    [
+        ([-1, -1, -1, -1, 0, 1, 2, 3, 4, 5], False, "the knot -1.0 repeats 4 times at degree 2: "),
+        (
+            [-0.5, -0.2, 0, 0.5, 0.5, 0.5, 0.5, 0.8, 1, 1.5, 1.5],
+            True,
+            "the knot 0.5 repeats 4 times",
+        ),
+    ],
+    ids=["class-wholly-before-the-domain", "periodic-interior"],
+)
+def test_an_excess_outside_the_domain_or_on_a_periodic_space_is_refused(
+    knots: list[float], periodic: bool, message: str
+) -> None:
+    # One rule for every class: one wholly among the external knots, and an interior one
+    # of a periodic space, which the last-knot rule never read.
+    with pytest.raises(ValueError, match="^" + re.escape(message)):
+        BsplineSpace1D(np.array(knots, dtype=np.float64), 2, periodic=periodic)
+
+
+def test_a_degree_1_derivative_keeps_its_degree_0_double_knot() -> None:
+    # The derivative of a degree-1 spline with a double interior knot is degree 0, which is not
+    # limited: the double knot stays, and no copy is dropped.
+    space = BsplineSpace1D(np.array([0.0, 0, 0.5, 0.5, 1, 1]), 1)
+    f = Bspline(BsplineSpace([space]), np.array([[0.0], [1.0], [3.0], [4.0]]))
+    np.testing.assert_array_equal(f.derivative().space.spaces[0].knots, [0.0, 0.5, 0.5, 1.0])

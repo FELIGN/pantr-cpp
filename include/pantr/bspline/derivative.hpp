@@ -3,7 +3,8 @@
 /// refinement of two B-splines in one direction.
 ///
 /// The derivative of a non-rational B-spline of degree `p` in a direction is a B-spline of degree
-/// `p - 1` there, over the knot vector without its first and last knots. A rational B-spline's
+/// `p - 1` there, over the knot vector without its first and last knots and without the copies a
+/// knot holds past what degree `p - 1` allows (`detail::drop_excess_copies`). A rational B-spline's
 /// derivative runs through the quotient rule, which multiplies B-splines and is not part of this
 /// header: `refine_to_common_space_1d` and `derivative_keep_degree_nonrational` are the pieces it
 /// calls.
@@ -116,15 +117,14 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
 ///     ctrl (NdArray<T>): Its control points, extents `(knots.size() - degree - 1, cols)`.
 ///
 /// Returns:
-///     std::pair<std::vector<T>, NdArray<T>>: The knots and control points, unchanged where no
-///     class exceeds `degree + 1`.
+///     KnotsAndCtrl<T>: The knots and control points, unchanged where no class exceeds
+///     `degree + 1`.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
-[[nodiscard]] std::pair<std::vector<T>, NdArray<T>> drop_excess_copies(std::span<const T> knots,
-                                                                       int degree,
-                                                                       NdArray<T> ctrl) {
+[[nodiscard]] KnotsAndCtrl<T> drop_excess_copies(std::span<const T> knots, int degree,
+                                                 NdArray<T> ctrl) {
   std::vector<T> out_knots(knots.begin(), knots.end());
   if (degree == 0) {
     return {std::move(out_knots), std::move(ctrl)};
@@ -219,9 +219,10 @@ template <StorageFloat T>
         } else {
           deriv = derivative_ctrl_1d<T>(knots, p, flat);
         }
-        auto [kept_knots, kept_deriv] =
+        KnotsAndCtrl<T> kept =
             detail::drop_excess_copies<T>(new_knots, new_degree, std::move(deriv));
-        deriv = std::move(kept_deriv);
+        const std::vector<T>& kept_knots = kept.knots;
+        deriv = std::move(kept.ctrl);
         if (periodic) {
           // Trim to the periodic control point count of the derivative's knot vector.
           const auto n_new = static_cast<std::size_t>(
@@ -264,8 +265,8 @@ template <StorageFloat T>
 ///         enough, though: an interior knot of multiplicity `p + 1` (a `C^-1` knot) becomes a run
 ///         of `p + 1` in a hodograph of degree `p - 1`, one more than a knot may repeat, and the
 ///         direction is refused, degree 1 included. A periodic direction is first opened, and
-///         is refused as `to_open_1d` refuses it (a seam with more than `degree + 1` copies, or a
-///         knot distinct from the seam within `tol` of it).
+///         is refused as `to_open_1d` refuses it (a knot distinct from the seam within `tol` of
+///         it).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> derivative_keep_degree_nonrational(const Bspline<T>& b,
                                                             long long direction) {
