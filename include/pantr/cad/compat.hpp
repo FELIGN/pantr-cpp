@@ -337,9 +337,9 @@ void merge_knots(std::vector<bspline::Bspline<T>>& results, const std::vector<st
 /// Make B-splines compatible along the chosen parametric axes.
 ///
 /// Returns new B-splines that share the same degree and number of knots per interior knot class
-/// along the axes and represent the same geometry. The end classes are not matched: an input whose
-/// end class holds more knots than another's (more than `degree + 1`), or that has knots outside
-/// the domain, keeps its extra functions. Three stages, each over the selected axes in the order
+/// along the axes and represent the same geometry. The end classes are not matched: an input that
+/// has knots outside the domain (say one before the start beside `degree + 1` copies of it) keeps
+/// its extra functions. Three stages, each over the selected axes in the order
 /// given:
 ///
 ///  1. Same domain: every knot vector is remapped affinely onto the envelope
@@ -478,8 +478,8 @@ inline void check_narrowed_multiplicity(const bspline::Bspline<float>& b) {
 ///
 /// Raises:
 ///     value_error: As `make_compat`; a value is finite and beyond the range of `float` on the
-///         way down or the cast knots define no space (`astype`'s refusals); or two merged knots
-///         round to one `float` beyond the maximum multiplicity (`check_narrowed_multiplicity`).
+///         way down or the cast knots define no space (`astype`'s refusals, among them two merged
+///         knots rounding to one `float` class of more than `degree + 1`, named by the knot).
 [[nodiscard]] inline std::vector<AnyBspline> make_compat(
     std::span<const AnyBspline> bsplines, const std::optional<std::vector<long long>>& axes) {
   if (bsplines.size() < 2) {

@@ -27,9 +27,9 @@
 /// And a space built with `snap_knots = false` may hold a knot distinct from the bound but within
 /// `tol` of it: identity leaves it a knot of its own, and where a cut would place it inside a piece
 /// beside the clamped end, that end's class under `tol` would have more than `degree + 1` members.
-/// A space refuses that at its last knot; the call refuses it at either cut end, naming the bound
-/// and the knot (`check_piece_end`). An end the cut leaves as the space had it (an open domain end)
-/// is not checked: it is the space's own.
+/// A space refuses that wherever it lies; the call refuses it first, at either cut end, naming the
+/// bound and the knot (`check_piece_end`). An end the cut leaves as the space had it (an open
+/// domain end) is not checked: it is the space's own.
 ///
 /// Two properties are load-bearing.
 ///

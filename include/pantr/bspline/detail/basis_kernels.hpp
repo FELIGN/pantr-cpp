@@ -45,8 +45,8 @@ struct SpanAndFirst {
 /// A point inside the in-domain spans already lies in a non-empty one (`knots[raw] <= pt <
 /// knots[raw + 1]`), so its span, right-continuous at an interior knot, is kept. Outside them the
 /// nearest in-domain span is taken, skipping empty ones: the span next to an end is empty when
-/// `knots[degree] == knots[degree + 1]` (as a start knot repeated more than `degree + 1` times
-/// gives) or `knots[size - degree - 2] == knots[size - degree - 1]` (an end knot repeated
+/// `knots[degree] == knots[degree + 1]` (a start knot repeated `degree + 1` times after an external
+/// knot) or `knots[size - degree - 2] == knots[size - degree - 1]` (an end knot repeated
 /// `degree + 1` times before a trailing knot), and the recurrences return zeros there. The walk
 /// stays in `[degree, max_id]`, which holds a non-empty span since a space has at least one
 /// interval.

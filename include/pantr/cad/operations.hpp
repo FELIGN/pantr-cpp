@@ -281,7 +281,7 @@ template <StorageFloat T>
                       " after promotion (only a second B-spline of width 1 is broadcast).");
   }
   // After `make_compat` the two have one number of knots per interior knot class, but the end
-  // classes are not matched (one holding more than `degree + 1` knots, for example), so the
+  // classes are not matched (one with a knot outside the domain, for example), so the
   // numbers of basis functions can still differ; the stacking below reads one point of the second
   // per point of the first, so a difference would read out of bounds, and the NumPy
   // implementation raised (a broadcast error) there. The result takes the first's knots, which

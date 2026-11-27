@@ -106,7 +106,11 @@
   repeat at most N times", but not when an external knot followed it. An excess anywhere
   else used to build a space with an identically zero basis function, which counted in
   `num_basis`, and which `reverse`, `insert_knots`, `elevate_degree` and most other
-  operations then refused, each with its own message. Degree 0 is still not limited.
+  operations then refused, each with its own message. Degree 0 is still not limited. A
+  pickled space of a previous release holding such a class no longer loads. For a spline with
+  a knot repeated `degree + 1` times (a `C^-1` knot, or an end class followed by an external
+  knot), `Bspline.derivative` now drops one copy of it with its identically zero basis
+  function, so the derivative has one control point fewer; its values are unchanged.
 - **`Bspline.elevate_degree` refuses a direction that is not clamped** (a run of
   `degree + 1` equal knots at each end) unless it is periodic, which is converted to open
   form first. It used to fail on a coefficient count or return a different function.

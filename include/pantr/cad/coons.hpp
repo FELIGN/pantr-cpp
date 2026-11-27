@@ -118,8 +118,8 @@ template <StorageFloat T>
 /// Raises:
 ///     value_error: The terms' control nets have different shapes. `make_compat` matches the
 ///         interior knot classes only, so an end class holding more knots in one term than in
-///         another (more than `degree + 1`, for example) leaves different numbers (the case
-///         `create_ruled` refuses too); the reference implementation raised a NumPy broadcast
+///         another (one with a knot outside the domain, for example) leaves different numbers (the
+///         case `create_ruled` refuses too); the reference implementation raised a NumPy broadcast
 ///         error there.
 template <StorageFloat T>
 [[nodiscard]] bspline::Bspline<T> combine_terms(const std::vector<bspline::Bspline<T>>& terms,

@@ -88,10 +88,9 @@ template <StorageFloat T>
 ///
 /// And no knot may repeat more than `degree + 1` times. The walk takes `degree - multiplicity` as
 /// the number of Bézier segments' worth of control points to carry over, so a run of
-/// `degree + 2` or more (a space accepts one: the basis function over the empty interval is
-/// zero) makes that number less than -1, and the source then wrote below its working arrays. A
-/// derivative whose original has a `C^-1` knot (multiplicity `degree + 1`) hands the kernel such a
-/// run, at degree `degree - 1`.
+/// `degree + 2` or more (a raw vector only: a space refuses one) makes that number less than -1,
+/// and the source then wrote below its working arrays. A derivative whose original has a `C^-1`
+/// knot (multiplicity `degree + 1`) hands the kernel such a run, at degree `degree - 1`.
 ///
 /// Args:
 ///     knots (std::span<const T>): The knot vector about to be handed to a kernel.
@@ -873,10 +872,9 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: Invalid decrements (the number does not match the dimension; one is negative;
-///         none is positive; one exceeds the degree); a direction to be reduced repeats a knot
-///         more than `degree + 1` times; one is not periodic and its knot vector is not clamped;
-///         one is periodic and `to_open_1d` refuses it (a seam with more than `degree + 1` copies,
-///         or a knot distinct from the seam within `tol` of it); or a rational result has a control
+///         none is positive; one exceeds the degree); one is not periodic and its knot vector is
+///         not clamped; one is periodic and `to_open_1d` refuses it (a knot distinct from the seam
+///         within `tol` of it); or a rational result has a control
 ///         weight that is not strictly positive.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> reduce_degree(const Bspline<T>& b, std::span<const long long> decrements) {

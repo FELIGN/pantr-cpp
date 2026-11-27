@@ -537,8 +537,9 @@ template <StorageFloat T>
     shape_h[d] = off_h[d].back() + static_cast<std::size_t>(deg_h[d]) + 1;
     n_elem[d] = meshes[d].breakpoints.size() + 1;
   }
-  // Zero-initialized: a breakpoint class above `deg_h + 1` puts a gap between two elements that
-  // no element writes.
+  // Zero-initialized: a breakpoint class above `deg_h + 1` would put a gap between two elements
+  // that no element writes. Operands whose classes hold at most `degree + 1` knots (every space)
+  // give at most `deg_h + 1`, so no space reaches it; it is kept as a guard.
   NdArray<T> ctrl_h(shape_h);
   std::vector<std::size_t> pf(dim + 1, cp);
   std::vector<std::size_t> pg(dim + 1, cp);

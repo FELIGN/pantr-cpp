@@ -619,7 +619,11 @@ class Bspline:
 
         For non-rational B-splines of degree ``p`` in direction ``d``, the
         result has degree ``p - 1`` in direction ``d`` and the same degree in
-        all other directions (or ``p`` when ``keep_degree=True``).
+        all other directions (or ``p`` when ``keep_degree=True``). A knot that
+        repeats ``p + 1`` times in direction ``d`` would repeat one time too many
+        at degree ``p - 1``, so one copy of it is dropped together with its basis
+        function, which is identically zero there: the result has one control
+        point fewer per such knot, and its values are unchanged.
 
         For rational B-splines (NURBS), the quotient rule is applied, producing
         a rational B-spline of degree ``2p`` in direction ``d``. That already
@@ -951,8 +955,6 @@ class Bspline:
             ValueError: If any knot value is not found, is a boundary knot, or is
                 not an interior knot of the domain (a ghost knot of an unclamped
                 knot vector).
-            ValueError: If a knot to remove is repeated more than ``degree + 1``
-                times in the knot vector (a space accepts such a vector).
             TypeError: If ``num`` is not an integer.
         """
         # Periodic splines are not supported.
