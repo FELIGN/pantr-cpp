@@ -97,10 +97,16 @@
   argument still has a name: the constructor could only report that the vector it was
   handed spans no interval, which for the periodic case was not even the reason it
   failed.
-- **A knot vector whose last knot repeats more than `degree + 1` times is refused by
-  `BsplineSpace1D`** at positive degree. It used to build a space whose basis does not sum
-  to 1 at the right endpoint. An excess at the first knot, an interior repeat and degree 0
-  are still accepted.
+- **A knot vector in which any knot repeats more than `degree + 1` times is refused by
+  `BsplineSpace1D`** at positive degree, wherever the knot lies: first, interior, last, or
+  among the external knots of an unclamped vector, and on a periodic space too. The message
+  names the knot and its count ("the knot 0.5 repeats 4 times at degree 2: a knot may repeat
+  at most degree + 1 = 3 times."). An excess at the last knot used to build a space whose
+  basis does not sum to 1 at the right endpoint, and was refused with "the last knot may
+  repeat at most N times", but not when an external knot followed it. An excess anywhere
+  else used to build a space with an identically zero basis function, which counted in
+  `num_basis`, and which `reverse`, `insert_knots`, `elevate_degree` and most other
+  operations then refused, each with its own message. Degree 0 is still not limited.
 - **`Bspline.elevate_degree` refuses a direction that is not clamped** (a run of
   `degree + 1` equal knots at each end) unless it is periodic, which is converted to open
   form first. It used to fail on a coefficient count or return a different function.

@@ -377,4 +377,38 @@ void check_space_has_an_interval(std::span<const T> knots, int degree, long long
       t + " apart.");
 }
 
+/// Refuse a knot class of more than `degree + 1` knots, wherever it lies: before, inside or after
+/// the domain.
+///
+/// At the last knot such a class leaves a basis that does not sum to one at the right end;
+/// anywhere else it adds an identically zero basis function, which counts in the basis and needs a
+/// control point, and which most operations on the space refuse. Degree 0 is not limited: its
+/// recurrence has no denominator, and the zero functions a repeat adds there are accepted.
+///
+/// Args:
+///     classes (const KnotClasses<T>&): The vector's knot classes, all of them.
+///     degree (int): The degree, `>= 0`.
+///
+/// Raises:
+///     value_error: `degree > 0` and a class holds more than `degree + 1` knots; the message names
+///         the class's first knot and its count.
+template <StorageFloat T>
+void check_no_class_exceeds_degree_plus_one(const KnotClasses<T>& classes, int degree) {
+  if (degree == 0) {
+    return;
+  }
+  for (std::size_t c = 0; c < classes.knots.size(); ++c) {
+    const std::int64_t m = classes.multiplicities[c];
+    if (m <= degree + 1LL) {
+      continue;
+    }
+    const std::string knot = std::same_as<T, float>
+                                 ? py_repr_f32(static_cast<float>(classes.knots[c]))
+                                 : py_repr(static_cast<double>(classes.knots[c]));
+    throw value_error("the knot " + knot + " repeats " + std::to_string(m) + " times at degree " +
+                      std::to_string(degree) + ": a knot may repeat at most degree + 1 = " +
+                      std::to_string(degree + 1) + " times.");
+  }
+}
+
 }  // namespace pantr::bspline
