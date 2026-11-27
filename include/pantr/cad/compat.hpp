@@ -338,8 +338,9 @@ void merge_knots(std::vector<bspline::Bspline<T>>& results, const std::vector<st
 ///
 /// Returns new B-splines that share the same degree and number of knots per interior knot class
 /// along the axes and represent the same geometry. The end classes are not matched: an input that
-/// has knots outside the domain (say one before the start beside `degree + 1` copies of it) keeps
-/// its extra functions. Three stages, each over the selected axes in the order given:
+/// has knots outside the domain (say one before the start beside `degree + 1` copies of it), or at
+/// degree 0 an end class of more than `degree + 1` knots, keeps its extra functions. Three stages,
+/// each over the selected axes in the order given:
 ///
 ///  1. Same domain: every knot vector is remapped affinely onto the envelope
 ///     `[min(starts), max(ends)]` (a reparametrization; the control points are unchanged).
@@ -435,7 +436,8 @@ namespace detail {
 /// Two distinct `double` knots of the merged vector can round to one `float`. The previous Python
 /// implementation inserted the merged knots in `float` and refused there, with this message. The
 /// cast (`astype`) now builds each `float` space with the constructor, which at positive degree
-/// refuses such a class first, naming the knot; there this check is not reached.
+/// refuses such a class first, naming the knot; there this check is not reached. At degree 0,
+/// which the constructor does not limit, it is.
 ///
 /// Args:
 ///     b (const bspline::Bspline<float>&): The B-spline cast down.
@@ -479,7 +481,9 @@ inline void check_narrowed_multiplicity(const bspline::Bspline<float>& b) {
 /// Raises:
 ///     value_error: As `make_compat`; a value is finite and beyond the range of `float` on the
 ///         way down or the cast knots define no space (`astype`'s refusals, among them two merged
-///         knots rounding to one `float` class of more than `degree + 1`, named by the knot).
+///         knots rounding to one `float` class of more than `degree + 1` at positive degree, named
+///         by the knot); or, at degree 0, two merged knots round to one `float`
+///         (`check_narrowed_multiplicity`).
 [[nodiscard]] inline std::vector<AnyBspline> make_compat(
     std::span<const AnyBspline> bsplines, const std::optional<std::vector<long long>>& axes) {
   if (bsplines.size() < 2) {

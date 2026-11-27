@@ -722,7 +722,8 @@ class Bspline:
                 runs: without the closing one its segment walk reads past the
                 control points, and without the opening one it returns a different
                 function. A periodic direction is converted to its open form first
-                and is unaffected.
+                and is unaffected, unless the conversion refuses it (see
+                :meth:`to_open_bspline`).
             ValueError: If a knot of a direction to be elevated repeats more than
                 ``degree + 1`` times (a space of degree 0 accepts one; A5.9 cannot
                 walk it).
@@ -1023,6 +1024,9 @@ class Bspline:
                 holds a knot distinct from a domain end (the seam, for a periodic direction),
                 within ``tolerance`` of it and inside the domain, which the result would hold
                 beside its clamped end.
+            ValueError: If a converted direction has more than ``degree + 1`` knots equal to a
+                domain end (only a periodic space of degree 0 holds one: a space of positive degree
+                refuses such a class).
         """
         return self._from_result(self._h.to_open())
 

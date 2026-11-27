@@ -97,19 +97,19 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
 /// its basis function.
 ///
 /// The hodograph of a run of `p + 1` equal knots (a `C^-1` knot of the original, or an end class
-/// beside an external knot) is a run of `p + 1` at degree `p - 1`, more than a space accepts
-/// (`check_no_class_exceeds_degree_plus_one`). In a class of `m > degree + 1` knots starting at
-/// index `a`, the functions `a .. a + m - degree - 2` have all their `degree + 2` knots in the
-/// class, so they are identically zero once the class is snapped onto one value, which the space
-/// built from the result does; each other function keeps its knots, since it reaches at most
-/// `degree + 1` copies of the class and that many remain. Dropping those functions and as many
-/// copies therefore leaves the spline unchanged, whatever their control points: those are the
-/// masked zeros of `derivative_ctrl_1d` where the original's knots of the class are equal (a
-/// snapped space), and can be large where they are not (`snap_knots = false`).
+/// beside an external knot) is a run of `p + 1` at degree `p - 1`, more than a space accepts at
+/// `p >= 2` (`check_no_class_exceeds_degree_plus_one`; degree 0 is not limited). In a class of
+/// `m > degree + 1` knots starting at index `a`, the functions `a .. a + m - degree - 2` have all
+/// their `degree + 2` knots in the class, so they are identically zero once the class is snapped
+/// onto one value, which the space built from the result does; each other function keeps its knots,
+/// since it reaches at most `degree + 1` copies of the class and that many remain. Dropping those
+/// functions and as many copies therefore leaves the spline unchanged, whatever their control
+/// points: those are the masked zeros of `derivative_ctrl_1d` where the original's knots of the
+/// class are equal (a snapped space), and can be large where they are not (`snap_knots = false`).
 ///
 /// One case is not met: in a space built with `snap_knots = false`, a class whose knots chain
 /// over more than the tolerance can split into two classes once a middle copy is dropped, and the
-/// result then has a sub-tolerance interval inside it that the class did not have.
+/// result then has an interval of a few tolerances inside it that the class did not have.
 ///
 /// The copies dropped are taken after a class's first one and before its last, so the vector's
 /// first and last knots, and with them its tolerance (`knot_tolerance`), stay what the space built

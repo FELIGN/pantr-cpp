@@ -89,9 +89,9 @@ template <StorageFloat T>
 /// And no knot may repeat more than `degree + 1` times. The walk takes `degree - multiplicity` as
 /// the number of Bézier segments' worth of control points to carry over, so a run of
 /// `degree + 2` or more (a raw vector, or a space of degree 0: a space of positive degree refuses
-/// one) makes that number less than -1,
-/// and the source then wrote below its working arrays. A derivative whose original has a `C^-1`
-/// knot (multiplicity `degree + 1`) hands the kernel such a run, at degree `degree - 1`.
+/// one) makes that number less than -1, and the source then wrote below its working arrays. A
+/// derivative whose original has a `C^-1` knot (multiplicity `degree + 1`) hands the kernel such a
+/// run, at degree `degree - 1`.
 ///
 /// Args:
 ///     knots (std::span<const T>): The knot vector about to be handed to a kernel.
@@ -768,8 +768,9 @@ namespace detail {
 ///         (`bincoeff_max_n`, also when `degree + increment` overflows `long long`, which the
 ///         message states as a bound and not as a degree); a direction to be elevated repeats a
 ///         knot more than `degree + 1` times (a space of degree 0 can); one is not periodic and its
-///         knot vector is not clamped; or one is periodic and `to_open_1d` refuses it (a knot
-///         distinct from the seam within `tol` of it).
+///         knot vector is not clamped; or one is periodic and `to_open_1d` refuses it (a seam with
+///         more than `degree + 1` copies, which only a space of degree 0 holds, or a knot distinct
+///         from the seam within `tol` of it).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> elevate_degree(const Bspline<T>& b,
                                         std::span<const long long> increments) {
