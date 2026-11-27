@@ -2682,17 +2682,13 @@ TEST_CASE("QuasiInterpolation: a periodic function is sampled at its own Grevill
 }
 
 TEST_CASE("QuasiInterpolation: a function with no support in the domain is refused") {
-  // A knot of multiplicity degree + 2 inside the domain leaves one function (3) identically zero,
-  // and an extra knot before a domain start of multiplicity degree + 1 leaves one (0) wholly
-  // before the domain; no interval of the domain holds them, so no functional can be built.
+  // An extra knot before a domain start of multiplicity degree + 1 leaves one function (0) wholly
+  // before the domain; no interval of the domain holds it, so no functional can be built. (A knot
+  // of multiplicity degree + 2 inside the domain, which also leaves one identically zero, is
+  // refused by the space itself.)
   // Oracle: the documented refusal, a value_error naming the function, rather than an index error
   // or the row of another function. The spaces are built first, so the check sees the
   // quasi-interpolant's error alone.
-  const bs::BsplineSpace<double> inner =
-      space_of<double>({Dir{clamped(2, {0.5, 0.5, 0.5, 0.5}), 2}});
-  CHECK_THROWS_WITH_AS(static_cast<void>(bs::QuasiInterpolation<double>(inner)),
-                       doctest::Contains("Basis function 3 has no knot interval"),
-                       pantr::value_error);
   const bs::BsplineSpace<double> outer =
       space_of<double>({Dir{{0.0, 1.0, 1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0}, 2}});
   CHECK_THROWS_WITH_AS(static_cast<void>(bs::QuasiInterpolation<double>(outer)),

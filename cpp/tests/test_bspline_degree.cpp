@@ -243,11 +243,15 @@ TEST_CASE("degree elevation: refusals and their messages") {
           static_cast<void>(elevate<double>(half_open, {1}));
         }).find("this vector does not close with one.") != std::string::npos);
 
-  // A space accepts a knot that repeats more than degree + 1 times; the kernel cannot walk it.
-  const std::vector<Dir> over = {{{0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1}, 2}};
-  const bs::Bspline<double> too_many = make_spline<double>(over, 1, false, 1U);
-  CHECK(message_of([&] { static_cast<void>(elevate<double>(too_many, {1})); }) ==
-        "Degree elevation in direction 0 cannot walk a knot vector that repeats the knot 0.5 4 "
+  // A space refuses a knot that repeats more than degree + 1 times, so no spline holds one; the
+  // kernel, which takes the knots as a span, still refuses to walk it.
+  const std::vector<double> over = {0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1};
+  const std::vector<double> cp_d(7, 1.0);
+  CHECK(message_of([&] {
+          static_cast<void>(bs::elevate_degree_1d<double>(
+              2, pantr::mdview<const double, 2>(cp_d.data(), 7, 1), sp(over), 1));
+        }) ==
+        "Degree elevation cannot walk a knot vector that repeats the knot 0.5 4 "
         "times at degree 2: a knot may repeat at most degree + 1 = 3 times.");
 
   // The knot is spelled in the storage type: a float32 0.1 reads back as `0.1`, not as the double
@@ -459,12 +463,6 @@ TEST_CASE("degree reduction: refusals and their messages") {
         }) ==
         "Degree reduction cannot walk a knot vector that repeats the knot 0.5 4 times at "
         "degree 2: a knot may repeat at most degree + 1 = 3 times.");
-  // The N-D path refuses it too, naming the direction.
-  const std::vector<Dir> too_many = {{over, 2}};
-  const bs::Bspline<double> over_spline = make_spline<double>(too_many, 1, false, 1U);
-  CHECK(message_of([&] { static_cast<void>(reduce<double>(over_spline, {1})); }) ==
-        "Degree reduction in direction 0 cannot walk a knot vector that repeats the knot 0.5 4 "
-        "times at degree 2: a knot may repeat at most degree + 1 = 3 times.");
 }
 
 TEST_CASE("degree kernels: the clamped-ends test is by bit identity") {
