@@ -274,11 +274,13 @@ class TestSlicePeriodic:
 class TestSliceEndBesideEmptySpans:
     """Slice and boundary at the domain end beside empty or sub-tolerance last spans.
 
-    With ``degree + 2`` or more equal knots ending there, the last in-domain spans are empty and the
-    function that row ``n - degree - 1`` of the control points carries has empty support; in a
-    space built without snapping, a knot closer to the end than the tolerance stays apart from it.
-    Either way the slice must take the last non-empty span with no knot counted as a copy of the
-    end, as ``evaluate`` does. Oracle: ``evaluate`` at the same points, which takes that span.
+    With ``degree + 1`` equal knots ending there before a trailing knot, the last in-domain span is
+    empty and the last function lies outside the domain; in a space built without snapping, a knot
+    closer to the end than the tolerance stays apart from it (the knots of one class, sub-tolerance
+    ones included, number at most ``degree + 1``, so the degree is high enough to hold an empty span
+    beside it). Either way the slice must take the last non-empty span with no knot counted as a
+    copy of the end, as ``evaluate`` does. Oracle: ``evaluate`` at the same points, which takes that
+    span.
     """
 
     # The direction left alone: a clamped quadratic.
@@ -289,8 +291,8 @@ class TestSliceEndBesideEmptySpans:
         ("knots", "degree"),
         [
             ([0, 1, 1], 0),
-            ([0, 0, 1, 2, 2, 2, 3], 1),
-            ([0, 0, 0, 1, 2, 3, 3, 3, 3, 4, 4], 2),
+            ([0, 0, 1, 2, 2, 3], 1),
+            ([0, 0, 0, 1, 2, 3, 3, 3, 4, 4], 2),
         ],
     )
     def test_slice_and_boundary_match_evaluate(self, knots: list[float], degree: int) -> None:
@@ -301,8 +303,8 @@ class TestSliceEndBesideEmptySpans:
         ("knots", "degree", "near"),
         [
             # An empty last span, beside a span shorter than the tolerance.
-            ([0, 0, 1, 2 - 2.2e-15, 2, 2, 3], 1, 3),
-            ([0, 0, 0, 1, 2 - 2.2e-15, 2, 2, 2, 3], 2, 4),
+            ([0, 0, 0, 1, 2 - 2.2e-15, 2, 2, 3, 4], 2, 4),
+            ([0, 0, 0, 0, 1, 2 - 2.2e-15, 2, 2, 2, 3, 4], 3, 5),
             # A last span shorter than the tolerance.
             ([0, 0, 1, 1 + 2.2e-15, 2], 1, 2),
         ],
@@ -353,7 +355,9 @@ class TestSliceStartBesideSubToleranceGap:
 
     A knot closer to the start than the tolerance stays apart from it, and ``evaluate`` takes it as
     a distinct knot: the span at the start is the last knot equal to the start, and only knots equal
-    to it count as copies. The slice must do the same. Oracle: ``evaluate`` at the same points.
+    to it count as copies. The slice must do the same. The start's class, the sub-tolerance knot
+    included, holds at most ``degree + 1`` knots, so a ghost knot precedes the start. Oracle:
+    ``evaluate`` at the same points.
     """
 
     _OTHER = np.array([0, 0, 0, 1 / 3, 2 / 3, 1, 1, 1], dtype=np.float64)
@@ -364,8 +368,8 @@ class TestSliceStartBesideSubToleranceGap:
         [
             # A knot just after the start.
             ([0, 1e-15, 1], 0, False),
-            ([0, 0, 1e-15, 1, 1], 1, False),
-            ([0, 0, 0, 1e-15, 1, 2, 2, 2], 2, False),
+            ([-1, 0, 1e-15, 1, 1], 1, False),
+            ([-1, 0, 0, 1e-15, 1, 2, 2, 2], 2, False),
             # One knot at the start, between a knot just before it and one just after.
             ([-1, -1e-15, 0, 1e-15, 1, 2, 2, 2], 2, True),
         ],
