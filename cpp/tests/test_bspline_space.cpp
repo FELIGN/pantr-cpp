@@ -74,7 +74,6 @@ TEST_CASE("space1d: derived state of a table of spaces, worked out by hand") {
       {"interior double knot", {0, 0, 0, 1, 1, 2, 2, 2}, 2, 5, 2, {0, 2}, true, true, false, 0, 2},
       {"degree 0", {0, 1, 3}, 0, 2, 2, {0, 1}, true, true, false, 0, 3},
       {"degree 0, one cell", {0, 1}, 0, 1, 1, {0}, true, true, true, 0, 1},
-      {"left multiplicity p + 2", {0, 0, 0, 0, 1, 1, 1}, 2, 4, 1, {1}, true, true, false, 0, 1},
   };
   for (const Row& r : rows) {
     CAPTURE(std::string(r.name));
@@ -110,13 +109,15 @@ TEST_CASE("space1d: a periodic space has no first_basis_per_interval and no open
 }
 
 TEST_CASE("space1d: unique knots with multiplicities, all or in the domain") {
-  const std::vector<double> knots = {0, 0, 0, 0, 1, 2, 2};
+  const std::vector<double> knots = {-1, 0, 0, 1, 2, 2};
   const bs::BsplineSpace1D<double> s(sp(knots), 1);
-  // Degree 1: the classes are 0 (x4, the clamped copies included), 1 and 2 (x2).
+  // Degree 1: the classes are -1 (outside the domain [0, 2]), 0 (x2, the clamped copies
+  // included), 1 and 2 (x2).
   const auto all = s.unique_knots_and_multiplicity(false);
-  CHECK(std::vector<double>(all.first.begin(), all.first.end()) == std::vector<double>{0, 1, 2});
+  CHECK(std::vector<double>(all.first.begin(), all.first.end()) ==
+        std::vector<double>{-1, 0, 1, 2});
   CHECK(std::vector<std::int64_t>(all.second.begin(), all.second.end()) ==
-        std::vector<std::int64_t>{4, 1, 2});
+        std::vector<std::int64_t>{1, 2, 1, 2});
   // Periodic cardinal knots -2..6 at degree 2: the domain is 0..4, the classes outside it are not
   // reported with in_domain.
   const auto periodic_knots = bs::cardinal_knots<double>(4, 2);
@@ -182,13 +183,16 @@ TEST_CASE("space1d: a domain of no extent is refused at every degree, type and m
   swallowed({0, 0, 1, 1, 1, 2, 2}, 2);
 }
 
-TEST_CASE("space1d: the last knot may repeat degree + 1 times, not more, at positive degree") {
+TEST_CASE("space1d: an end knot may repeat degree + 1 times, not more, at positive degree") {
   CHECK_THROWS_WITH_AS(static_cast<void>(bs::BsplineSpace1D<double>(
                            sp(std::vector<double>{0, 0, 0, 1, 1, 1, 1}), 2)),
-                       "the last knot may repeat at most 3 times", pantr::value_error);
+                       "the knot 1.0 repeats 4 times at degree 2: a knot may repeat at most degree "
+                       "+ 1 = 3 times.",
+                       pantr::value_error);
   CHECK_THROWS_WITH_AS(
       static_cast<void>(bs::BsplineSpace1D<double>(sp(std::vector<double>{0, 0, 1, 1, 1}), 1)),
-      "the last knot may repeat at most 2 times", pantr::value_error);
+      "the knot 1.0 repeats 3 times at degree 1: a knot may repeat at most degree + 1 = 2 times.",
+      pantr::value_error);
   // A last knot that merges with the one before it (1e-15 is within the tolerance 1.8e-15) counts
   // the merged copies, with or without snapping.
   const std::vector<double> near_last = {0, 0, 0, 1, 1, 1, 1 + 1e-15};
@@ -197,10 +201,15 @@ TEST_CASE("space1d: the last knot may repeat degree + 1 times, not more, at posi
   CHECK_THROWS_AS(static_cast<void>(bs::BsplineSpace1D<double>(sp(near_last), 2, false, false)),
                   pantr::value_error);
   // Exactly degree + 1 is a Bezier piece; degree 0 has no denominator and is not limited; a left
-  // end repeated more is allowed (it adds an empty function).
+  // end repeated more is refused as the right one is (issue #60: it adds an identically zero
+  // function, which later operations refuse).
   CHECK_NOTHROW(bs::BsplineSpace1D<double>(sp(std::vector<double>{0, 0, 0, 1, 1, 1}), 2));
   CHECK_NOTHROW(bs::BsplineSpace1D<double>(sp(std::vector<double>{0, 1, 1, 1}), 0));
-  CHECK_NOTHROW(bs::BsplineSpace1D<double>(sp(std::vector<double>{0, 0, 0, 0, 1, 1, 1}), 2));
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::BsplineSpace1D<double>(
+                           sp(std::vector<double>{0, 0, 0, 0, 1, 1, 1}), 2)),
+                       "the knot 0.0 repeats 4 times at degree 2: a knot may repeat at most degree "
+                       "+ 1 = 3 times.",
+                       pantr::value_error);
 }
 
 TEST_CASE("space1d: a class of more than degree + 1 knots is refused wherever it lies") {
