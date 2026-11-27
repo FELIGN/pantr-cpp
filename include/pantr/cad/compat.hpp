@@ -339,8 +339,7 @@ void merge_knots(std::vector<bspline::Bspline<T>>& results, const std::vector<st
 /// Returns new B-splines that share the same degree and number of knots per interior knot class
 /// along the axes and represent the same geometry. The end classes are not matched: an input that
 /// has knots outside the domain (say one before the start beside `degree + 1` copies of it) keeps
-/// its extra functions. Three stages, each over the selected axes in the order
-/// given:
+/// its extra functions. Three stages, each over the selected axes in the order given:
 ///
 ///  1. Same domain: every knot vector is remapped affinely onto the envelope
 ///     `[min(starts), max(ends)]` (a reparametrization; the control points are unchanged).
@@ -433,9 +432,10 @@ namespace detail {
 /// Refuse a `float` B-spline whose knots, rounded down from `double`, repeat a value more than
 /// `degree + 1` times in some direction.
 ///
-/// Two distinct `double` knots of the merged vector can round to one `float`; the cast space would
-/// then carry a multiplicity no operation of the library accepts afterwards. The previous Python
-/// implementation inserted the merged knots in `float` and refused there, with this message.
+/// Two distinct `double` knots of the merged vector can round to one `float`. The previous Python
+/// implementation inserted the merged knots in `float` and refused there, with this message. The
+/// cast (`astype`) now builds each `float` space with the constructor, which at positive degree
+/// refuses such a class first, naming the knot; there this check is not reached.
 ///
 /// Args:
 ///     b (const bspline::Bspline<float>&): The B-spline cast down.

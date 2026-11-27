@@ -619,9 +619,9 @@ class Bspline:
 
         For non-rational B-splines of degree ``p`` in direction ``d``, the
         result has degree ``p - 1`` in direction ``d`` and the same degree in
-        all other directions (or ``p`` when ``keep_degree=True``). A knot that
-        repeats ``p + 1`` times in direction ``d`` would repeat one time too many
-        at degree ``p - 1``, so one copy of it is dropped together with its basis
+        all other directions (or ``p`` when ``keep_degree=True``). For ``p >= 2``,
+        a knot that repeats ``p + 1`` times in direction ``d`` would repeat one
+        time too many at degree ``p - 1``, so one copy of it is dropped together with its basis
         function, which is identically zero there: the result has one control
         point fewer per such knot, and its values are unchanged.
 
@@ -724,7 +724,8 @@ class Bspline:
                 function. A periodic direction is converted to its open form first
                 and is unaffected.
             ValueError: If a knot of a direction to be elevated repeats more than
-                ``degree + 1`` times (a space accepts one; A5.9 cannot walk it).
+                ``degree + 1`` times (a space of degree 0 accepts one; A5.9 cannot
+                walk it).
 
         References:
             Degree elevation of spline curves :cite:p:`piegl1997nurbs`.
@@ -794,8 +795,7 @@ class Bspline:
             ValueError: If the object is rational and the reduction drives a
                 control weight to zero or below.
             ValueError: If a direction to be reduced is not periodic and its knot
-                vector is not clamped, or a knot of it repeats more than
-                ``degree + 1`` times.
+                vector is not clamped.
         """
         if isinstance(degree_decrements, int):
             decrements = (degree_decrements,) * self.dim
@@ -955,6 +955,8 @@ class Bspline:
             ValueError: If any knot value is not found, is a boundary knot, or is
                 not an interior knot of the domain (a ghost knot of an unclamped
                 knot vector).
+            ValueError: If a knot to remove is repeated more than ``degree + 1``
+                times in the knot vector (a space of degree 0 accepts such a vector).
             TypeError: If ``num`` is not an integer.
         """
         # Periodic splines are not supported.
@@ -1021,8 +1023,6 @@ class Bspline:
                 holds a knot distinct from a domain end (the seam, for a periodic direction),
                 within ``tolerance`` of it and inside the domain, which the result would hold
                 beside its clamped end.
-            ValueError: If a converted direction has more than ``degree + 1`` knots equal to a
-                domain end.
         """
         return self._from_result(self._h.to_open())
 

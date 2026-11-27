@@ -207,8 +207,8 @@ template <StorageFloat T>
 /// first in-domain interval starts at.
 ///
 /// It is `degree` when `knots[degree + 1]` starts another class, and larger when the class holding
-/// `knots[degree]` continues past it (a non-clamped vector with `knots[degree] == knots[degree +
-/// 1]`). The first interval's functions are then
+/// `knots[degree]` continues past it (a non-clamped vector with
+/// `knots[degree] == knots[degree + 1]`). The first interval's functions are then
 /// `index - degree .. index`, as `BsplineSpace1D::first_basis_per_interval` says. Classes are cut
 /// as `classify_knots` cuts them.
 ///

@@ -172,8 +172,8 @@ template <StorageFloat T>
 /// Only a space built with `snap_knots = false` holds such a knot. The piece's end class under
 /// `tol` would have more than `degree + 1` members, which the space built from the piece would
 /// refuse; this refuses it first, naming the bound and the knot, at an end that a cut (`restrict`,
-/// `split`) or the conversion to open form
-/// (`to_open_1d`, at a domain end or the seam of a periodic direction) clamps.
+/// `split`) or the conversion to open form (`to_open_1d`, at a domain end or the seam of a periodic
+/// direction) clamps.
 ///
 /// Args:
 ///     piece (std::span<const T>): The piece's knots, clamped at `end`.

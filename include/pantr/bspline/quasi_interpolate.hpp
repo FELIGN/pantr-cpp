@@ -163,8 +163,8 @@ void llm_weight_row(const BsplineSpace1D<T>& space, std::size_t j, std::span<con
 ///
 /// Raises:
 ///     value_error: A function has no interval of the domain in its support (a function lying
-///         wholly before or after the domain); a local collocation block is
-///         singular (an exactly zero or NaN pivot) or its inverse is not finite.
+///         wholly before or after the domain); a local collocation block is singular (an exactly
+///         zero or NaN pivot) or its inverse is not finite.
 template <StorageFloat T>
 [[nodiscard]] LlmDirection llm_direction(const BsplineSpace1D<T>& space) {
   const auto order = static_cast<std::size_t>(space.degree()) + 1;

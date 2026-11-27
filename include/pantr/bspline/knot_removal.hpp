@@ -841,9 +841,9 @@ template <StorageFloat T>
 /// Raises:
 ///     value_error: `num < 1`; `knot_value` is not found in the knot vector; it is a boundary knot
 ///         of the domain, or not strictly inside it (a ghost knot of an unclamped vector); its knot
-///         is repeated more than `degree + 1` times (a raw vector only, since a space refuses it;
-///         the kernel's scratch rows do not reach it); or the control points do not match the
-///         knots.
+///         is repeated more than `degree + 1` times (a raw vector, or a space of degree 0, since a
+///         space of positive degree refuses it; the kernel's scratch rows do not reach it); or the
+///         control points do not match the knots.
 template <StorageFloat T>
 [[nodiscard]] RemovalResult<T> remove_knot_1d(std::span<const T> knots, int degree,
                                               mdview<const T, 2> ctrl, double knot_value,

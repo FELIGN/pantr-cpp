@@ -85,10 +85,10 @@ template <StorageFloat T>
   // values within a factor of 2 of each other is exact (Sterbenz).
   if (value - u_left <= tol) {
     // The span starting at the last knot equal to `knots[p]` (past `p` when `knots[p + 1]` equals
-    // it too: a non-clamped vector), as
-    // evaluation takes it: `knots[k] == u < knots[k + 1]` (in a Bézier-like space evaluation
-    // keeps this window and weighs it by the Bernstein form). `span_and_first` neither clamps nor
-    // walks here: the space has an interval (`check_space_has_an_interval`), so
+    // it too: a non-clamped vector), as evaluation takes it: `knots[k] == u < knots[k + 1]` (in a
+    // Bézier-like space evaluation keeps this window and weighs it by the Bernstein form).
+    // `span_and_first` neither clamps nor walks here: the space has an interval
+    // (`check_space_has_an_interval`), so
     // `knots[p] < knots[n_basis]` and the last knot equal to `knots[p]` is in `[p, n_basis - 1]`.
     // It is chosen without a tolerance, so a knot within `tol` of the start, which a space built
     // without snapping can hold, starts a span of its own rather than joining the start
@@ -97,8 +97,8 @@ template <StorageFloat T>
   }
   if (u_right - value <= tol) {
     // The last span of non-zero length, as evaluation takes it. Span `n_basis - 1` is empty when
-    // `knots[n_basis - 1] == knots[n_basis]`. The span is chosen
-    // without a tolerance, so `knots[k] < u` and the slice takes no multiplicity there (`at_end`).
+    // `knots[n_basis - 1] == knots[n_basis]`. The span is chosen without a tolerance, so
+    // `knots[k] < u` and the slice takes no multiplicity there (`at_end`).
     return {span_and_first<T, T>(knots, degree, knots[n_basis]).knot_id, u_right, false, true};
   }
   const auto above = std::upper_bound(knots.begin(), knots.end(), value, [](double v, T knot) {
