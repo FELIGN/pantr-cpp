@@ -1036,6 +1036,34 @@ class TestEdgeCases:
         with pytest.raises(ValueError, match="direction"):
             f.derivative(direction=-1)
 
+    @pytest.mark.parametrize(
+        ("knots", "degree", "derivative_knots"),
+        [
+            ([0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1], 2, [0, 0, 0.5, 0.5, 1, 1]),
+            ([0, 0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1, 1], 3, [0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1]),
+            ([0, 0, 0, 0.5, 1, 1, 1, 1.5], 2, [0, 0, 0.5, 1, 1]),
+        ],
+        ids=["interior-p2", "interior-p3", "end-with-external-knot"],
+    )
+    def test_a_knot_of_multiplicity_degree_plus_1_loses_one_copy(
+        self,
+        knots: list[float],
+        degree: int,
+        derivative_knots: list[float],
+    ) -> None:
+        """Issue #60: the hodograph drops the copy a degree ``p - 1`` space cannot hold.
+
+        Its function is identically zero and its control point the masked zero, so the
+        values are those of ``evaluate_derivatives`` on the original, which shares no code
+        with the hodograph. Float64 only, at the file's tolerance; the C++ suite holds both
+        dtypes to a derived bound.
+        """
+        n_basis = len(knots) - degree - 1
+        f = make_bspline_1d(knots, degree, [float((i * 7) % 5 - 2) for i in range(n_basis)])
+        f_prime = _assert_derivative_matches_evaluate(f)
+        np.testing.assert_array_equal(f_prime.space.spaces[0].knots, derivative_knots)
+        assert f_prime.space.spaces[0].num_basis == n_basis - 2
+
     @pytest.mark.parametrize("degree", [1, 2, 3])
     def test_a_c_minus_1_knot_cannot_be_reelevated(self, degree: int) -> None:
         """``keep_degree=True`` on a discontinuous spline is refused, naming the knot.

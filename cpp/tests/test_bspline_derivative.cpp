@@ -148,6 +148,41 @@ TEST_CASE_TEMPLATE("derivative: equals the exact derivative of the exact evaluat
   }
 }
 
+TEST_CASE_TEMPLATE("derivative: a knot of multiplicity degree + 1 loses one copy and its function",
+                   T, double, float) {
+  // Issue #60. The hodograph of a run of `p + 1` equal knots is a run of `p + 1` at degree
+  // `p - 1`, one more than a space accepts. The function over the extra copy is identically zero,
+  // and its control point is the masked zero of the difference quotient, so dropping both leaves
+  // the derivative's values unchanged. Oracle: the exact derivative of the exact evaluation of the
+  // original, as above; the dropped row is read from `derivative_ctrl_1d` directly.
+  struct Over {
+    Dir dir;
+    std::vector<double> knots;  // The derivative's knot vector.
+    std::size_t dropped;        // The row of `derivative_ctrl_1d` that is dropped.
+  };
+  const std::vector<Over> cases = {
+      {{{0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1}, 2}, {0, 0, 0.5, 0.5, 1, 1}, 2},
+      {{{0, 0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1, 1}, 3}, {0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1}, 3},
+      {{{0, 0, 0, 0.5, 1, 1, 1, 1.5}, 2}, {0, 0, 0.5, 1, 1}, 3},
+  };
+  for (const Over& c : cases) {
+    CAPTURE(c.dir.degree);
+    CAPTURE(c.dir.knots.size());
+    const bs::Bspline<T> b =
+        make_spline<T>({c.dir}, 2, false, 61U + static_cast<unsigned>(c.dir.knots.size()));
+    const bs::Bspline<T> d = bs::derivative_nonrational<T>(b, 0);
+    CHECK(d.degrees()[0] == static_cast<std::size_t>(c.dir.degree - 1));
+    CHECK(knots_of<T>(d, 0) == cast_all<T>(c.knots));
+    CHECK(d.shape()[0] == b.shape()[0] - 2);
+    CHECK(derivative_error<T>(b, d, 0) <= gamma_4<T>() * max_control_point<T>(d));
+    const pantr::NdArray<T> rows = bs::derivative_ctrl_1d<T>(
+        b.space().spaces()[0].knots(), c.dir.degree,
+        pantr::mdview<const T, 2>(b.control_points().data(), b.shape()[0], 2));
+    CHECK(rows.data()[c.dropped * 2] == T{0});
+    CHECK(rows.data()[c.dropped * 2 + 1] == T{0});
+  }
+}
+
 TEST_CASE_TEMPLATE("derivative: a periodic direction stays periodic", T, double, float) {
   for (const int degree : {2, 3}) {
     CAPTURE(degree);
