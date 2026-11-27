@@ -372,14 +372,6 @@ class TestBoundKnotsByOneRule:
             b.restrict((0.5, 2.0))
         _assert_clamped_on(b.restrict((2.0, 4.0)), 2.0, 4.0)
 
-    def test_an_open_domain_end_the_cut_keeps_is_not_checked(self) -> None:
-        """An unsnapped start class ``0, 0, 0, 8 eps`` is the space's own, and is kept."""
-        knots = [0, 0, 0, 8 * _EPS64, 1.0, 2.0, 2.0, 2.0]
-        b = _make_squares(knots, 2, np.float64, False)
-        assert b.space.spaces[0].tolerance >= 8 * _EPS64
-        r = b.restrict((0.0, 1.5))
-        np.testing.assert_array_equal(r.space.spaces[0].knots[:4], knots[:4])
-
     def test_bounds_within_the_tolerance_of_each_other_are_refused(self) -> None:
         """A window narrower than the tolerance has no interval under the tolerance it keeps."""
         b = _make_squares([0, 0, 0, 0.5, 1, 1, 1], 2, np.float64, True)

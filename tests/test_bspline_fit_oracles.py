@@ -1177,8 +1177,6 @@ class TestQuasiInterpolateOracles:
     @pytest.mark.parametrize(
         ("knots", "degree", "periodic", "function"),
         [
-            # Quadratic with the interior knot 1/2 four times: function 3 is identically zero.
-            (_knots(2, [0.5, 0.5, 0.5, 0.5]), 2, False, 3),
             # Periodic cubic on [0, 1] whose knots before the domain leave function 1 wholly
             # before it: refused after the cyclic search.
             (

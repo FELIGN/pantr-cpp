@@ -1609,10 +1609,12 @@ class TestBsplineReduceDegreeErrors:
         with pytest.raises(ValueError, match="needs a clamped knot vector"):
             bsp.reduce_degree(1)
 
-    def test_a_knot_repeated_beyond_degree_plus_one_is_refused(self) -> None:
-        """A space accepts a knot of multiplicity ``degree + 2``; the reduction cannot walk it."""
-        bsp = _make_bspline_1d(
-            [0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0], 2, [[float(i)] for i in range(7)]
-        )
+    def test_the_kernel_refuses_a_knot_repeated_beyond_degree_plus_one(self) -> None:
+        """The reduction cannot walk a knot of multiplicity ``degree + 2``.
+
+        A space refuses such a vector at construction, so the kernel is called on the raw arrays.
+        """
+        knots = np.array([0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0])
+        ctrl = np.arange(7, dtype=np.float64).reshape(-1, 1)
         with pytest.raises(ValueError, match="cannot walk a knot vector that repeats the knot 0.5"):
-            bsp.reduce_degree(1)
+            degree_reduce_1d(2, ctrl, knots, 1)

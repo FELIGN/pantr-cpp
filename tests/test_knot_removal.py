@@ -302,34 +302,9 @@ class TestErrors:
         for interior in (3.0, 4.0, 5.0):
             assert spline.remove_knots(interior, tol=1.0e9).space.spaces[0].knots.size == 8
 
-    @pytest.mark.parametrize(("degree", "copies"), [(1, 4), (2, 5), (1, 3), (2, 4)])
-    def test_a_knot_repeated_more_than_degree_plus_one_times_is_refused(
-        self, degree: int, copies: int
-    ) -> None:
-        """A knot of multiplicity above ``degree + 1`` cannot be removed.
-
-        A space accepts such a vector (the basis function over an empty interval is zero).
-        The removal kernel seeds a scratch row that lies below its buffer from multiplicity
-        ``degree + 3``; the previous implementation returned a result there only because a
-        negative index wraps in Numba. The refusal covers the default, an explicit
-        tolerance and an explicit ``num`` alike.
-        """
-        knots = np.concatenate([np.zeros(degree + 1), np.full(copies, 0.5), np.ones(degree + 1)])
-        space = BsplineSpace([BsplineSpace1D(knots, degree)])
-        spline = Bspline(space, np.arange(space.num_total_basis, dtype=np.float64).reshape(-1, 1))
-        match = (
-            rf"Knot removal cannot remove the knot 0\.5, which the knot vector repeats "
-            rf"{copies} times at degree {degree}: a knot may repeat at most "
-            rf"degree \+ 1 = {degree + 1} times\."
-        )
-
-        for kwargs in ({}, {"tol": 1.0e9}, {"num": 1}):
-            with pytest.raises(ValueError, match=match):
-                spline.remove_knots(0.5, **kwargs)
-
     @pytest.mark.parametrize("degree", [1, 2, 3])
     def test_a_knot_repeated_degree_plus_one_times_is_served(self, degree: int) -> None:
-        """The refusal starts above ``degree + 1``: a ``C^-1`` knot is the ordinary case."""
+        """A space refuses a knot past ``degree + 1`` copies; ``degree + 1`` (``C^-1``) is fine."""
         run = np.ones(degree + 1)
         knots = np.concatenate([np.zeros(degree + 1), 0.5 * run, run])
         space = BsplineSpace([BsplineSpace1D(knots, degree)])
