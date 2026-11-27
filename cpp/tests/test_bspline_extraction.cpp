@@ -77,7 +77,9 @@ std::vector<Space1> spaces_1d() {
       {"unclamped cubic, first knot thrice",
        {-0.75, -0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 1.25, 1.5, 1.75},
        3},
-      {"a first class of degree + 2", {0.0, 0.0, 0.0, 0.0, 0.25, 0.75, 1.0, 1.0, 1.0}, 2},
+      {"a first class of degree + 1 after an external knot",
+       {-0.25, 0.0, 0.0, 0.0, 0.25, 0.75, 1.0, 1.0, 1.0},
+       2},
   };
 }
 
