@@ -1079,6 +1079,7 @@ class TestEdgeCases:
         clean = make_bspline_1d(knots, 2, ctrl)
         t = float(clean.space.spaces[0].tolerance)
         dust_knots = np.array([*knots[:5], 0.5 + 0.5 * t, *knots[6:]])
+        assert 0.0 < dust_knots[5] - dust_knots[4] <= t  # a distinct knot, inside the class
         dust = Bspline(
             BsplineSpace([BsplineSpace1D(dust_knots, 2, snap_knots=False)]),
             np.array(ctrl).reshape(-1, 1),

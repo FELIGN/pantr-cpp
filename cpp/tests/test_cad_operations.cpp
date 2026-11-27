@@ -358,8 +358,8 @@ TEST_CASE_TEMPLATE("create_ruled: nets of one size and different shapes are refu
   // `make_compat` matches interior knot classes only, so end classes that differ leave the nets
   // unequal in shape. Nets of (3, 2) and (2, 3) points have one total and used to be paired by
   // flat index, giving a `t = 1` face that is not the second input. Two ways to an unmatched end
-  // class: a zero-support end function (a knot before the start beside `degree + 1` copies of it),
-  // and knots outside the domain at both ends.
+  // class: an end function wholly outside the domain (a knot before the start beside
+  // `degree + 1` copies of it), and knots outside the domain at both ends.
   const auto message = [](const bs::Bspline<T>& a, const bs::Bspline<T>& b) {
     return message_of([&] { static_cast<void>(cad::create_ruled<T>(a, b)); });
   };

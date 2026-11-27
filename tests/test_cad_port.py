@@ -425,6 +425,28 @@ def test_mixed_make_compat_refuses_knots_that_round_to_one_float32() -> None:
         make_compat(a, b)
 
 
+@pytest.mark.parametrize("swap", [False, True])
+def test_mixed_make_compat_at_degree_0_refuses_knots_that_round_to_one_float32(
+    swap: bool,
+) -> None:
+    """At degree 0, which a space does not limit, the narrowing check itself refuses.
+
+    The double knots ``0.5`` and ``0.5 + 1e-9`` round to one float32 value: two copies at
+    degree 0, one more than ``degree + 1``. The float32 space accepts that, so the refusal is
+    the narrowing check's, after the cast.
+    """
+    a = _curve([[0.0], [1.0]], degree=0, knots=[0.0, 0.5, 1.0], dtype=np.float32)
+    b = _curve([[0.0], [1.0], [2.0]], degree=0, knots=[0.0, 0.5, 0.5 + 1e-9, 1.0])
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "Inserting these knots would exceed the maximum multiplicity of 1. Maximum "
+            "multiplicity found: 2."
+        ),
+    ):
+        make_compat(*((b, a) if swap else (a, b)))
+
+
 def test_a_mixed_coons_patch_with_a_knot_rounded_to_float32_is_built() -> None:
     """New in the port: a float32 reading of an interior knot no longer breaks the blend.
 

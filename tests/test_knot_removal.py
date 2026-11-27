@@ -302,9 +302,10 @@ class TestErrors:
         for interior in (3.0, 4.0, 5.0):
             assert spline.remove_knots(interior, tol=1.0e9).space.spaces[0].knots.size == 8
 
+    @pytest.mark.parametrize("copies", [2, 3, 4])
     @pytest.mark.parametrize(("num", "tol"), [(None, None), (None, 1.0e9), (1, None)])
     def test_a_knot_repeated_more_than_degree_plus_one_times_is_refused(
-        self, num: int | None, tol: float | None
+        self, copies: int, num: int | None, tol: float | None
     ) -> None:
         """A knot of multiplicity above ``degree + 1`` cannot be removed.
 
@@ -313,11 +314,12 @@ class TestErrors:
         previous implementation returned a result there only because a negative index wraps in
         Numba. The refusal covers the default, an explicit tolerance and an explicit ``num`` alike.
         """
-        space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 0.5, 1.0]), 0)])
-        spline = Bspline(space, np.arange(3, dtype=np.float64).reshape(-1, 1))
+        knots = np.array([0.0, *([0.5] * copies), 1.0])
+        space = BsplineSpace([BsplineSpace1D(knots, 0)])
+        spline = Bspline(space, np.arange(copies + 1, dtype=np.float64).reshape(-1, 1))
         match = (
-            r"Knot removal cannot remove the knot 0\.5, which the knot vector repeats 2 times at "
-            r"degree 0: a knot may repeat at most degree \+ 1 = 1 times\."
+            rf"Knot removal cannot remove the knot 0\.5, which the knot vector repeats {copies} "
+            r"times at degree 0: a knot may repeat at most degree \+ 1 = 1 times\."
         )
         with pytest.raises(ValueError, match=match):
             spline.remove_knots(0.5, num=num, tol=tol)
