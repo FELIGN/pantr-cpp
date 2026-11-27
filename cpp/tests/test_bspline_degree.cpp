@@ -253,6 +253,13 @@ TEST_CASE("degree elevation: refusals and their messages") {
         }) ==
         "Degree elevation cannot walk a knot vector that repeats the knot 0.5 4 "
         "times at degree 2: a knot may repeat at most degree + 1 = 3 times.");
+  // At degree 0 a space accepts a repeated knot, so the N-D path reaches the refusal, naming the
+  // direction.
+  const std::vector<Dir> zero = {{{0, 0.5, 0.5, 1}, 0}};
+  const bs::Bspline<double> double_knot = make_spline<double>(zero, 1, false, 1U);
+  CHECK(message_of([&] { static_cast<void>(elevate<double>(double_knot, {1})); }) ==
+        "Degree elevation in direction 0 cannot walk a knot vector that repeats the knot 0.5 2 "
+        "times at degree 0: a knot may repeat at most degree + 1 = 1 times.");
 
   // The knot is spelled in the storage type: a float32 0.1 reads back as `0.1`, not as the double
   // it widens to.

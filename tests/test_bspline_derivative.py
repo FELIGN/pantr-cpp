@@ -1064,6 +1064,32 @@ class TestEdgeCases:
         np.testing.assert_array_equal(f_prime.space.spaces[0].knots, derivative_knots)
         assert f_prime.space.spaces[0].num_basis == n_basis - 2
 
+    def test_a_c_minus_1_class_with_a_sub_tolerance_copy_loses_one_copy(self) -> None:
+        """The extra copy is found by class, at the tolerance, not by exact equality.
+
+        An unsnapped space holds the triple knot as ``0.5, 0.5, 0.5 + t/2`` (``t`` its
+        tolerance): one class of ``p + 1``. Grouping by equality would drop nothing, and the
+        degree-1 space of the hodograph would then refuse a class of 3. Oracle:
+        ``evaluate_derivatives`` of the same spline with the class snapped, a route that shares
+        no code with the hodograph, at the file's tolerance; the knot moves by ``t/2``, far
+        below it.
+        """
+        knots = [0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]
+        ctrl = [1.0, -2.0, 3.0, 0.5, -1.0, 2.0]
+        clean = make_bspline_1d(knots, 2, ctrl)
+        t = float(clean.space.spaces[0].tolerance)
+        dust_knots = np.array([*knots[:5], 0.5 + 0.5 * t, *knots[6:]])
+        dust = Bspline(
+            BsplineSpace([BsplineSpace1D(dust_knots, 2, snap_knots=False)]),
+            np.array(ctrl).reshape(-1, 1),
+        )
+        f_prime = dust.derivative()
+        assert f_prime.space.spaces[0].num_basis == 4
+        pts = eval_pts(0.0, 1.0, 201)
+        np.testing.assert_allclose(
+            f_prime.evaluate(pts), clean.evaluate_derivatives(pts, 1), rtol=0.0, atol=1e-9
+        )
+
     @pytest.mark.parametrize("degree", [1, 2, 3])
     def test_a_c_minus_1_knot_cannot_be_reelevated(self, degree: int) -> None:
         """``keep_degree=True`` on a discontinuous spline is refused, naming the knot.

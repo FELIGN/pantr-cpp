@@ -48,8 +48,7 @@ def test_an_excess_at_the_last_knot_is_refused() -> None:
 
 
 def test_a_periodic_space_is_refused_on_the_same_evidence() -> None:
-    # Not an exemption: the partition of unity fails at the right endpoint there
-    # exactly as it does on a clamped space.
+    # Not an exemption: a periodic space is held to the same rule as a clamped one.
     with pytest.raises(ValueError, match=_TOO_MANY):
         BsplineSpace1D(np.array([0.0, 0, 0, 1, 2, 3, 3, 3, 3]), 2, periodic=True)
 
@@ -103,8 +102,8 @@ def test_an_excess_hidden_by_a_sub_tolerance_step_is_refused(snap_knots: bool) -
 
 
 def test_an_interior_knot_of_high_multiplicity_stays_legal() -> None:
-    # The rule must not widen into the interior: this is how continuity is lowered,
-    # and the space it builds is correct.
+    # An interior class of exactly degree + 1 stays legal: this is how continuity is
+    # lowered to C^-1, and the space it builds is correct.
     space = BsplineSpace1D(np.array([0.0, 0, 0, 1, 1, 1, 2, 3, 3, 3]), 2)
 
     assert space.num_basis == 7

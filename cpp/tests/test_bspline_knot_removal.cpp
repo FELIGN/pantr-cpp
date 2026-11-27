@@ -674,6 +674,17 @@ TEST_CASE("knot removal: a knot repeated more than degree + 1 times is refused, 
       }
     }
   }
+  // Degree 0 is the one space that holds such a knot: the spline entry point refuses it for the
+  // default tolerance, an explicit one and an explicit count alike.
+  const bs::Bspline<double> b0 = make_spline<double>({Dir{{0, 0.5, 0.5, 1}, 0}}, 2, false, 17U);
+  for (const std::optional<double> tol : {std::optional<double>{}, std::optional<double>{1.0e9}}) {
+    for (const std::optional<long long> num :
+         {std::optional<long long>{}, std::optional<long long>{1}}) {
+      CHECK(message_of([&] { static_cast<void>(remove_in<double>(b0, 0, {0.5}, num, tol)); }) ==
+            "Knot removal cannot remove the knot 0.5, which the knot vector repeats 2 times at "
+            "degree 0: a knot may repeat at most degree + 1 = 1 times.");
+    }
+  }
 }
 
 TEST_CASE_TEMPLATE("knot removal: random meshes, every multiplicity, are removed as inserted", T,

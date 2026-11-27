@@ -990,6 +990,31 @@ TEST_CASE("product: a short direction beside a long one leaves no control point 
   }
 }
 
+TEST_CASE("product: a breakpoint above degree + 1 zero-fills the row no element writes") {
+  // Oracle: the documented zero, and the exact products at the ends. At degree 0, where a space
+  // does not limit a repeat (one of positive degree refuses a class above degree + 1), operands
+  // whose interior knot 0.5 repeats twice give the degree-0 product a breakpoint of multiplicity
+  // 2 there, one above degree + 1 = 1, so the Bezier form has a row no element writes: row 1,
+  // between the two elements, the function of empty support. The heap is first filled with NaN in
+  // the sizes the product allocates, so a row left as allocated reads NaN; the row must be zero,
+  // and the end rows are the one-rounding products of the operands' end coefficients.
+  const Dir d{{0.0, 0.5, 0.5, 1.0}, 0};
+  const bs::Bspline<double> f = make_spline<double>({d}, 1, false, 3U);
+  const bs::Bspline<double> g = make_spline<double>({d}, 1, false, 4U);
+  {
+    std::vector<std::vector<double>> junk;
+    for (std::size_t n = 1; n <= 256; ++n) {
+      junk.emplace_back(n, std::numeric_limits<double>::quiet_NaN());
+    }
+  }
+  const bs::Bspline<double> h = bs::multiply<double>(f, g);
+  REQUIRE(interior_structure<double>(dir_space<double>(h, 0)).at(0).mult == 2);
+  REQUIRE(h.control_points().size() == 3);
+  CHECK(h.control_points()[1] == 0.0);
+  CHECK(h.control_points()[0] == f.control_points()[0] * g.control_points()[0]);
+  CHECK(h.control_points()[2] == f.control_points()[2] * g.control_points()[2]);
+}
+
 TEST_CASE("product: each direction groups its knots at its own tolerance") {
   // Oracle: exact-rational values, and tabulated structure. Direction 0 (float, [0, 4e-6]) has
   // three interior knots 0.4e-6 apart, far above its own tolerance (about 4e-12) and below that

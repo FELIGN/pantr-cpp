@@ -302,6 +302,26 @@ class TestErrors:
         for interior in (3.0, 4.0, 5.0):
             assert spline.remove_knots(interior, tol=1.0e9).space.spaces[0].knots.size == 8
 
+    @pytest.mark.parametrize(("num", "tol"), [(None, None), (None, 1.0e9), (1, None)])
+    def test_a_knot_repeated_more_than_degree_plus_one_times_is_refused(
+        self, num: int | None, tol: float | None
+    ) -> None:
+        """A knot of multiplicity above ``degree + 1`` cannot be removed.
+
+        Only degree 0 builds such a space (a space of positive degree refuses one). The removal
+        kernel seeds a scratch row that lies below its buffer from multiplicity ``degree + 3``; the
+        previous implementation returned a result there only because a negative index wraps in
+        Numba. The refusal covers the default, an explicit tolerance and an explicit ``num`` alike.
+        """
+        space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 0.5, 1.0]), 0)])
+        spline = Bspline(space, np.arange(3, dtype=np.float64).reshape(-1, 1))
+        match = (
+            r"Knot removal cannot remove the knot 0\.5, which the knot vector repeats 2 times at "
+            r"degree 0: a knot may repeat at most degree \+ 1 = 1 times\."
+        )
+        with pytest.raises(ValueError, match=match):
+            spline.remove_knots(0.5, num=num, tol=tol)
+
     @pytest.mark.parametrize("degree", [1, 2, 3])
     def test_a_knot_repeated_degree_plus_one_times_is_served(self, degree: int) -> None:
         """A space refuses a knot past ``degree + 1`` copies; ``degree + 1`` (``C^-1``) is fine."""
