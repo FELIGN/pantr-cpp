@@ -298,8 +298,9 @@ TEST_CASE_TEMPLATE("boundary: the end points of a curve", T, double, float) {
 TEST_CASE_TEMPLATE(
     "boundary: the end beside empty last spans is the last non-empty span's end function", T,
     double, float) {
-  // With `degree + 2` or more equal knots ending at the domain end `knots[n]`, the last in-domain
-  // spans are empty and the function of row `n - degree - 1` has empty support. Oracle, analytic:
+  // With `degree + 1` equal knots ending at the domain end `knots[n]` and trailing knots after it
+  // (the end class is `knots[n - degree .. n]`, and a space refuses a longer one), the last
+  // `degree` in-domain spans are empty. Oracle, analytic:
   // at the end of the last non-empty span exactly one function is non-zero, the one whose knots
   // `knots[i + 1 .. i + degree + 1]` all equal the end (its value there, taken from the left, is
   // 1), so the boundary is that function's slab of control points. Every corner-cutting weight is
@@ -311,15 +312,14 @@ TEST_CASE_TEMPLATE(
     int degree;
     std::size_t end_function;
   };
-  // The first three have `degree + 2` equal end knots, the fourth `degree + 3`; the last
-  // `degree + 1` before a trailing knot, an empty last span whose end was already right and is
-  // now reached through the corner cutting rather than a copy.
+  // Degree 0, where a repeat is not limited; then `degree + 1` equal end knots before a trailing
+  // knot: one empty last span at degree 1 and the most a space allows, `degree` of them, at
+  // degree 2. The end was already right and is now reached through the corner cutting rather than
+  // a copy. The function of the last non-empty span's end is that of row `n - degree - 1`.
   const std::vector<Case> cases = {
       {{0, 1, 1}, 0, 0},
-      {{0, 0, 1, 2, 2, 2, 3}, 1, 2},
-      {{0, 0, 0, 1, 2, 3, 3, 3, 3, 4, 4}, 2, 4},
-      {{0, 0, 1, 2, 2, 2, 2, 3}, 1, 2},
       {{0, 0, 1, 2, 2, 3}, 1, 2},
+      {{0, 0, 0, 1, 2, 3, 3, 3, 4, 4}, 2, 4},
   };
   for (const Case& c : cases) {
     for (const bool rational : {false, true}) {
@@ -388,9 +388,11 @@ TEST_CASE("boundary: the end of an unsnapped space beside a sub-tolerance knot g
     std::size_t end_function;
   };
   const std::vector<Case> cases = {
-      // An empty last span, beside a span shorter than the tolerance.
-      {{0, 0, 1, 2 - gap, 2, 2, 3}, 1, 3},
-      {{0, 0, 0, 1, 2 - gap, 2, 2, 2, 3}, 2, 4},
+      // An empty last span, beside a span shorter than the tolerance: the knot at `2 - gap` and
+      // the ones at `2` are one class under the tolerance, of `degree + 1` knots, the most a space
+      // accepts (degree 1 has no room for both). Two and three equal end knots, degrees 2 and 3.
+      {{0, 0, 0, 1, 2 - gap, 2, 2, 3, 3}, 2, 4},
+      {{0, 0, 0, 0, 1, 2 - gap, 2, 2, 2, 3, 3, 3}, 3, 5},
       // A last span shorter than the tolerance.
       {{0, 0, 1, 1 + gap, 2}, 1, 2},
   };
@@ -436,6 +438,10 @@ TEST_CASE_TEMPLATE("boundary: the start of an unsnapped space beside a sub-toler
   // analytic, from the knot vector. The span at the start `u` is `k`, the last knot equal to `u`
   // (`knots[k] == u < knots[k + 1]`). Where `degree` or more knots at or left of `k` equal `u`,
   // the one non-zero function there is `k - degree`'s and the slice is its control point, copied.
+  // The knot at `gap` counts in the class of `u` under the tolerance, which a space limits to
+  // `degree + 1` knots, so one clamped copy of `u` is an external knot `-1`: function 0, whose
+  // knots are then `-1, 0, ..., gap`, is the clamped one on the domain (its value at `u` is the
+  // peak, `gap / gap`).
   // In the last case a single knot equals `u`, between `-gap` and `gap`: at degree 2 the functions
   // `0` and `1` are each 1/2 there, the one corner-cutting weight is `gap / (2 gap)`, exactly 1/2,
   // and the slice is `(P0 + P1) / 2`, exact for the dyadic control points. All are compared bit
@@ -452,8 +458,8 @@ TEST_CASE_TEMPLATE("boundary: the start of an unsnapped space beside a sub-toler
   };
   const std::vector<Case> cases = {
       {{0, gap, 1}, 0, false},
-      {{0, 0, gap, 1, 1}, 1, false},
-      {{0, 0, 0, gap, 1, 2, 2, 2}, 2, false},
+      {{-1, 0, gap, 1, 1}, 1, false},
+      {{-1, 0, 0, gap, 1, 2, 2, 2}, 2, false},
       {{-1, -gap, 0, gap, 1, 2, 2, 2}, 2, true},
   };
   const auto expected = [](T row0, T row1, bool halfway) {

@@ -342,11 +342,12 @@ TEST_CASE_TEMPLATE("create_ruled: knots a rounding apart are one knot, in either
 
 TEST_CASE_TEMPLATE("create_ruled: unequal sizes after make_compat are still refused", T, float,
                    double) {
-  // The count guard stays reachable: a first knot class of `degree + 2` knots is a space whose
-  // first domain class is longer than `degree + 1`, and make_compat matches interior classes only,
-  // so it returns 4 and 5 functions and `create_ruled` refuses rather than read out of bounds.
+  // The count guard stays reachable: a knot before the domain start beside `degree + 1` copies of
+  // it adds a function (0) wholly before the domain, and make_compat matches interior classes
+  // only, so it returns 4 and 5 functions and `create_ruled` refuses rather than read out of
+  // bounds.
   const bs::Bspline<T> a = make_spline<T>({Dir{{0, 0, 0, 0.5, 1, 1, 1}, 2}}, 3, false, 1);
-  const bs::Bspline<T> b = make_spline<T>({Dir{{0, 0, 0, 0, 0.5, 1, 1, 1}, 2}}, 3, false, 2);
+  const bs::Bspline<T> b = make_spline<T>({Dir{{-1, 0, 0, 0, 0.5, 1, 1, 1}, 2}}, 3, false, 2);
   CHECK(message_of([&] { static_cast<void>(cad::create_ruled<T>(a, b)); })
             .find("ruled requires B-splines with equal numbers of control points after making "
                   "them compatible, got 4 and 5.") != std::string::npos);
@@ -357,12 +358,12 @@ TEST_CASE_TEMPLATE("create_ruled: nets of one size and different shapes are refu
   // `make_compat` matches interior knot classes only, so end classes that differ leave the nets
   // unequal in shape. Nets of (3, 2) and (2, 3) points have one total and used to be paired by
   // flat index, giving a `t = 1` face that is not the second input. Two ways to an unmatched end
-  // class: a zero-support end function (a first class of `degree + 2` knots), and knots outside
-  // the domain.
+  // class: a zero-support end function (a knot before the start beside `degree + 1` copies of it),
+  // and knots outside the domain at both ends.
   const auto message = [](const bs::Bspline<T>& a, const bs::Bspline<T>& b) {
     return message_of([&] { static_cast<void>(cad::create_ruled<T>(a, b)); });
   };
-  const std::vector<double> long_end = {0, 0, 0, 1, 1};
+  const std::vector<double> long_end = {-1, 0, 0, 1, 1};
   const std::vector<double> plain = {0, 0, 1, 1};
   const bs::Bspline<T> a = make_spline<T>({Dir{long_end, 1}, Dir{plain, 1}}, 3, false, 1);
   const bs::Bspline<T> b = make_spline<T>({Dir{plain, 1}, Dir{long_end, 1}}, 3, false, 2);
@@ -379,12 +380,11 @@ TEST_CASE_TEMPLATE("create_ruled: nets of one size and different shapes are refu
 TEST_CASE_TEMPLATE("create_ruled: end knot classes that differ are refused, in either order", T,
                    float, double) {
   // Issue #54. `make_compat` leaves end classes as given, so two curves of three points each, one
-  // with a first class of three knots and one with a knot after the domain's end, keep one net
-  // shape; the result used to be built on the first input's knots, so its `t = 1` edge was the
-  // second input's points on the wrong basis, with no error. The class of an end is the number of
-  // knots at or before the domain's start, and at or after its end. The second pair uses only knot
-  // vectors with at most `degree + 1` copies of an end knot. The control points are small
-  // integers, exact in either type.
+  // with a first class of three knots (a knot before the start, beside two copies of it) and one
+  // with a knot after the domain's end, keep one net shape; the result used to be built on the
+  // first input's knots, so its `t = 1` edge was the second input's points on the wrong basis, with
+  // no error. The class of an end is the number of knots at or before the domain's start, and at or
+  // after its end. The control points are small integers, exact in either type.
   const auto message = [](const bs::Bspline<T>& a, const bs::Bspline<T>& b) {
     return message_of([&] { static_cast<void>(cad::create_ruled<T>(a, b)); });
   };
@@ -394,30 +394,20 @@ TEST_CASE_TEMPLATE("create_ruled: end knot classes that differ are refused, in e
   };
   const std::vector<double> cp = {0, 0, 1, 2, 2, 0};
   const std::vector<double> cp_up = {0, 3, 1, 5, 2, 3};       // `cp` moved by (0, 3)
-  const std::vector<double> long_start = {0, 0, 0, 1, 1};     // classes (3, 2)
   const std::vector<double> past_end = {0, 0, 1, 1, 2};       // classes (2, 3)
   const std::vector<double> before_start = {-1, 0, 0, 1, 1};  // classes (3, 2)
   const std::string prefix =
       "ruled requires B-splines with the same end knot classes after making them compatible, got ";
-  struct Case {
-    std::vector<double> first;
-    std::vector<double> second;
-    std::string first_classes;
-    std::string second_classes;
-  };
-  for (const Case& c : {Case{long_start, past_end, "(3, 2)", "(2, 3)"},
-                        Case{past_end, before_start, "(2, 3)", "(3, 2)"}}) {
-    const bs::Bspline<T> a = curve_on(c.first, cp);
-    const bs::Bspline<T> b = curve_on(c.second, cp_up);
-    CHECK(message(a, b).find(prefix + c.first_classes + " and " + c.second_classes +
-                             " in direction 0") != std::string::npos);
-    CHECK(message(b, a).find(prefix + c.second_classes + " and " + c.first_classes +
-                             " in direction 0") != std::string::npos);
+  {
+    const bs::Bspline<T> a = curve_on(before_start, cp);
+    const bs::Bspline<T> b = curve_on(past_end, cp_up);
+    CHECK(message(a, b).find(prefix + "(3, 2) and (2, 3) in direction 0") != std::string::npos);
+    CHECK(message(b, a).find(prefix + "(2, 3) and (3, 2) in direction 0") != std::string::npos);
   }
 
   // A surface whose classes differ in direction 1 only: the message names that direction.
   const std::vector<double> plain = {0, 0, 1, 1};
-  const bs::Bspline<T> s1 = make_spline<T>({Dir{plain, 1}, Dir{long_start, 1}}, 3, false, 1);
+  const bs::Bspline<T> s1 = make_spline<T>({Dir{plain, 1}, Dir{before_start, 1}}, 3, false, 1);
   const bs::Bspline<T> s2 = make_spline<T>({Dir{plain, 1}, Dir{past_end, 1}}, 3, false, 2);
   CHECK(message(s1, s2).find(prefix + "(3, 2) and (2, 3) in direction 1") != std::string::npos);
 
@@ -432,7 +422,7 @@ TEST_CASE_TEMPLATE("create_ruled: end knot classes that differ are refused, in e
     edge0.insert(edge0.end(), {u, 0.0});
     edge1.insert(edge1.end(), {u, 1.0});
   }
-  for (const std::vector<double>* knots : {&long_start, &past_end}) {
+  for (const std::vector<double>* knots : {&before_start, &past_end}) {
     const bs::Bspline<T> a = curve_on(*knots, cp);
     const bs::Bspline<T> b = curve_on(*knots, cp_up);
     const bs::Bspline<T> r = cad::create_ruled<T>(a, b);
@@ -454,8 +444,8 @@ TEST_CASE_TEMPLATE("create_ruled: end knot classes that differ are refused, in e
 
 TEST_CASE_TEMPLATE("create_ruled: end knots differing within one class are accepted", T, float,
                    double) {
-  // Issue #54. A third knot a quarter of the space tolerance above the start (unsnapped) is in the
-  // first class, so `[0, 0, d, 1, 1]` counts (3, 2) as `[0, 0, 0, 1, 1]` does, though a count of
+  // Issue #54. A knot a quarter of the space tolerance above the start (unsnapped) is in the
+  // first class, so `[-1, 0, d, 1, 1]` counts (3, 2) as `[-1, 0, 0, 1, 1]` does, though a count of
   // knots exactly at or before 0 would give 2. The result is the two nets stacked on the first
   // input's knots, in either order; the control points are small integers, exact in either type.
   const auto curve_on = [](const std::vector<double>& knots, const std::vector<double>& pts) {
@@ -464,11 +454,11 @@ TEST_CASE_TEMPLATE("create_ruled: end knots differing within one class are accep
   };
   const std::vector<double> cp = {0, 0, 1, 2, 2, 0};
   const std::vector<double> cp_up = {0, 3, 1, 5, 2, 3};  // `cp` moved by (0, 3)
-  const bs::Bspline<T> zero_start = curve_on({0, 0, 0, 1, 1}, cp);
+  const bs::Bspline<T> zero_start = curve_on({-1, 0, 0, 1, 1}, cp);
   const double space_tol = zero_start.space().spaces()[0].tolerance();
   const T d = static_cast<T>(0.25 * space_tol);
   REQUIRE(d > static_cast<T>(0));
-  const std::vector<T> dust_knots = {0, 0, d, 1, 1};
+  const std::vector<T> dust_knots = {-1, 0, d, 1, 1};
   const std::vector<T> cp_up_t = bspline_test::cast_all<T>(cp_up);
   const bs::Bspline<T> dust_start(
       bs::BsplineSpace<T>({bs::BsplineSpace1D<T>(bspline_test::sp(dust_knots), 1, false, false)}),
