@@ -1412,13 +1412,6 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
-- **The C++ `pantr::bspline::blossom` (and the private testing binding `evaluate_blossom_1d`) of
-  values within the tolerance below the domain start, where the first span of the domain is empty**
-  (`knots[degree + 1]` equals the start, as after an external knot and a start repeated
-  `degree + 1` times), is the polar form of the first non-empty span (issue #7). The recurrence
-  started from the empty span `degree`, and with an external knot before a start repeated
-  `degree + 1` times returned the first control point. Values further below the start, which only
-  the unvalidated `detail::blossom_core` reaches, keep the previous result.
 - **`Bspline.slice` and `Bspline.boundary` at the end of a domain only a few ulps wider than the
   space's tolerance** (a space built with `snap_knots=False`) return the curve's value at the end.
   The end was tested as `value <= start + tol`, and the rounded `start + tol` could reach the end,
@@ -1517,9 +1510,11 @@
   `Bspline.evaluate` and `evaluate_derivatives`, collocation and `locate`; a point outside the band
   with `validate=False` takes the same span. The C++ blossom (`pantr::bspline::blossom`) of a
   parameter within the tolerance below a clamped start used the last span, giving the blossom of
-  the end of the curve, and one at or past the end beside an empty span used that span, returning
-  a control point; each now uses the nearest non-empty span, and a NaN parameter gives NaN.
-  Inherited from the previous release.
+  the end of the curve; one below a start beside an empty first span (an external knot before a
+  start repeated `degree + 1` times, `[-1, 0, 0, 0, 1, 1, 1]` at degree 2) did not use the first
+  non-empty span and returned a wrong value (issue #7); and one at or past the end beside an empty
+  span used that span, returning a control point. Each now uses the nearest non-empty span, and a
+  NaN parameter gives NaN. Inherited from the previous release.
 - **`quasi_interpolate_bspline` reproduces every spline of the space** (#9). Two families of spaces
   returned coefficients wrong by an error of order 1, mostly with no exception (some raised
   `IndexError`): a knot of multiplicity `degree + 1`, where a function bounded by the knot could be
