@@ -291,6 +291,97 @@ TEST_CASE("THBSplineSpace: spaces reproduce the Python implementation's values")
   }
 }
 
+// ---- Level knots from the definition ----------------------------------------------------------
+
+/// The knots of one direction at level `level`, built from the definition of the level spaces
+/// rather than from the knot functions the space uses: the root knots, plus, in each non-empty
+/// span of the root's domain, the `parts - 1` points that cut it into `parts = factor^level` equal
+/// parts, each repeated `degree - regularity` times (no regularity means `degree - 1`). Level
+/// `l + 1` subdivides every span of level `l` into `factor` parts, so level `l` cuts each root
+/// span into `factor^l`.
+std::vector<double> level_knots_by_definition(const std::vector<double>& root, int degree,
+                                              std::optional<int> regularity, I64 factor,
+                                              I64 level) {
+  I64 parts = 1;
+  for (I64 l = 0; l < level; ++l) {
+    parts *= factor;
+  }
+  const int reg = regularity.value_or(degree - 1);
+  const auto repeat = static_cast<std::size_t>(degree - reg);
+  // The domain is [root[degree], root[size - degree - 1]]; its distinct values bound the spans.
+  const auto first = static_cast<std::size_t>(degree);
+  const std::size_t last = root.size() - first - 1;
+  std::vector<double> breaks(root.begin() + static_cast<std::ptrdiff_t>(first),
+                             root.begin() + static_cast<std::ptrdiff_t>(last) + 1);
+  breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
+  std::vector<double> out = root;
+  for (std::size_t s = 0; s + 1 < breaks.size(); ++s) {
+    const double width = breaks[s + 1] - breaks[s];
+    for (I64 j = 1; j < parts; ++j) {
+      const double point = breaks[s] + width * static_cast<double>(j) / static_cast<double>(parts);
+      out.insert(out.end(), repeat, point);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+/// Whether `v` is a multiple of 2^-20 below 2^10 in magnitude: then `v`, a binary subdivision of
+/// spans between such values to a few levels, and every intermediate of the construction above,
+/// are exact in float and in double.
+bool is_coarse_dyadic(double v) {
+  const double scaled = std::ldexp(v, 20);
+  return std::abs(v) < 1024.0 && scaled == std::trunc(scaled);
+}
+
+/// Compare each level space's knots with the definition: exactly where every root knot is coarse
+/// dyadic and every factor a power of two (so every subdivision point is representable and both
+/// constructions round nothing), else within the space's knot tolerance.
+template <class T>
+void check_level_knots_against_definition(const THBSplineSpace<T>& space, const Setup& s) {
+  bool exact = true;
+  for (const auto& knots : s.knots) {
+    exact = exact && std::all_of(knots.begin(), knots.end(), is_coarse_dyadic);
+  }
+  for (const I64 f : s.factor) {
+    exact = exact && (f & (f - 1)) == 0;
+  }
+  const double tol = exact ? 0.0 : space.tolerance();
+  CAPTURE(exact);
+  REQUIRE(space.num_levels() >= 2);
+  for (I64 l = 0; l < space.num_levels(); ++l) {
+    CAPTURE(l);
+    const bs::BsplineSpace<T> level_space = space.level_space(l);
+    for (std::size_t k = 0; k < s.knots.size(); ++k) {
+      CAPTURE(k);
+      // The root's knots as the space stores them, widened back to double.
+      std::vector<double> root;
+      for (const double v : s.knots[k]) {
+        root.push_back(static_cast<double>(static_cast<T>(v)));
+      }
+      const std::vector<double> want =
+          level_knots_by_definition(root, s.degrees[k], s.regularity[k], s.factor[k], l);
+      const std::span<const T> got = level_space.spaces()[k].knots();
+      REQUIRE(got.size() == want.size());
+      for (std::size_t i = 0; i < want.size(); ++i) {
+        CAPTURE(i);
+        CHECK(std::abs(static_cast<double>(got[i]) - want[i]) <= tol);
+      }
+    }
+  }
+}
+
+TEST_CASE("THBSplineSpace: level knots follow the definition for every golden case") {
+  for (const GoldenCase& c : golden_cases()) {
+    CAPTURE(c.name);
+    if (c.single_precision) {
+      check_level_knots_against_definition(make_space<float>(c.setup), c.setup);
+    } else {
+      check_level_knots_against_definition(make_space<double>(c.setup), c.setup);
+    }
+  }
+}
+
 TEST_CASE("THBSplineSpace: a float root keeps float level spaces and tabulates in double") {
   const THBSplineSpace<float> space = make_space<float>(setup_2d(true, 2, k2n));
   static_assert(std::is_same_v<decltype(space.level_space(0)), bs::BsplineSpace<float>>);
