@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -352,11 +353,9 @@ bool check_level_knots_against_definition(const THBSplineSpace<T>& space, const 
   int bits_per_level = 0;  // the largest m of a factor 2^m
   for (const I64 f : s.factor) {
     dyadic = dyadic && (f & (f - 1)) == 0;
-    int m = 0;
-    while ((I64{1} << m) < f) {
-      ++m;
-    }
-    bits_per_level = std::max(bits_per_level, m);
+    // log2 of a power-of-two factor (a non-power leaves `dyadic` false, so m is unused).
+    const int m = std::bit_width(static_cast<std::uint64_t>(f - 1));
+    bits_per_level = (std::max)(bits_per_level, m);
   }
   bool all_exact = true;
   REQUIRE(space.num_levels() >= 2);
@@ -2096,6 +2095,16 @@ TEST_CASE("THBSplineSpace: level knots follow the definition for the non-golden 
   SUBCASE("per-direction knots, degree, factor and regularity") {
     check_level_knots_against_definition(make_space<double>(anisotropic_setup()),
                                          anisotropic_setup());
+  }
+  // A float root of coarse dyadics: level 1 of factor 2 needs 22 + 1 = 23 bits and compares
+  // exactly; level 1 of factor 8 needs 22 + 3 = 25 > 24 and falls back to the tolerance.
+  SUBCASE("float dyadic root, factor 2: exact") {
+    const Setup s{{k2}, {2}, {2}, {-1}, {{0, {2}, {4}}}, true};
+    CHECK(check_level_knots_against_definition(make_space<float>(s), s));
+  }
+  SUBCASE("float dyadic root, factor 8: past the float significand") {
+    const Setup s{{k2}, {2}, {8}, {-1}, {{0, {2}, {4}}}, true};
+    CHECK_FALSE(check_level_knots_against_definition(make_space<float>(s), s));
   }
 }
 
