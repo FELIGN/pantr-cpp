@@ -33,6 +33,7 @@ import gc
 import importlib
 import os
 import pickle
+import sys
 import threading
 from typing import Any
 
@@ -1571,6 +1572,9 @@ def _import_numba() -> Any:
 
     Returns:
         Any: The ``numba`` module.
+
+    Raises:
+        ImportError: If Numba cannot be imported and ``PANTR_REQUIRE_NUMBA=1``.
     """
     if os.environ.get("PANTR_REQUIRE_NUMBA") == "1":
         return importlib.import_module("numba")
@@ -1611,6 +1615,22 @@ def test_struct_view_is_accepted_by_njit_code(dtype: Any, target: str) -> None:
         + sum(ext.input_shape_per_dir)
         + sum(ext.output_shape_per_dir)
     )
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_import_numba_fails_rather_than_skips_when_required(
+    monkeypatch: pytest.MonkeyPatch, required: bool
+) -> None:
+    """``PANTR_REQUIRE_NUMBA=1`` turns a missing Numba into an error; without it, a skip."""
+    monkeypatch.setitem(sys.modules, "numba", None)  # `import numba` raises ImportError
+    if required:
+        monkeypatch.setenv("PANTR_REQUIRE_NUMBA", "1")
+    else:
+        monkeypatch.delenv("PANTR_REQUIRE_NUMBA", raising=False)
+    # Both outcomes are caught, so a skip where an error is required fails here, not skips.
+    with pytest.raises((ImportError, pytest.skip.Exception)) as info:
+        _import_numba()
+    assert isinstance(info.value, ImportError) is required, type(info.value)
 
 
 def _read_shapes(view: ExtractionStructView) -> Any:
