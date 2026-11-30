@@ -82,6 +82,8 @@ reading one: `NUMBA_NUM_THREADS` for `main` (Numba's pool) and `PANTR_NUM_THREAD
 | `results/2026-11-26-s7-detect-hypot` | `compare.py --side before=<scratch>/before-fd834c3/src --side after=<this tree at 483a9e7>/src --reference before --k 10 --threads 1 8 --cpus 0-7 --filter '^S7\.detect_interfaces'`: interface detection after `corner_sets_match` takes a plain square root where the sum of squares is finite and normal (#21, B). `before` reads `-dirty` only because its `tests/test_gil_release.py` held this branch's copy, which nothing measured imports (`summary.md` and `summary.json` only) |
 | `results/2026-11-26-s7-detect-hypot-rerun` | the same, a fresh interleaved re-run while the machine was more loaded (`summary.md` and `summary.json` only) |
 
-Each holds `summary.md` (the statistic and range per side and case, and the flags), `summary.json`
-(the same with every process median, the protocol, the commits and the machine) and `raw/` (each
-process's record, with every repeat).
+Each holds `summary.md` (the statistic and range per side and case, and the flags) and
+`summary.json` (the same with every process median, the protocol, the commits and the machine,
+from which the statistic is recomputed). `compare.py` also writes `raw/`, each process's record
+with every repeat; **`raw/` is not committed**: `.gitignore` ignores `results/*/raw/`, and the
+`raw/` directories committed before this policy stay in history as they are.
