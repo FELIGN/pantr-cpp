@@ -337,7 +337,7 @@ def test_full_nd_rejections_are_documented() -> None:
 def _round_trip_tolerance(pair: Any, degree: int, dtype: np.dtype[Any]) -> float:
     """Return the round-trip tolerance ``16 (d + 1) cond(A) eps`` of one case.
 
-    The formula restates the issue's tolerance on purpose: it pins the factor ``16 (d + 1)``,
+    The formula restates the check's tolerance on purpose: it pins the factor ``16 (d + 1)``,
     so a tolerance review that changes the factor updates this helper and the scales below.
     """
     from pantr.tolerance import get_machine_epsilon  # noqa: PLC0415
@@ -367,6 +367,8 @@ def test_no_round_trip_with_a_unit_tolerance_grades_ok() -> None:
     # full profile's degrees): one whose tolerance reaches 1 never grades OK (NOT_VERIFIABLE
     # where its result is inside the bound, BUG where it is outside), and one below never grades
     # NOT_VERIFIABLE. Below 1 the grade is the check's own, OK or a finding, and is not asserted.
+    # BUG does occur in domain, on both sides of 1 (bernstein_lagrange in float64 at high
+    # degree, which the profiles do not sample): a finding for the tolerance review.
     unit = 0
     for pair in _probes_basis._ROUND_TRIPS:
         for dtype in (np.dtype(np.float32), np.dtype(np.float64)):
@@ -432,8 +434,8 @@ def test_round_trip_outside_a_unit_tolerance_is_a_bug() -> None:
 
 
 def test_round_trip_outside_a_tolerance_past_cond_eps_one_is_a_bug() -> None:
-    # cond * eps = 4 (tol = 128): the regime of the removed `cond * eps >= 1` early return,
-    # which graded any result there OK. BA = diag(1, 1281) is outside the bound: still a BUG.
+    # cond * eps = 4 (tol = 128): even where the condition number alone leaves no correct digit,
+    # a result outside the bound, BA = diag(1, 1281), is a BUG.
     scale = 2.0**54
     outcome = run_case(0, _diagonal_round_trip(scale, np.diag([1.0, 1281.0 / scale])))
     assert outcome.verdict is Verdict.BUG, (outcome.verdict.name, outcome.detail)
