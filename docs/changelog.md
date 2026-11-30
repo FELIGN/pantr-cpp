@@ -32,11 +32,6 @@
   the build finds is this release's wheel (see the distributed guide on build isolation).
 
 ### Rejected where it used to be accepted
-- **The C++ `pantr::bspline::refine_to_common_space_1d`, and the private binding
-  `pantr._pantr.bspline.refine_to_common_space_1d` (and `_f32`), on operands of different
-  dimension with a direction inside both** (a surface and a curve in direction 0) raise
-  `ValueError` ("Operands must have the same dimension. Got A and B."); the previous release
-  refined the two in that direction and returned them (issue #80).
 - **`quasi_interpolate_bspline` on a space with a function that has no knot interval of the
   domain in its support** (an interior knot repeated more than `degree + 1` times, or a function
   lying wholly before or after the domain) raises `ValueError` naming the function; the previous
@@ -1422,10 +1417,12 @@
   past the dimension and operands of different dimension** with `ValueError` ("direction must be in
   [0, dim), got N." and "Operands must have the same dimension. Got A and B."), before reading any
   space (issue #80). They indexed the per-direction spaces unchecked, so a direction outside either
-  operand read past the end of a vector: a segfault, a `MemoryError`, or for some very large
-  directions (`2**62 + 1` at dimensions 2 and 3) a silent run on a wrapped index. No public Python
-  route reached it: `Bspline.derivative` checks the direction first. Operands of different
-  dimension with a direction inside both are listed under "Rejected where it used to be accepted".
+  operand indexed past the end of a vector: a segfault, a `MemoryError`, or for some very large
+  directions (`2**62 + 1` at dimensions 2 and 3) a silent run on a wrapped index. Operands of
+  different dimension with a direction inside both (a surface and a curve in direction 0) were
+  refined in that direction and returned, as the previous release's private
+  `_refine_to_common_space_1d` did. No public Python route reached either: `Bspline.derivative`
+  checks the direction first.
 - **`Bspline.slice` and `Bspline.boundary` at the end of a domain only a few ulps wider than the
   space's tolerance** (a space built with `snap_knots=False`) return the curve's value at the end.
   The end was tested as `value <= start + tol`, and the rounded `start + tol` could reach the end,
