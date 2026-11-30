@@ -1036,6 +1036,61 @@ class TestEdgeCases:
         with pytest.raises(ValueError, match="direction"):
             f.derivative(direction=-1)
 
+    @pytest.mark.parametrize(
+        ("knots", "degree", "derivative_knots"),
+        [
+            ([0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1], 2, [0, 0, 0.5, 0.5, 1, 1]),
+            ([0, 0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1, 1], 3, [0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1]),
+            ([0, 0, 0, 0.5, 1, 1, 1, 1.5], 2, [0, 0, 0.5, 1, 1]),
+        ],
+        ids=["interior-p2", "interior-p3", "end-with-external-knot"],
+    )
+    def test_a_knot_of_multiplicity_degree_plus_1_loses_one_copy(
+        self,
+        knots: list[float],
+        degree: int,
+        derivative_knots: list[float],
+    ) -> None:
+        """Issue #60: the hodograph drops the copy a degree ``p - 1`` space cannot hold.
+
+        Its function is identically zero and its control point the masked zero, so the
+        values are those of ``evaluate_derivatives`` on the original, which shares no code
+        with the hodograph. Float64 only, at the file's tolerance; the C++ suite holds both
+        dtypes to a derived bound.
+        """
+        n_basis = len(knots) - degree - 1
+        f = make_bspline_1d(knots, degree, [float((i * 7) % 5 - 2) for i in range(n_basis)])
+        f_prime = _assert_derivative_matches_evaluate(f)
+        np.testing.assert_array_equal(f_prime.space.spaces[0].knots, derivative_knots)
+        assert f_prime.space.spaces[0].num_basis == n_basis - 2
+
+    def test_a_c_minus_1_class_with_a_sub_tolerance_copy_loses_one_copy(self) -> None:
+        """The extra copy is found by class, at the tolerance, not by exact equality.
+
+        An unsnapped space holds the triple knot as ``0.5, 0.5, 0.5 + t/2`` (``t`` its
+        tolerance): one class of ``p + 1``. Grouping by equality would drop nothing, and the
+        degree-1 space of the hodograph would then refuse a class of 3. Oracle:
+        ``evaluate_derivatives`` of the same spline with the class snapped, a route that shares
+        no code with the hodograph, at the file's tolerance; the knot moves by ``t/2``, far
+        below it.
+        """
+        knots = [0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]
+        ctrl = [1.0, -2.0, 3.0, 0.5, -1.0, 2.0]
+        clean = make_bspline_1d(knots, 2, ctrl)
+        t = float(clean.space.spaces[0].tolerance)
+        dust_knots = np.array([*knots[:5], 0.5 + 0.5 * t, *knots[6:]])
+        assert 0.0 < dust_knots[5] - dust_knots[4] <= t  # a distinct knot, inside the class
+        dust = Bspline(
+            BsplineSpace([BsplineSpace1D(dust_knots, 2, snap_knots=False)]),
+            np.array(ctrl).reshape(-1, 1),
+        )
+        f_prime = dust.derivative()
+        assert f_prime.space.spaces[0].num_basis == 4
+        pts = eval_pts(0.0, 1.0, 201)
+        np.testing.assert_allclose(
+            f_prime.evaluate(pts), clean.evaluate_derivatives(pts, 1), rtol=0.0, atol=1e-9
+        )
+
     @pytest.mark.parametrize("degree", [1, 2, 3])
     def test_a_c_minus_1_knot_cannot_be_reelevated(self, degree: int) -> None:
         """``keep_degree=True`` on a discontinuous spline is refused, naming the knot.

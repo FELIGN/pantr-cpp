@@ -334,11 +334,12 @@ TEST_CASE("local space kernels: every refusal and its message") {
   // space and by `dof_owner_windowed` for a short partition: a rank owning nothing must refuse
   // what the others refuse.
   // `dof_owner`, whose request is always every function, refuses the invalid space too. The
-  // function with knots `t_3 .. t_6` all 0.5 has an empty support.
+  // function with knots `t_0 .. t_3` equal to -1, 0, 0, 0 lies wholly before the domain [0, 1]:
+  // its support is empty.
   const bs::BsplineSpace<double> empty_support(
-      {bs::BsplineSpace1D<double>(std::vector<double>{0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1}, 2)});
+      {bs::BsplineSpace1D<double>(std::vector<double>{-1, 0, 0, 0, 0.5, 1, 1, 1}, 2)});
   const std::string invalid =
-      "B-spline function(s) with empty support detected at indices [3]. This indicates an invalid "
+      "B-spline function(s) with empty support detected at indices [0]. This indicates an invalid "
       "B-spline space.";
   const std::vector<std::int32_t> two(2, 0);
   const std::span<const I64> none;

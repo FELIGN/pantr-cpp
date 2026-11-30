@@ -170,9 +170,10 @@ template <StorageFloat T>
 /// Refuse a piece whose end `end` has a distinct knot within `tol` of it inside the piece.
 ///
 /// Only a space built with `snap_knots = false` holds such a knot. The piece's end class under
-/// `tol` would have more than `degree + 1` members, which a space refuses at its last knot; this
-/// refuses it at an end that a cut (`restrict`, `split`) or the conversion to open form
-/// (`to_open_1d`, at a domain end or the seam of a periodic direction) clamps.
+/// `tol` would have more than `degree + 1` members, which the space built from the piece would
+/// refuse; this refuses it first, naming the bound and the knot, at an end that a cut (`restrict`,
+/// `split`) or the conversion to open form (`to_open_1d`, at a domain end or the seam of a periodic
+/// direction) clamps.
 ///
 /// Args:
 ///     piece (std::span<const T>): The piece's knots, clamped at `end`.
@@ -261,9 +262,8 @@ template <StorageFloat T>
     throw value_error(
         "B-spline is already open (both boundary knots have multiplicity degree + 1).");
   }
-  // A knot vector can hold more copies of an end than its degree allows (a raw one, or a space's:
-  // a space refuses them only as its last knot, at positive degree), and `degree + 1 - m` below
-  // would wrap.
+  // A raw knot vector can hold more copies of an end than its degree allows (a space refuses them
+  // at positive degree), and `degree + 1 - m` below would wrap.
   const std::size_t m_left = past_a - first_a;
   const std::size_t m_right = past_b - first_b;
   for (const auto& [m, value] : {std::pair{m_left, a}, std::pair{m_right, b}}) {

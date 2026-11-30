@@ -2,9 +2,12 @@
 
 Regression tests for two span searches that assigned such a point to the wrong span:
 
-* The basis span search clamps into the in-domain spans, and the clamped span at an end is empty
-  when the end knot is repeated past ``degree + 1`` (left) or reaches ``degree + 1`` before a
-  trailing knot (right). The basis there came out all zeros and the spline evaluated to 0.
+* The basis span search clamps into the in-domain spans, and the clamped span at the right end is
+  empty when the end knot reaches ``degree + 1`` copies before a trailing knot. The basis there
+  came out all zeros and the spline evaluated to 0. The left span is empty after an external knot
+  followed by ``degree + 1`` copies of the start (a start repeated past ``degree + 1`` times, the
+  other way to empty it, is refused at construction; the blossom, a function of a raw knot vector,
+  still takes one).
 * The blossom's span search sent a parameter just below the first knot to the last span, so the
   blossom there was that of the end of the curve.
 
@@ -25,8 +28,15 @@ _EPS = float(np.finfo(np.float64).eps)
 _UNIT_ROUNDOFF = _EPS / 2.0
 _P = 2
 
+_EMPTY_FIRST_SPAN = np.array([-1.0, 0, 0, 0, 1, 1, 1])
+"""Degree 2, knot 0 repeated ``p + 1`` times after an external knot: the first span ``[0, 0)``
+is empty, and the functions on the domain are those of a start repeated ``p + 2`` times."""
+
 _LEFT_HEAVY = np.array([0.0, 0, 0, 0, 1, 1, 1])
-"""Degree 2, knot 0 repeated four times (p + 2): the clamped first span ``[0, 0)`` is empty."""
+"""Degree 2, knot 0 repeated four times (p + 2): the clamped first span ``[0, 0)`` is empty.
+
+Not a legal space (a class of more than ``p + 1`` knots is refused); it is only fed to the
+blossom's span search, which takes a raw knot vector."""
 
 _RIGHT_HEAVY = np.array([0.0, 0, 0, 1, 2, 2, 2, 3, 3])
 """Degree 2, knot 2 repeated three times (p + 1) before a trailing knot: ``[2, 2)`` is empty."""
@@ -42,24 +52,6 @@ def _eval_tol(coefs: np.ndarray) -> float:
     ``(p + 1)`` times this. The actual error is far below either at these points.
     """
     return _BASIS_TOL * float(np.abs(coefs).max())
-
-
-@pytest.mark.parametrize("x", [-1e-17, -1e-16])
-def test_a_point_within_tolerance_below_a_heavy_start_takes_the_first_non_empty_span(
-    x: float,
-) -> None:
-    """Below the start, inside the band: the values and the evaluation of the start."""
-    space = BsplineSpace1D(_LEFT_HEAVY, _P)
-    assert abs(x) < float(space.tolerance)
-    coefs = np.arange(1.0, 5.0)
-    curve = Bspline(BsplineSpace([space]), coefs)
-    at_start, first_start = space.tabulate_basis([0.0])
-    vals, first = space.tabulate_basis([x])
-    assert int(first[0]) == int(first_start[0]) == 1
-    np.testing.assert_allclose(vals[0], at_start[0], rtol=0.0, atol=_BASIS_TOL)
-    assert abs(float(np.asarray(curve.evaluate(np.array([x]))).reshape(-1)[0]) - 2.0) <= _eval_tol(
-        coefs
-    )
 
 
 @pytest.mark.parametrize("x", [2.0, 2.0 + 1e-15])
@@ -115,6 +107,24 @@ def test_a_parameter_within_tolerance_below_a_clamped_start_is_in_the_first_span
     assert abs(float(below[0]) - float(at_start[0])) <= 4.0 * abs(u) + 32.0 * _UNIT_ROUNDOFF
 
 
+@pytest.mark.parametrize("x", [-1e-17, -1e-16])
+def test_a_point_within_tolerance_below_an_empty_first_span_takes_the_first_non_empty_one(
+    x: float,
+) -> None:
+    """Below the start, inside the band: the values and the evaluation of the start."""
+    space = BsplineSpace1D(_EMPTY_FIRST_SPAN, _P)
+    assert abs(x) < float(space.tolerance)
+    coefs = np.arange(1.0, 5.0)
+    curve = Bspline(BsplineSpace([space]), coefs)
+    at_start, first_start = space.tabulate_basis([0.0])
+    vals, first = space.tabulate_basis([x])
+    assert int(first[0]) == int(first_start[0]) == 1
+    np.testing.assert_allclose(vals[0], at_start[0], rtol=0.0, atol=_BASIS_TOL)
+    assert abs(float(np.asarray(curve.evaluate(np.array([x]))).reshape(-1)[0]) - 2.0) <= _eval_tol(
+        coefs
+    )
+
+
 def test_a_parameter_below_a_heavy_start_takes_the_span_of_the_first_knot() -> None:
     """Below a start repeated ``p + 2`` times the blossom span is the one ``0.0`` itself gets."""
     n = _LEFT_HEAVY.shape[0] - _P - 2
@@ -155,10 +165,10 @@ def test_a_point_past_a_heavy_end_without_validation_extrapolates_the_last_piece
 def test_a_zero_divisor_in_the_band_beside_a_sub_tolerance_span_raises() -> None:
     """The derivative status stays reachable with validation on, and maps to ``ZeroDivisionError``.
 
-    On the unsnapped knots ``[0, 0, 0, 1e-32, 1, 1, 1]`` the first span is shorter than the
+    On the unsnapped knots ``[-1, 0, 0, 1e-32, 1, 1, 1]`` the first span is shorter than the
     rounding of the band point ``-1e-15``, so ``(1e-32 + 1e-15) + (-1e-15 - 0)`` rounds to zero.
     """
-    space = BsplineSpace1D(np.array([0.0, 0, 0, 1e-32, 1, 1, 1]), _P, snap_knots=False)
+    space = BsplineSpace1D(np.array([-1.0, 0, 0, 1e-32, 1, 1, 1]), _P, snap_knots=False)
     curve = Bspline(BsplineSpace([space]), np.arange(4.0))
     with pytest.raises(ZeroDivisionError):
         curve.evaluate_derivatives(np.array([-1e-15]), [1])

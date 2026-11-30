@@ -219,6 +219,91 @@ class TestEdgeCases:
         pts = eval_pts()
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts), atol=1e-11)
 
+    @pytest.mark.parametrize("rational", [False, True])
+    def test_degree_0_double_knot_times_degree_2_drops_the_extra_copy(self, rational: bool) -> None:
+        """Issue #60: a product knot past ``degree + 1`` copies loses them with their functions.
+
+        The degree-0 ``[0, .5, .5, 1]`` (degree 0 is not limited) times a quadratic repeats 0.5
+        four times at degree 2. The extra copy's function is identically zero, so the product
+        constructs with one control point fewer and its values are ``f g``. Oracle: the operands'
+        own evaluations, multiplied, at the file's tolerance.
+        """
+        f = make_bspline([0.0, 0.5, 0.5, 1.0], 0, [[1.5], [-2.0], [3.0]])
+        g_ctrl = [[1.0, 1.0], [2.0, 0.5], [-1.0, 2.0]] if rational else [[1.0], [2.0], [-1.0]]
+        g = make_bspline([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2, g_ctrl, is_rational=rational)
+
+        h = f.multiply(g)
+
+        np.testing.assert_array_equal(
+            h.space.spaces[0].knots, [0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]
+        )
+        assert h.space.spaces[0].num_basis == 6
+        pts = eval_pts()
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
+
+    def test_degree_0_double_knot_on_the_projection_path_drops_the_extra_copy(self) -> None:
+        """The dropped copy leaves the Bezier and the minimal knot vectors alike.
+
+        ``g``'s simple knot 0.25 is raised to Bezier form and projected back, so the product is
+        projected onto its minimal knots, from which the extra copy of 0.5 must go too. Oracle:
+        the operands' own evaluations, multiplied, at the file's tolerance.
+        """
+        f = make_bspline([0.0, 0.5, 0.5, 1.0], 0, [[1.5], [-2.0], [3.0]])
+        g = make_bspline([0.0, 0.0, 0.0, 0.25, 1.0, 1.0, 1.0], 2, [[1.0], [2.0], [-1.0], [0.5]])
+
+        h = f.multiply(g)
+
+        np.testing.assert_array_equal(
+            h.space.spaces[0].knots, [0.0, 0.0, 0.0, 0.25, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]
+        )
+        pts = eval_pts()
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
+
+    @pytest.mark.parametrize("swap", [False, True])
+    def test_a_positive_degree_class_that_chains_only_in_the_product_is_refused(
+        self, swap: bool
+    ) -> None:
+        """Three knots of a linear float32 operand, separate classes under its own tolerance.
+
+        The product groups breakpoints at its tolerance rounded to float32, a hair above the
+        operand's, under which the three knots chain into one breakpoint of 3 copies at degree 1.
+        That is not a degree-0 repeat, so nothing is dropped (a dropped copy would move values
+        inside the cluster) and the product's space refuses the class, in either operand order.
+        The knots come from a search for gaps in that window; the premise asserts the lower end
+        (separate classes of the operand), and the refusal the upper.
+        """
+        # float32 values, held as the Python floats they are exactly.
+        lo, hi = (float(np.float32(v)) for v in ("-0.082945026", "0.55987614"))
+        cluster = [float(np.float32(v)) for v in ("9.24729e-08", "7.0551494e-07", "1.318557e-06")]
+        f = make_bspline(
+            [lo, lo, *cluster, hi, hi], 1, [[1.0], [-1.0], [2.0], [0.5], [1.5]], dtype=np.float32
+        )
+        g = make_bspline([lo, lo, hi, hi], 1, [[1.0], [2.0]], dtype=np.float32)
+        tol = float(f.space.spaces[0].tolerance)
+        # Separate classes under f's own tolerance: each gap, formed in float32 as the space
+        # forms it, is above that tolerance.
+        np.testing.assert_array_equal(
+            f.space.spaces[0].get_unique_knots_and_multiplicity()[1], [2, 1, 1, 1, 2]
+        )
+        c32 = np.array(cluster, dtype=np.float32)
+        assert float(np.min(np.diff(c32))) > tol
+        with pytest.raises(ValueError, match=r"repeats 4 times at degree 2"):
+            g.multiply(f) if swap else f.multiply(g)
+
+    def test_breakpoints_chaining_within_the_tolerance_are_still_refused(self) -> None:
+        """Issue #60: knots of the two operands chaining into one class past ``degree + 1``.
+
+        Each operand is legal under its own tolerance ``t``, but 0.5, 0.5 + 0.6 t and
+        0.5 + 1.2 t are one class of the product's space, of 4 knots at degree 2, which it refuses.
+        """
+        t = float(BsplineSpace1D(np.array([0.0, 0.0, 1.0, 1.0]), 1).tolerance)
+        f = make_bspline([0.0, 0.0, 0.5, 0.5 + 1.2 * t, 1.0, 1.0], 1, [[1.0], [2.0], [0.5], [3.0]])
+        g = make_bspline([0.0, 0.0, 0.5 + 0.6 * t, 1.0, 1.0], 1, [[2.0], [1.0], [-1.0]])
+        with pytest.raises(
+            ValueError, match=r"repeats 4 times at degree 2: a knot may repeat at most degree \+ 1"
+        ):
+            f.multiply(g)
+
     def test_error_dim_not_1_f(self) -> None:
         """Raises ValueError when f has dim != 1."""
         knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]

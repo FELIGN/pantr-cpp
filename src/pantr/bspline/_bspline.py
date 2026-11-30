@@ -619,7 +619,11 @@ class Bspline:
 
         For non-rational B-splines of degree ``p`` in direction ``d``, the
         result has degree ``p - 1`` in direction ``d`` and the same degree in
-        all other directions (or ``p`` when ``keep_degree=True``).
+        all other directions (or ``p`` when ``keep_degree=True``). For ``p >= 2``,
+        a knot that repeats ``p + 1`` times in direction ``d`` would repeat one
+        time too many at degree ``p - 1``, so one copy of it is dropped together with its basis
+        function, which is identically zero there: the result has one control
+        point fewer per such knot, and its values are unchanged.
 
         For rational B-splines (NURBS), the quotient rule is applied, producing
         a rational B-spline of degree ``2p`` in direction ``d``. That already
@@ -718,9 +722,11 @@ class Bspline:
                 runs: without the closing one its segment walk reads past the
                 control points, and without the opening one it returns a different
                 function. A periodic direction is converted to its open form first
-                and is unaffected.
+                and is unaffected, unless the conversion refuses it (see
+                :meth:`to_open_bspline`).
             ValueError: If a knot of a direction to be elevated repeats more than
-                ``degree + 1`` times (a space accepts one; A5.9 cannot walk it).
+                ``degree + 1`` times (a space of degree 0 accepts one; A5.9 cannot
+                walk it).
 
         References:
             Degree elevation of spline curves :cite:p:`piegl1997nurbs`.
@@ -790,8 +796,7 @@ class Bspline:
             ValueError: If the object is rational and the reduction drives a
                 control weight to zero or below.
             ValueError: If a direction to be reduced is not periodic and its knot
-                vector is not clamped, or a knot of it repeats more than
-                ``degree + 1`` times.
+                vector is not clamped.
         """
         if isinstance(degree_decrements, int):
             decrements = (degree_decrements,) * self.dim
@@ -952,7 +957,7 @@ class Bspline:
                 not an interior knot of the domain (a ghost knot of an unclamped
                 knot vector).
             ValueError: If a knot to remove is repeated more than ``degree + 1``
-                times in the knot vector (a space accepts such a vector).
+                times in the knot vector (a space of degree 0 accepts such a vector).
             TypeError: If ``num`` is not an integer.
         """
         # Periodic splines are not supported.
@@ -1020,7 +1025,8 @@ class Bspline:
                 within ``tolerance`` of it and inside the domain, which the result would hold
                 beside its clamped end.
             ValueError: If a converted direction has more than ``degree + 1`` knots equal to a
-                domain end.
+                domain end (only a periodic space of degree 0 holds one: a space of positive degree
+                refuses such a class).
         """
         return self._from_result(self._h.to_open())
 
@@ -1277,6 +1283,12 @@ class Bspline:
         non-rational operand is promoted to rational (unit weights) when the
         other is rational.
 
+        Where a degree-0 operand's repeated knot makes a breakpoint of a
+        product of positive degree repeat more than ``degree + 1`` times (the
+        product's degree), the extra copies are dropped with their identically
+        zero basis functions: the product has fewer control points and the same
+        values.
+
         Args:
             other (Bspline): The second B-spline operand. Must have the
                 same dimension, dtype, rank, and parametric domain as ``self``.
@@ -1289,6 +1301,13 @@ class Bspline:
             ValueError: If the operands have different dtypes.
             ValueError: If the operands have different ranks.
             ValueError: If the operands have different parametric domains.
+            ValueError: If knots of the operands, separate classes of each, chain
+                within the tolerance into one class of more than ``degree + 1``
+                knots: refused by the product's space, naming the first class of
+                its knot vector above the product's ``degree + 1``, or earlier by
+                the knot insertion that brings an operand to Bezier form
+                ("Inserting these knots would exceed the maximum multiplicity",
+                the operand's ``degree + 1``).
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
 

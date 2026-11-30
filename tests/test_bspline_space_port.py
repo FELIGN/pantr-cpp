@@ -55,14 +55,15 @@ def _eps(dtype: type) -> float:
 # A zero divisor in the derivative recurrence
 # ---------------------------------------------------------------------------
 
-_LEFT_HEAVY = [0, 0, 0, 0, 1, 1, 1]
-"""Degree 2 with the left end repeated four times (p + 2): the span just left of 0 is empty."""
+_EMPTY_FIRST_SPAN = [-1, 0, 0, 0, 1, 1, 1]
+"""Degree 2, the start repeated ``p + 1`` times after an external knot: the span just left of 0
+is empty, as a start repeated ``p + 2`` times (now refused) made it."""
 
 _BAND_POINT = -1e-17
 """Left of 0 by far less than the knot tolerance (8 eps), so inside the band validation admits."""
 
 _FAR_POINT = -1e20
-"""Far left of the domain (reachable with ``validate=False`` only). On the first non-empty span
+"""Far left of the domain (reachable with ``validate=False`` only). On the first span
 ``[0, 1)`` the recurrence's knot differences ``(1 - x) + (x - 0)`` round to ``1e20 - 1e20 = 0`` in
 either float type, so the first derivative row divides by zero."""
 
@@ -87,7 +88,7 @@ def test_a_zero_divisor_raises_at_every_batch_size(n: int, position: str, dtype:
     Catches: the status of the C++ kernel lost on the pool path (a chunk's failure not reaching
     the caller), or reported only for small batches, as the previous release did.
     """
-    space = BsplineSpace1D(np.array(_LEFT_HEAVY, dtype=dtype), 2)
+    space = BsplineSpace1D(np.array(_EMPTY_FIRST_SPAN, dtype=dtype), 2)
     at = {"first": 0, "middle": n // 2, "last": n - 1}[position]
     pts = _batch(n, dtype, at, _FAR_POINT)
 
@@ -97,13 +98,13 @@ def test_a_zero_divisor_raises_at_every_batch_size(n: int, position: str, dtype:
 
 @pytest.mark.parametrize("n", [1, 5000])
 def test_a_point_in_the_tolerance_band_takes_the_first_non_empty_span(n: int) -> None:
-    """A point validation admits below a start repeated ``p + 2`` times has the start's derivative.
+    """A point validation admits below an empty first span has the start's derivative.
 
     It used to land on the empty span ``[0, 0)`` and raise ``ZeroDivisionError``. Oracle: the
     derivatives at ``0.0``; the point differs by ``1e-17`` times a second derivative of 4, far
     below the bound the Bernstein control below asserts for the first row, ``16 (p + 1) eps (2p)``.
     """
-    space = BsplineSpace1D(_LEFT_HEAVY, 2)
+    space = BsplineSpace1D(_EMPTY_FIRST_SPAN, 2)
     assert float(space.tolerance) > abs(_BAND_POINT)
     at = n // 2
 
@@ -126,7 +127,7 @@ def test_order_zero_at_the_band_point_is_the_basis_at_the_start(n: int) -> None:
     asserted the values non-negative, which that piece breaks). ``8 eps`` is the bound it put on
     the values above 1.
     """
-    space = BsplineSpace1D(_LEFT_HEAVY, 2)
+    space = BsplineSpace1D(_EMPTY_FIRST_SPAN, 2)
     at = n // 2
 
     values, first = space.tabulate_basis_derivatives(_batch(n, np.float64, at), 0, validate=False)
@@ -144,12 +145,13 @@ def test_the_same_space_without_the_offending_point_is_the_bernstein_basis(
 ) -> None:
     """Control: in-domain points on this space give the quadratic Bernstein basis, first index 1.
 
-    The left function of a left end of multiplicity 4 has empty support, so on [0, 1] the other
-    three are the Bernstein polynomials ((1-x)^2, 2x(1-x), x^2) and their derivatives
-    (-2(1-x), 2-4x, 2x), (2, -4, 2) and 0. Tolerances: the values 16 eps (8 p eps), the first
-    derivative row 16 (p + 1) eps (2p)^1 and the second 16 (p + 1) eps (2p)^2 with unit knot gaps.
+    The first function lies wholly before the domain, so on [0, 1] the other three are the
+    Bernstein polynomials ((1-x)^2, 2x(1-x), x^2) and their derivatives (-2(1-x), 2-4x, 2x),
+    (2, -4, 2) and 0. Tolerances: the values 16 eps (8 p eps), the
+    first derivative row 16 (p + 1) eps (2p)^1 and the second 16 (p + 1) eps (2p)^2 with unit knot
+    gaps.
     """
-    space = BsplineSpace1D(np.array(_LEFT_HEAVY, dtype=dtype), 2)
+    space = BsplineSpace1D(np.array(_EMPTY_FIRST_SPAN, dtype=dtype), 2)
     x = _batch(n, dtype, None)
     xd = x.astype(np.float64)
     want = np.empty((n, 4, 3))

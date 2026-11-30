@@ -629,11 +629,12 @@ TEST_CASE("knot removal: at degree 0 the default removes nothing and grows no fl
 }
 
 TEST_CASE("knot removal: a knot repeated more than degree + 1 times is refused, not walked") {
-  // A space accepts such a vector (the basis function over an empty interval is zero). The kernel
-  // seeds its scratch row `degree - s + 2` for a knot of multiplicity `s`: from `s = degree + 3`
-  // that row is below the buffer (the sanitizer builds of this test report the write), and at
-  // `s = degree + 2` it is the other seed's row. The Numba kernel this replaces survived only
-  // because a negative index wraps there. Multiplicity `degree + 1` itself (a C^-1 knot) is served.
+  // A space refuses such a vector, so only the raw 1D entry point, which takes the knots as a
+  // span, reaches the refusal. The kernel seeds its scratch row `degree - s + 2` for a knot of
+  // multiplicity `s`: from `s = degree + 3` that row is below the buffer (the sanitizer builds of
+  // this test report the write), and at `s = degree + 2` it is the other seed's row. The Numba
+  // kernel this replaces survived only because a negative index wraps there. Multiplicity
+  // `degree + 1` itself (a C^-1 knot) is served, by the spline entry point and by the raw one.
   for (int p = 1; p <= 4; ++p) {
     for (const int extra : {1, 2, 3}) {
       const int s = p + extra;
@@ -643,15 +644,16 @@ TEST_CASE("knot removal: a knot repeated more than degree + 1 times is refused, 
       std::vector<double> interior{0.25};
       interior.insert(interior.end(), static_cast<std::size_t>(s), 0.5);
       interior.push_back(0.75);
-      const auto many = std::vector<Dir>{{clamped(p, interior), p}};
-      const bs::Bspline<double> b = make_spline<double>(many, 2, false, 17U);
-      for (const std::optional<double> tol :
-           {std::optional<double>{}, std::optional<double>{1.0e9},
-            std::optional<double>{std::numeric_limits<double>::infinity()}}) {
+      const std::vector<double> k = clamped(p, interior);
+      const std::vector<double> cp = values(k.size() - static_cast<std::size_t>(p) - 1, 17U);
+      for (const double tol : {1.0e9, std::numeric_limits<double>::infinity()}) {
         for (const std::optional<long long> num :
              {std::optional<long long>{}, std::optional<long long>{1}}) {
-          const std::string msg =
-              message_of([&] { static_cast<void>(remove_in<double>(b, 0, {0.5}, num, tol)); });
+          const std::string msg = message_of([&] {
+            static_cast<void>(bs::remove_knot_1d<double>(
+                sp(k), p, pantr::mdview<const double, 2>(cp.data(), cp.size(), 1), 0.5, num, 1e-12,
+                tol));
+          });
           if (s > p + 1) {
             CHECK(msg == "Knot removal cannot remove the knot 0.5, which the knot vector repeats " +
                              std::to_string(s) + " times at degree " + std::to_string(p) +
@@ -662,17 +664,35 @@ TEST_CASE("knot removal: a knot repeated more than degree + 1 times is refused, 
           }
         }
       }
+      if (s == p + 1) {
+        const auto many = std::vector<Dir>{{clamped(p, interior), p}};
+        const bs::Bspline<double> b = make_spline<double>(many, 2, false, 17U);
+        CHECK(message_of([&] {
+                static_cast<void>(
+                    remove_in<double>(b, 0, {0.5}, std::nullopt, std::optional<double>{1.0e9}));
+              }) == "<no exception>");
+      }
     }
   }
-  // The raw 1D entry point refuses it too (degree 1 with four copies, degree 2 with five).
-  for (const int p : {1, 2}) {
-    const std::vector<double> interior(static_cast<std::size_t>(p + 3), 0.5);
-    const std::vector<double> k = clamped(p, interior);
-    const std::vector<double> cp = values(k.size() - static_cast<std::size_t>(p) - 1, 5U);
-    CHECK_THROWS_AS(static_cast<void>(bs::remove_knot_1d<double>(
-                        sp(k), p, pantr::mdview<const double, 2>(cp.data(), cp.size(), 1), 0.5,
-                        std::nullopt, 1e-12, std::numeric_limits<double>::infinity())),
-                    pantr::value_error);
+  // Degree 0 is the one space that holds such a knot: the spline entry point refuses it for the
+  // default tolerance, an explicit one and an explicit count alike, from `degree + 2` copies to
+  // past `degree + 3`, where the scratch row would lie below the buffer.
+  for (const std::size_t copies : {2U, 3U, 4U}) {
+    CAPTURE(copies);
+    std::vector<double> k0{0.0};
+    k0.insert(k0.end(), copies, 0.5);
+    k0.push_back(1.0);
+    const bs::Bspline<double> b0 = make_spline<double>({Dir{k0, 0}}, 2, false, 17U);
+    for (const std::optional<double> tol :
+         {std::optional<double>{}, std::optional<double>{1.0e9}}) {
+      for (const std::optional<long long> num :
+           {std::optional<long long>{}, std::optional<long long>{1}}) {
+        CHECK(message_of([&] { static_cast<void>(remove_in<double>(b0, 0, {0.5}, num, tol)); }) ==
+              "Knot removal cannot remove the knot 0.5, which the knot vector repeats " +
+                  std::to_string(copies) +
+                  " times at degree 0: a knot may repeat at most degree + 1 = 1 times.");
+      }
+    }
   }
 }
 

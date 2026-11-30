@@ -991,13 +991,14 @@ TEST_CASE("product: a short direction beside a long one leaves no control point 
 }
 
 TEST_CASE("product: a breakpoint above degree + 1 zero-fills the row no element writes") {
-  // Oracle: determinism and the documented zero. A degree-1 operand whose interior knot 0.5
-  // repeats 3 = degree + 2 times gives the degree-2 product a breakpoint of multiplicity
-  // 3 + 1 = 4 there, one above degree + 1 = 3, so the Bezier form has a row no element writes:
-  // row 3, between the three rows of each element. The heap is first filled with NaN in the sizes
-  // the product allocates, so a row left as allocated reads NaN; the row must be zero, and two
-  // products of the same operands must agree.
-  const Dir d{{0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0}, 1};
+  // Oracle: the documented zero, and the exact products at the ends. At degree 0, where a space
+  // does not limit a repeat (one of positive degree refuses a class above degree + 1), operands
+  // whose interior knot 0.5 repeats twice give the degree-0 product a breakpoint of multiplicity
+  // 2 there, one above degree + 1 = 1, so the Bezier form has a row no element writes: row 1,
+  // between the two elements, the function of empty support. The heap is first filled with NaN in
+  // the sizes the product allocates, so a row left as allocated reads NaN; the row must be zero,
+  // and the end rows are the one-rounding products of the operands' end coefficients.
+  const Dir d{{0.0, 0.5, 0.5, 1.0}, 0};
   const bs::Bspline<double> f = make_spline<double>({d}, 1, false, 3U);
   const bs::Bspline<double> g = make_spline<double>({d}, 1, false, 4U);
   {
@@ -1007,15 +1008,100 @@ TEST_CASE("product: a breakpoint above degree + 1 zero-fills the row no element 
     }
   }
   const bs::Bspline<double> h = bs::multiply<double>(f, g);
-  REQUIRE(interior_structure<double>(dir_space<double>(h, 0)).at(0).mult == 4);
-  for (const double v : h.control_points()) {
-    REQUIRE(std::isfinite(v));
+  REQUIRE(interior_structure<double>(dir_space<double>(h, 0)).at(0).mult == 2);
+  REQUIRE(h.control_points().size() == 3);
+  CHECK(h.control_points()[1] == 0.0);
+  CHECK(h.control_points()[0] == f.control_points()[0] * g.control_points()[0]);
+  CHECK(h.control_points()[2] == f.control_points()[2] * g.control_points()[2]);
+}
+
+TEST_CASE_TEMPLATE("product: a degree-0 double knot times a positive degree drops the extra copy",
+                   T, double, float) {
+  // Issue #60. A degree-0 operand may repeat a knot (degree 0 is not limited), and its product
+  // with a degree-q operand repeats it `2 + q` times at degree `q`, one more than a space of
+  // positive degree accepts. The extra copy goes with its function, which is identically zero
+  // (all its knots are the one breakpoint): the product constructs, has one control point fewer
+  // per such knot in each direction, and its values are those of `f g`. Oracle: the exact values
+  // of the operands, multiplied exactly, against the exact value of the product, under the file's
+  // derived bound (the Bezier route: no change of representation). Both directions are reduced in
+  // the 2D case, so the copy is dropped along either axis of the control net.
+  const Dir double0{{0.0, 0.5, 0.5, 1.0}, 0};
+  const Dir clamped2{{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}, 2};
+  const Dir clamped1{{0.0, 0.0, 1.0, 1.0}, 1};
+  for (const bool rational : {false, true}) {
+    CAPTURE(rational);
+    const bs::Bspline<T> f = make_spline<T>({double0}, 2, false, 41U);
+    const bs::Bspline<T> g = make_spline<T>({clamped2}, 2, rational, 42U);
+    const bs::Bspline<T> h = bs::multiply<T>(f, g);
+    CHECK(knots_of<T>(h, 0) == cast_all<T>({0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1}));
+    CHECK(h.shape()[0] == 6);
+    expect_product_values<T>(f, g, h, Route::bezier);
+
+    const bs::Bspline<T> f2 = make_spline<T>({double0, clamped1}, 1, rational, 43U);
+    const bs::Bspline<T> g2 = make_spline<T>({clamped2, double0}, 1, false, 44U);
+    const bs::Bspline<T> h2 = bs::multiply<T>(f2, g2);
+    CHECK(knots_of<T>(h2, 0) == cast_all<T>({0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1}));
+    CHECK(knots_of<T>(h2, 1) == cast_all<T>({0, 0, 0.5, 0.5, 1, 1}));
+    CHECK(h2.shape()[0] == 6);
+    CHECK(h2.shape()[1] == 4);
+    expect_product_values<T>(f2, g2, h2, Route::bezier);
   }
-  REQUIRE(h.control_points().size() == 7);
-  CHECK(h.control_points()[3] == 0.0);
-  const bs::Bspline<double> again = bs::multiply<double>(f, g);
-  CHECK(std::vector<double>(h.control_points().begin(), h.control_points().end()) ==
-        std::vector<double>(again.control_points().begin(), again.control_points().end()));
+}
+
+TEST_CASE_TEMPLATE("product: a dropped copy leaves the projected product too", T, double, float) {
+  // The simple knot 0.25 of `g` is raised to Bezier form and projected back, so the product goes
+  // through the projection onto its minimal knots, which must lose the extra copy of 0.5 as the
+  // Bezier knots do. Oracle as above, under the file's bound for the projected route.
+  const bs::Bspline<T> f = make_spline<T>({Dir{{0.0, 0.5, 0.5, 1.0}, 0}}, 1, false, 47U);
+  const bs::Bspline<T> g = make_spline<T>({Dir{{0, 0, 0, 0.25, 1, 1, 1}, 2}}, 1, false, 48U);
+  const bs::Bspline<T> h = bs::multiply<T>(f, g);
+  CHECK(knots_of<T>(h, 0) == cast_all<T>({0, 0, 0, 0.25, 0.5, 0.5, 0.5, 1, 1, 1}));
+  expect_product_values<T>(f, g, h, Route::projected);
+}
+
+TEST_CASE("product: a positive-degree class chained only at the product's tolerance is refused") {
+  // Three knots of a linear float operand are separate classes under its own tolerance, but the
+  // product groups breakpoints at its tolerance rounded to float, a hair above, where they chain
+  // into one breakpoint of 3 copies at degree 1. That is not a degree-0 repeat, so nothing is
+  // dropped (a dropped copy would move values inside the cluster) and the product's space refuses
+  // the class, in either order. The knots come from a search for gaps in that window; the premise
+  // asserts its lower end (separate classes of the operand), and the refusal its upper.
+  const float lo = -0.082945026F;
+  const float hi = 0.55987614F;
+  const std::vector<float> kf = {lo, lo, 9.24729e-08F, 7.0551494e-07F, 1.318557e-06F, hi, hi};
+  const std::vector<float> kg = {lo, lo, hi, hi};
+  const std::vector<float> cf = {1.0F, -1.0F, 2.0F, 0.5F, 1.5F};
+  const std::vector<float> cg = {1.0F, 2.0F};
+  const bs::BsplineSpace1D<float> sf(sp(kf), 1);
+  const auto classes = sf.unique_knots_and_multiplicity(false);
+  REQUIRE(std::vector<std::int64_t>(classes.second.begin(), classes.second.end()) ==
+          std::vector<std::int64_t>{2, 1, 1, 1, 2});
+  const bs::Bspline<float> f(bs::BsplineSpace<float>({sf}), sp(cf), false);
+  const bs::Bspline<float> g(bs::BsplineSpace<float>({bs::BsplineSpace1D<float>(sp(kg), 1)}),
+                             sp(cg), false);
+  for (const bool swap : {false, true}) {
+    CAPTURE(swap);
+    CHECK_THROWS_WITH_AS(
+        static_cast<void>(swap ? bs::multiply<float>(g, f) : bs::multiply<float>(f, g)),
+        doctest::Contains("repeats 4 times at degree 2"), pantr::value_error);
+  }
+}
+
+TEST_CASE("product: breakpoints that chain within the tolerance are still refused") {
+  // Issue #60. Each operand's knots are classes of at most `degree + 1` under its own tolerance
+  // `t`, but 0.5, 0.5 + 0.6 t and 0.5 + 1.2 t chain into one class of the product's space, of 4
+  // knots at degree 2. No breakpoint of the product repeats past `degree + 1`, so nothing is
+  // dropped, and the space refuses the class, naming it.
+  const double t = bs::BsplineSpace1D<double>(sp(std::vector<double>{0, 0, 1, 1}), 1).tolerance();
+  const bs::Bspline<double> f =
+      make_spline<double>({Dir{{0, 0, 0.5, 0.5 + 1.2 * t, 1, 1}, 1}}, 1, false, 45U);
+  const bs::Bspline<double> g =
+      make_spline<double>({Dir{{0, 0, 0.5 + 0.6 * t, 1, 1}, 1}}, 1, false, 46U);
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::multiply<double>(f, g)),
+      doctest::Contains("repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3 "
+                        "times."),
+      pantr::value_error);
 }
 
 TEST_CASE("product: each direction groups its knots at its own tolerance") {

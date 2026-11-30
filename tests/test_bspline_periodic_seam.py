@@ -13,6 +13,7 @@ arithmetic; it shares no code with the library's conversion or evaluation. The t
 ``atol=1e-12`` the existing ``to_open_bspline`` tests assert (``tests/test_bspline_conversion.py``).
 """
 
+import re
 from collections.abc import Callable
 
 import numpy as np
@@ -312,16 +313,24 @@ class TestUnclampedEndCopies:
         np.testing.assert_allclose(got, want, atol=_ATOL, rtol=0.0)
 
     def test_more_than_degree_plus_one_copies_is_refused(self) -> None:
-        """Four copies of the start at degree 2 are not a knot vector of that degree."""
+        """Four copies of the start at degree 2 are refused when the space is built."""
         with pytest.raises(
-            ValueError, match=r"^to_open: the domain end 0\.0 has 4 copies, more than degree"
+            ValueError,
+            match=re.escape(
+                "the knot 0.0 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3"
+                " times."
+            ),
         ):
             _open_of([0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 3.0], 2)
 
     def test_more_than_degree_plus_one_copies_of_the_end_is_refused(self) -> None:
         """Four copies of the domain end at degree 2, before an external knot, are refused."""
         with pytest.raises(
-            ValueError, match=r"^to_open: the domain end 1\.0 has 4 copies, more than degree"
+            ValueError,
+            match=re.escape(
+                "the knot 1.0 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3"
+                " times."
+            ),
         ):
             _open_of([0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 2.0], 2)
 

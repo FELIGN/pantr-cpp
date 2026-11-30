@@ -964,13 +964,13 @@ TEST_CASE("bspline: derivative orders are checked before the points, length firs
 }
 
 TEST_CASE("bspline: a point in the band below an empty start span has the start's derivative") {
-  // Regression. Degree 2 with the left end repeated four times (p + 2): the clamped span just
-  // left of 0 is empty, and a point inside the tolerance band left of 0 used to land there and
-  // divide by zero in the derivative recurrence. It now takes the first non-empty span [0, 1).
-  // Oracle: on [0, 1) the Bernstein coefficients are 2, 3, 4, so the curve is 2 + 2 x: its
-  // derivative is 2 everywhere and its value at -1e-17 is 2 - 2e-17, below one unit of roundoff
-  // of 2. Tolerance 8 eps on values of 2.
-  const std::vector<double> knots = {0, 0, 0, 0, 1, 1, 1};
+  // Regression. Degree 2 with the left end repeated p + 1 = 3 times after an external knot -1:
+  // the span [knots[2], knots[3]] = [0, 0] just left of the domain is empty, and a point inside the
+  // tolerance band left of 0 used to land there and divide by zero in the derivative recurrence. It
+  // now takes the first non-empty span [0, 1). Oracle: on [0, 1) the Bernstein coefficients are 2,
+  // 3, 4, so the curve is 2 + 2 x: its derivative is 2 everywhere and its value at -1e-17 is 2 -
+  // 2e-17, below one unit of roundoff of 2. Tolerance 8 eps on values of 2.
+  const std::vector<double> knots = {-1, 0, 0, 0, 1, 1, 1};
   std::vector<bs::BsplineSpace1D<double>> spaces;
   spaces.emplace_back(sp(knots), 2);
   const std::vector<double> cp = {1, 2, 3, 4};

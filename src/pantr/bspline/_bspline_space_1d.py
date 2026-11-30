@@ -183,7 +183,9 @@ class BsplineSpace1D:
 
     An instance always has :attr:`num_intervals` at least 1: a knot vector whose
     in-domain knots all fall in one class is refused at construction, since such a
-    space has no cell and nothing can be evaluated, tabulated or located on it.
+    space has no cell and nothing can be evaluated, tabulated or located on it. At
+    positive degree no knot repeats more than ``degree + 1`` times, wherever it lies,
+    so every basis function is non-zero somewhere.
 
     The value is immutable: the knots are copied into a compiled value at
     construction, everything derived from them is computed then, and the arrays
@@ -239,9 +241,11 @@ class BsplineSpace1D:
                 means the requested spacing is finer than the dtype resolves at that
                 coordinate magnitude. ``snap_knots=False`` bypasses the merging and
                 the snapping diagnosis, but not the interval requirement. Also, at
-                positive degree, if the last knot repeats more than ``degree + 1``
-                times, which leaves a space whose basis does not sum to one at the
-                right endpoint.
+                positive degree, if any knot repeats more than ``degree + 1`` times,
+                wherever it lies (first, interior, last or external knot): at the last
+                knot the basis would not sum to one at the right endpoint, and anywhere
+                else the space would hold an identically zero basis function. Degree 0
+                is not limited.
             TypeError: If knots cannot be converted to a numpy array.
         """
         if degree < 0:

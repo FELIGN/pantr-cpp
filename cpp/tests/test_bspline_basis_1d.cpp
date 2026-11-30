@@ -96,7 +96,7 @@ const std::vector<Case>& cases() {
       {"periodic cardinal cubic", {-3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7}, 3, true, true},
       {"periodic C0 quadratic", {-0.5, 0, 0, 0.5, 0.5, 1, 1, 1.5}, 2, true, true},
       {"offset domain", {100, 100, 100, 100.5, 101, 101, 101}, 2, false, true},
-      {"left end of multiplicity p + 2", {0, 0, 0, 0, 1, 1, 1}, 2, false, false},
+      {"empty first span after an external knot", {-1, 0, 0, 0, 1, 1, 1}, 2, false, false},
       {"Bezier cubic on [2, 6]", {2, 2, 2, 2, 6, 6, 6, 6}, 3, false, true},
       {"Bezier quadratic", {0, 0, 0, 1, 1, 1}, 2, false, true},
       {"Bezier linear", {-1, -1, 3, 3}, 1, false, true},
@@ -478,10 +478,10 @@ TEST_CASE("space1d: a tie between a point and a knot is decided in the wider typ
 // ---- the status of a zero divisor -------------------------------------------------------------
 
 TEST_CASE("space1d: a zero divisor in the derivative recurrence is reported, not returned") {
-  // [0, 0, 0, 0, 1, 1, 1] at degree 2, and the point -1e20 far outside the domain (validate ==
+  // [-1, 0, 0, 0, 1, 1, 1] at degree 2, and the point -1e20 far outside the domain (validate ==
   // false): on the first non-empty span [0, 1) the knot differences (1 - x) + (x - 0) round to
   // 1e20 - 1e20 = 0, and the derivative rows divide by them.
-  const std::vector<double> knots = {0, 0, 0, 0, 1, 1, 1};
+  const std::vector<double> knots = {-1, 0, 0, 0, 1, 1, 1};
   const bs::BsplineSpace1D<double> s(sp(knots), 2);
   const std::vector<double> bad = {-1e20};
   CHECK_FALSE(s.tabulate_basis_derivatives<double>(bad, 1, false).complete);
@@ -497,7 +497,7 @@ TEST_CASE("space1d: a zero divisor in the derivative recurrence is reported, not
   CHECK(s.tabulate_basis_derivatives<double>(good, 3, true).complete);
   // Reachable with validation on: the unsnapped first span [0, 1e-32) is shorter than the rounding
   // of the band point -1e-15, so (1e-32 + 1e-15) + (-1e-15 - 0) rounds to zero.
-  const std::vector<double> unsnapped = {0, 0, 0, 1e-32, 1, 1, 1};
+  const std::vector<double> unsnapped = {-1, 0, 0, 1e-32, 1, 1, 1};
   const bs::BsplineSpace1D<double> u(sp(unsnapped), 2, false, false);
   const std::vector<double> band = {-1e-15};
   REQUIRE(u.contains<double>(-1e-15));
@@ -507,7 +507,8 @@ TEST_CASE("space1d: a zero divisor in the derivative recurrence is reported, not
 TEST_CASE("space1d: a point in the band beside an empty end span takes the nearest non-empty one") {
   // Regression: the span search clamped such a point onto the empty span at the end, where the
   // values were all zero and the derivative rows divided by zero. Left: the start 0 repeated
-  // p + 2 = 4 times, and -1e-17 inside the knot tolerance below it. Right: the end 2 repeated
+  // p + 1 = 3 times after an external knot, so the span [knots[p], knots[p + 1]] is empty, and
+  // -1e-17 inside the knot tolerance below it. Right: the end 2 repeated
   // p + 1 = 3 times before a trailing knot, and the end itself. Oracle: the values and first
   // derivative at the start (the band point differs from it by 1e-17 times a derivative of order
   // 4), and at the right end the left limit of the last non-empty span [1, 2): values [0, 0, 1]
@@ -517,7 +518,7 @@ TEST_CASE("space1d: a point in the band beside an empty end span takes the neare
   const double tol0 = 8.0 * 3.0 * eps_of<double>();
   const double tol1 = 16.0 * 3.0 * eps_of<double>() * 4.0;
   {
-    const std::vector<double> knots = {0, 0, 0, 0, 1, 1, 1};
+    const std::vector<double> knots = {-1, 0, 0, 0, 1, 1, 1};
     const bs::BsplineSpace1D<double> s(sp(knots), 2);
     REQUIRE(s.contains<double>(-1e-17));
     const std::vector<double> band = {-1e-17};
@@ -555,7 +556,7 @@ TEST_CASE("space1d: the incomplete status survives a batch run on the pool") {
   // chunked over the pool; one bad point in the middle must still make the status false, and a
   // batch without one must be complete.
   constexpr std::size_t n = 20000;
-  const std::vector<double> knots = {0, 0, 0, 0, 1, 1, 1};
+  const std::vector<double> knots = {-1, 0, 0, 0, 1, 1, 1};
   const bs::BsplineSpace1D<double> s(sp(knots), 2);
   REQUIRE(pantr::parallel::worth_parallel(
       n, pantr::parallel::WorkEstimate{bs::detail::derivs_ops_per_point(2, 1)}));

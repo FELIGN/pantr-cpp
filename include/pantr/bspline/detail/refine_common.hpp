@@ -40,6 +40,110 @@ struct KnotsAndCtrl {
 
 namespace detail {
 
+/// The knot copies and basis functions of a knot vector that remain once each class of more than
+/// `degree + 1` knots loses its extra copies (`excess_copies`).
+///
+/// Attributes:
+///     keep_knot (std::vector<bool>): One flag per knot, false for a dropped copy.
+///     keep_row (std::vector<bool>): One flag per basis function, false for a dropped function.
+///     any (bool): Whether anything is dropped.
+struct ExcessCopies {
+  std::vector<bool> keep_knot;
+  std::vector<bool> keep_row;
+  bool any = false;
+};
+
+/// Mark the copies a knot vector holds past `degree + 1` per class, and the functions over them.
+///
+/// In a class of `m > degree + 1` knots starting at index `a`, the functions
+/// `a .. a + m - degree - 2` have all their `degree + 2` knots in the class, and the copies
+/// `a + 1 .. a + m - degree - 1` are marked with them: after the class's first copy and before its
+/// last, so the vector's first and last knots stay. Each other function reaches at most
+/// `degree + 1` copies of the class, and that many remain. Degree 0 is not limited, as a space
+/// does not limit it, and marks nothing.
+///
+/// Args:
+///     multiplicities (std::span<const std::int64_t>): The number of knots in each class, in
+///         order; they sum to `n_knots`.
+///     degree (int): The degree, `>= 0`.
+///     n_knots (std::size_t): The length of the knot vector, `> degree`.
+///
+/// Returns:
+///     ExcessCopies: The flags; every flag true where no class exceeds `degree + 1`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+[[nodiscard]] inline ExcessCopies excess_copies(std::span<const std::int64_t> multiplicities,
+                                                int degree, std::size_t n_knots) {
+  ExcessCopies out{std::vector<bool>(n_knots, true),
+                   std::vector<bool>(n_knots - static_cast<std::size_t>(degree) - 1, true), false};
+  if (degree == 0) {
+    return out;
+  }
+  const auto limit = static_cast<std::int64_t>(degree) + 1;
+  std::size_t start = 0;
+  for (const std::int64_t m : multiplicities) {
+    if (m > limit) {
+      const auto excess = static_cast<std::size_t>(m - limit);
+      for (std::size_t j = 0; j < excess; ++j) {
+        out.keep_knot[start + 1 + j] = false;
+        out.keep_row[start + j] = false;
+      }
+      out.any = true;
+    }
+    start += static_cast<std::size_t>(m);
+  }
+  return out;
+}
+
+/// The knots `keep` flags, in order.
+///
+/// Args:
+///     knots (std::span<const T>): The knot vector.
+///     keep (const std::vector<bool>&): One flag per knot.
+///
+/// Returns:
+///     std::vector<T>: The flagged knots.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::vector<T> kept_knots(std::span<const T> knots, const std::vector<bool>& keep) {
+  std::vector<T> out;
+  for (std::size_t i = 0; i < knots.size(); ++i) {
+    if (keep[i]) {
+      out.push_back(knots[i]);
+    }
+  }
+  return out;
+}
+
+/// The rows of a matrix `keep` flags, in order.
+///
+/// Args:
+///     m (mdview<const T, 2>): The matrix.
+///     keep (const std::vector<bool>&): One flag per row.
+///
+/// Returns:
+///     NdArray<T>: The flagged rows, extents `(count, m.extent(1))`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] NdArray<T> kept_rows(mdview<const T, 2> m, const std::vector<bool>& keep) {
+  const std::size_t cols = m.extent(1);
+  const auto count = static_cast<std::size_t>(std::count(keep.begin(), keep.end(), true));
+  NdArray<T> out({count, cols}, for_overwrite);
+  std::size_t r = 0;
+  for (std::size_t i = 0; i < keep.size(); ++i) {
+    if (keep[i]) {
+      std::copy_n(m.data_handle() + i * cols, cols, out.data() + r * cols);
+      ++r;
+    }
+  }
+  return out;
+}
+
 /// Spell a storage-type value as NumPy spells an element of an array of that dtype in a message:
 /// the shortest decimal string that reads back to the same value in that type.
 ///

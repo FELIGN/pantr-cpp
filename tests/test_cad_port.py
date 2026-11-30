@@ -407,15 +407,44 @@ def test_mixed_make_compat_refuses_knots_that_round_to_one_float32() -> None:
 
     Each side receives the other's two copies, and on the way back to float32 the four round to
     one value of multiplicity 4 at degree 1. The previous release inserted in float32 and refused
-    with this message; the port refuses at the same call rather than return a space no later
-    operation accepts.
+    on the insertion's multiplicity bound; the port refuses at the same call, with the message of
+    the space that would hold the four knots, rather than return a space no later operation
+    accepts.
     """
     cp = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]]
     knots = [0.0, 0.0, 0.3, 0.3, 1.0, 1.0]
     a = _curve(cp, knots=knots)
     b = _curve(cp, knots=knots, dtype=np.float32)
-    with pytest.raises(ValueError, match="exceed the maximum multiplicity of 2"):
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "the knot 0.3 repeats 4 times at degree 1: a knot may repeat at most degree + 1 = 2"
+            " times."
+        ),
+    ):
         make_compat(a, b)
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_mixed_make_compat_at_degree_0_refuses_knots_that_round_to_one_float32(
+    swap: bool,
+) -> None:
+    """At degree 0, which a space does not limit, the narrowing check itself refuses.
+
+    The double knots ``0.5`` and ``0.5 + 1e-9`` round to one float32 value: two copies at
+    degree 0, one more than ``degree + 1``. The float32 space accepts that, so the refusal is
+    the narrowing check's, after the cast.
+    """
+    a = _curve([[0.0], [1.0]], degree=0, knots=[0.0, 0.5, 1.0], dtype=np.float32)
+    b = _curve([[0.0], [1.0], [2.0]], degree=0, knots=[0.0, 0.5, 0.5 + 1e-9, 1.0])
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "Inserting these knots would exceed the maximum multiplicity of 1. Maximum "
+            "multiplicity found: 2."
+        ),
+    ):
+        make_compat(*((b, a) if swap else (a, b)))
 
 
 def test_a_mixed_coons_patch_with_a_knot_rounded_to_float32_is_built() -> None:

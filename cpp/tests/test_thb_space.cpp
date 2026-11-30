@@ -1576,15 +1576,10 @@ TEST_CASE("THBSplineSpace: the constructor refuses what the Python implementatio
                        pantr::value_error);
   }
   SUBCASE("a root function with an empty support is refused") {
-    // Knots the 1D space accepts, with a multiplicity of four at degree 2: the function whose
-    // knots `t_i .. t_{i + 3}` are all equal has a zero-width support, which no interval holds.
-    Setup inner{
-        {{0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0}}, {2}, {2}, {std::nullopt}, {}, true};
-    THB_THROWS_WITH_AS(make_space(inner),
-                       doctest::Contains("B-spline function(s) with empty support detected at "
-                                         "indices [3]. This indicates an invalid B-spline space."),
-                       pantr::state_error);
-    Setup first{{{0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0}}, {2}, {2}, {std::nullopt}, {}, true};
+    // A knot before the domain start, beside `degree` copies of the start: the function whose
+    // knots `t_0 .. t_3` are `-1, 0, 0, 0` lies wholly before the domain, so no interval holds it.
+    // (The same function with a start knot of multiplicity four is refused by the 1D space.)
+    Setup first{{{-1.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0}}, {2}, {2}, {std::nullopt}, {}, true};
     THB_THROWS_WITH_AS(make_space(first),
                        doctest::Contains("B-spline function(s) with empty support detected at "
                                          "indices [0]."),

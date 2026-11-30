@@ -208,10 +208,14 @@ class TestRuled:
     @pytest.mark.parametrize(
         ("u_knots", "nu", "shapes"),
         [
-            ([0.0, 0.0, 0.0, 1.0, 1.0], 3, r"\(3, 2\) and \(2, 3\)"),  # a zero-support end function
+            (
+                [-1.0, 0.0, 0.0, 1.0, 1.0],
+                3,
+                r"\(3, 2\) and \(2, 3\)",
+            ),  # a function before the start
             ([-1.0, 0.0, 0.0, 1.0, 1.0, 2.0], 4, r"\(4, 2\) and \(2, 4\)"),  # knots off the domain
         ],
-        ids=["zero-support-end-function", "knots-outside-the-domain"],
+        ids=["function-before-the-start", "knots-outside-the-domain"],
     )
     def test_ruled_refuses_nets_of_one_size_and_different_shapes(
         self, u_knots: list[float], nu: int, shapes: str
@@ -238,7 +242,7 @@ class TestRuled:
         two inexact directions remain and ``d = 2`` holds.
         """
         cp = self._net(3, 2)
-        u_knots = [0.0, 0.0, 0.0, 1.0, 1.0]
+        u_knots = [-1.0, 0.0, 0.0, 1.0, 1.0]
         s1 = self._bilinear_surface(u_knots, [0.0, 0.0, 1.0, 1.0], cp)
         s2 = self._bilinear_surface(u_knots, [0.0, 0.0, 1.0, 1.0], cp + np.array([0.0, 0.0, 5.0]))
         r = create_ruled(s1, s2)
@@ -271,12 +275,12 @@ class TestRuled:
     @pytest.mark.parametrize(
         ("knots1", "classes1", "knots2", "classes2"),
         [
-            # Issue #54's case: a first class of three knots against a knot past the domain's end.
-            ([0.0, 0.0, 0.0, 1.0, 1.0], "(3, 2)", [0.0, 0.0, 1.0, 1.0, 2.0], "(2, 3)"),
-            # No end knot repeated more than `degree + 1` times: a knot before the domain's start.
+            # Issue #54's case: a first class of three knots (here a knot before the domain's start;
+            # three equal knots at degree 1 are refused at construction) against a knot past the
+            # domain's end.
             ([0.0, 0.0, 1.0, 1.0, 2.0], "(2, 3)", [-1.0, 0.0, 0.0, 1.0, 1.0], "(3, 2)"),
         ],
-        ids=["long-start-vs-past-end", "past-end-vs-before-start"],
+        ids=["past-end-vs-before-start"],
     )
     @pytest.mark.parametrize("swap", [False, True], ids=["in-order", "swapped"])
     def test_ruled_refuses_end_knot_classes_that_differ(
@@ -297,8 +301,8 @@ class TestRuled:
 
     @pytest.mark.parametrize(
         "knots",
-        [[0.0, 0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0, 2.0]],
-        ids=["long-start", "past-end"],
+        [[-1.0, 0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0, 2.0]],
+        ids=["before-start", "past-end"],
     )
     def test_ruled_equal_end_knot_classes_stack_the_nets(self, knots: list[float]) -> None:
         """Test that equal end classes give the stacked nets on the first input's knots, exactly.
@@ -319,14 +323,14 @@ class TestRuled:
     def test_ruled_accepts_end_knots_differing_within_one_class(self, swap: bool) -> None:
         """Test that end knots differing in value within one class are accepted (issue #54).
 
-        A third knot a quarter of the space tolerance above the start (unsnapped) is in the first
-        class, so ``[0, 0, d, 1, 1]`` counts ``(3, 2)`` as ``[0, 0, 0, 1, 1]`` does, though a
-        count of knots exactly at or before 0 would give 2. The result is the two nets stacked
+        A knot a quarter of the space tolerance above the start (unsnapped) is in the first class,
+        so ``[-1, 0, d, 1, 1]`` counts ``(3, 2)`` as ``[-1, 0, 0, 1, 1]`` does, though a count of
+        knots exactly at or before 0 would give 2. The result is the two nets stacked
         on the first input's knots.
         """
-        zero = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 1.0, 1.0]), 1)
+        zero = BsplineSpace1D(np.array([-1.0, 0.0, 0.0, 1.0, 1.0]), 1)
         d = 0.25 * zero.tolerance
-        dust = BsplineSpace1D(np.array([0.0, 0.0, d, 1.0, 1.0]), 1, snap_knots=False)
+        dust = BsplineSpace1D(np.array([-1.0, 0.0, d, 1.0, 1.0]), 1, snap_knots=False)
         assert d > 0.0
         assert dust.knots[2] == d
         cp_up = self._END_CLASS_CP + self._END_CLASS_SHIFT

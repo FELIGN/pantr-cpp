@@ -841,9 +841,9 @@ template <StorageFloat T>
 /// Raises:
 ///     value_error: `num < 1`; `knot_value` is not found in the knot vector; it is a boundary knot
 ///         of the domain, or not strictly inside it (a ghost knot of an unclamped vector); its knot
-///         is repeated more than `degree + 1` times (a space accepts such a vector, since the
-///         basis function over an empty interval is zero, and the kernel's scratch rows do not
-///         reach it); or the control points do not match the knots.
+///         is repeated more than `degree + 1` times (a raw vector, or a space of degree 0, since a
+///         space of positive degree refuses it; the kernel's scratch rows do not reach it); or the
+///         control points do not match the knots.
 template <StorageFloat T>
 [[nodiscard]] RemovalResult<T> remove_knot_1d(std::span<const T> knots, int degree,
                                               mdview<const T, 2> ctrl, double knot_value,
@@ -927,8 +927,7 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: A direction is periodic; `knot_values.size() != dim`; every direction is
-///         skipped; or as `remove_knot_1d` (including a knot repeated more than `degree + 1`
-///         times) and `homogeneous_deviation_tolerance` for a direction.
+///         skipped; or as `remove_knot_1d` and `homogeneous_deviation_tolerance` for a direction.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> remove_knots(const Bspline<T>& b,
                                       std::span<const std::span<const T>> knot_values,

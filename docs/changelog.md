@@ -97,10 +97,26 @@
   argument still has a name: the constructor could only report that the vector it was
   handed spans no interval, which for the periodic case was not even the reason it
   failed.
-- **A knot vector whose last knot repeats more than `degree + 1` times is refused by
-  `BsplineSpace1D`** at positive degree. It used to build a space whose basis does not sum
-  to 1 at the right endpoint. An excess at the first knot, an interior repeat and degree 0
-  are still accepted.
+- **A knot vector in which any knot repeats more than `degree + 1` times is refused by
+  `BsplineSpace1D`** at positive degree, wherever the knot lies: first, interior, last, or
+  among the external knots of an unclamped vector, and on a periodic space too. The message
+  names the knot and its count ("the knot 0.5 repeats 4 times at degree 2: a knot may repeat
+  at most degree + 1 = 3 times."). An excess at the last knot used to build a space whose
+  basis does not sum to 1 at the right endpoint. An excess anywhere else used to build a
+  space with an identically zero basis function, which counted in `num_basis`, and which
+  `reverse`, `insert_knots`, `elevate_degree` and most other operations then refused, each
+  with its own message. Degree 0 is still not limited. A pickled space of a previous release
+  holding such a class no longer loads. For a spline of degree 2 or more with a knot
+  repeated `degree + 1` times (a `C^-1` knot, or an end class beside an external knot),
+  `Bspline.derivative` now drops one copy of it with its identically zero basis function, so
+  the derivative has one control point fewer; its values are unchanged (for a derivative of a
+  space built with `snap_knots=False`, a class whose knots chain over more than the tolerance
+  can split once that copy is dropped, leaving an interval of a few tolerances that the
+  original did not have). `Bspline.multiply` of a degree-0 spline with a repeated knot (degree 0
+  is not limited) by one of positive degree likewise drops the copies past the product's
+  `degree + 1` of that knot, with their identically zero basis functions, so the product has
+  fewer control points; its values are unchanged. Knots of the operands that only chain within
+  the tolerance into one class of more than `degree + 1` knots of the product are refused.
 - **`Bspline.elevate_degree` refuses a direction that is not clamped** (a run of
   `degree + 1` equal knots at each end) unless it is periodic, which is converted to open
   form first. It used to fail on a coefficient count or return a different function.

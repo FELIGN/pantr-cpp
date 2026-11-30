@@ -23,6 +23,7 @@
 #include <pantr/core/errors.hpp>
 #include <pantr/tolerance.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -115,6 +116,7 @@ double max_control_point(const bs::Bspline<T>& b) {
 
 struct Case {
   Dir dir;
+  bool drops_a_copy = false;  // A C^-1 knot: the derivative drops one copy (tested below).
 };
 
 // Clamped and unclamped vectors; smooth, C^0 and C^-1 interior knots.
@@ -124,7 +126,7 @@ const std::vector<Case> kCases = {
     {{clamped(3, {0.25, 0.5, 0.75}), 3}},
     {{clamped(4, {0.5, 0.5}), 4}},
     {{clamped(3, {0.25, 0.25, 0.25, 0.75}), 3}},
-    {{clamped(2, {0.5, 0.5, 0.5}), 2}},
+    {{clamped(2, {0.5, 0.5, 0.5}), 2}, true},
     {{{0, 1, 2, 3, 4, 5, 6, 7, 8}, 2}},
     {{{-1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5}, 3}},
 };
@@ -140,12 +142,64 @@ TEST_CASE_TEMPLATE("derivative: equals the exact derivative of the exact evaluat
     const bs::Bspline<T> d = bs::derivative_nonrational<T>(b, 0);
     CHECK(d.degrees()[0] == static_cast<std::size_t>(c.dir.degree - 1));
     CHECK_FALSE(d.rational());
-    // The knot vector without its first and last knots.
+    // The knot vector without its first and last knots (and, past a C^-1 knot, one copy of it:
+    // "a knot of multiplicity degree + 1 loses one copy and its function").
     const std::vector<T> all = knots_of<T>(b, 0);
-    const std::vector<T> inner(all.begin() + 1, all.end() - 1);
+    std::vector<T> inner(all.begin() + 1, all.end() - 1);
+    if (c.drops_a_copy) {
+      inner.erase(std::find(inner.begin(), inner.end(), T{0.5}));
+    }
     CHECK(knots_of<T>(d, 0) == inner);
     CHECK(derivative_error<T>(b, d, 0) <= gamma_4<T>() * max_control_point<T>(d));
   }
+}
+
+TEST_CASE_TEMPLATE("derivative: a knot of multiplicity degree + 1 loses one copy and its function",
+                   T, double, float) {
+  // Issue #60. The hodograph of a run of `p + 1` equal knots is a run of `p + 1` at degree
+  // `p - 1`, one more than a space accepts. The function over the extra copy is identically zero,
+  // and its control point is the masked zero of the difference quotient, so dropping both leaves
+  // the derivative's values unchanged. Oracle: the exact derivative of the exact evaluation of the
+  // original, as above; the dropped row is read from `derivative_ctrl_1d` directly.
+  struct Over {
+    Dir dir;
+    std::vector<double> knots;  // The derivative's knot vector.
+    std::size_t dropped;        // The row of `derivative_ctrl_1d` that is dropped.
+  };
+  const std::vector<Over> cases = {
+      {{{0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1}, 2}, {0, 0, 0.5, 0.5, 1, 1}, 2},
+      {{{0, 0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1, 1}, 3}, {0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1}, 3},
+      {{{0, 0, 0, 0.5, 1, 1, 1, 1.5}, 2}, {0, 0, 0.5, 1, 1}, 3},
+  };
+  for (const Over& c : cases) {
+    CAPTURE(c.dir.degree);
+    CAPTURE(c.dir.knots.size());
+    const bs::Bspline<T> b =
+        make_spline<T>({c.dir}, 2, false, 61U + static_cast<unsigned>(c.dir.knots.size()));
+    const bs::Bspline<T> d = bs::derivative_nonrational<T>(b, 0);
+    CHECK(d.degrees()[0] == static_cast<std::size_t>(c.dir.degree - 1));
+    CHECK(knots_of<T>(d, 0) == cast_all<T>(c.knots));
+    CHECK(d.shape()[0] == b.shape()[0] - 2);
+    CHECK(derivative_error<T>(b, d, 0) <= gamma_4<T>() * max_control_point<T>(d));
+    const pantr::NdArray<T> rows = bs::derivative_ctrl_1d<T>(
+        b.space().spaces()[0].knots(), c.dir.degree,
+        pantr::mdview<const T, 2>(b.control_points().data(), b.shape()[0], 2));
+    CHECK(rows.data()[c.dropped * 2] == T{0});
+    CHECK(rows.data()[c.dropped * 2 + 1] == T{0});
+  }
+}
+
+TEST_CASE_TEMPLATE("derivative: a periodic C^-1 knot loses one copy in every period", T, double,
+                   float) {
+  // The periodic vector of period 4 with a triple knot at 2 at degree 2: its hodograph repeats 2
+  // three times at degree 1, so one copy goes, with its function; the extension knots before 0
+  // and after 4 hold single copies and stay. Oracle as above.
+  const std::vector<Dir> dirs = {{{-2, -1, 0, 1, 2, 2, 2, 3, 4, 5, 6}, 2, true}};
+  const bs::Bspline<T> b = make_spline<T>(dirs, 2, false, 71U);
+  const bs::Bspline<T> d = bs::derivative_nonrational<T>(b, 0);
+  CHECK(d.space().spaces()[0].periodic());
+  CHECK(knots_of<T>(d, 0) == cast_all<T>({-1, 0, 1, 2, 2, 3, 4, 5}));
+  CHECK(derivative_error<T>(b, d, 0) <= gamma_4<T>() * max_control_point<T>(d));
 }
 
 TEST_CASE_TEMPLATE("derivative: a periodic direction stays periodic", T, double, float) {

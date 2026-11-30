@@ -3,7 +3,8 @@
 /// refinement of two B-splines in one direction.
 ///
 /// The derivative of a non-rational B-spline of degree `p` in a direction is a B-spline of degree
-/// `p - 1` there, over the knot vector without its first and last knots. A rational B-spline's
+/// `p - 1` there, over the knot vector without its first and last knots and without the copies a
+/// knot holds past what degree `p - 1` allows (`detail::drop_excess_copies`). A rational B-spline's
 /// derivative runs through the quotient rule, which multiplies B-splines and is not part of this
 /// header: `refine_to_common_space_1d` and `derivative_keep_degree_nonrational` are the pieces it
 /// calls.
@@ -92,6 +93,53 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
   }
 }
 
+/// A hodograph's knots and control points with every knot copy past `degree + 1` dropped, each with
+/// its basis function.
+///
+/// The hodograph of a run of `p + 1` equal knots (a `C^-1` knot of the original, or an end class
+/// beside an external knot) is a run of `p + 1` at degree `p - 1`, more than a space accepts at
+/// `p >= 2` (`check_no_class_exceeds_degree_plus_one`; degree 0 is not limited). In a class of
+/// `m > degree + 1` knots starting at index `a`, the functions `a .. a + m - degree - 2` have all
+/// their `degree + 2` knots in the class, so they are identically zero once the class is snapped
+/// onto one value, which the space built from the result does; each other function keeps its knots,
+/// since it reaches at most `degree + 1` copies of the class and that many remain. Dropping those
+/// functions and as many copies therefore leaves the spline unchanged, whatever their control
+/// points: those are the masked zeros of `derivative_ctrl_1d` where the original's knots of the
+/// class are equal (a snapped space), and can be large where they are not (`snap_knots = false`).
+///
+/// One case is not met: in a space built with `snap_knots = false`, a class whose knots chain
+/// over more than the tolerance can split into two classes once a middle copy is dropped, and the
+/// result then has an interval of a few tolerances inside it that the class did not have.
+///
+/// The copies are marked by `excess_copies`, after a class's first one and before its last, so the
+/// vector's first and last knots, and with them its tolerance (`knot_tolerance`), stay what the
+/// space built from it computes; the classes are grouped at that tolerance, as the space groups
+/// them. Degree 0 is not limited, as the space does not limit it.
+///
+/// Args:
+///     knots (std::span<const T>): The hodograph's knot vector.
+///     degree (int): The hodograph's degree, `>= 0`.
+///     ctrl (NdArray<T>): Its control points, extents `(knots.size() - degree - 1, cols)`.
+///
+/// Returns:
+///     KnotsAndCtrl<T>: The knots and control points, unchanged where no class exceeds
+///     `degree + 1`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] KnotsAndCtrl<T> drop_excess_copies(std::span<const T> knots, int degree,
+                                                 NdArray<T> ctrl) {
+  const KnotClasses<T> classes = classify_knots<T>(knots, degree, knot_tolerance<T>(knots)).classes;
+  const ExcessCopies drop = excess_copies(classes.multiplicities, degree, knots.size());
+  if (!drop.any) {
+    return {std::vector<T>(knots.begin(), knots.end()), std::move(ctrl)};
+  }
+  return {kept_knots<T>(knots, drop.keep_knot),
+          kept_rows<T>(mdview<const T, 2>(ctrl.data(), ctrl.shape()[0], ctrl.shape()[1]),
+                       drop.keep_row)};
+}
+
 }  // namespace detail
 
 /// Compute the partial derivative of a non-rational B-spline.
@@ -100,6 +148,10 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
 /// to the full representation (`full[i] = stored[i mod n_stored]`), the derivative formula is
 /// applied, and the result is trimmed back to the periodic count. The other directions are
 /// unchanged.
+///
+/// The knot vector of `direction` loses its first and last knots, and then, where a knot repeated
+/// `p + 1` times leaves more copies than degree `p - 1` allows, the extra copies with their
+/// identically zero functions (`detail::drop_excess_copies`).
 ///
 /// Args:
 ///     b (const Bspline<T>&): A non-rational B-spline.
@@ -139,16 +191,21 @@ template <StorageFloat T>
         } else {
           deriv = derivative_ctrl_1d<T>(knots, p, flat);
         }
+        KnotsAndCtrl<T> kept =
+            detail::drop_excess_copies<T>(new_knots, new_degree, std::move(deriv));
+        const std::vector<T>& kept_knots = kept.knots;
+        deriv = std::move(kept.ctrl);
         if (periodic) {
           // Trim to the periodic control point count of the derivative's knot vector.
           const auto n_new = static_cast<std::size_t>(
-              num_basis<T>(new_knots, new_degree, true, space.tolerance()));
+              num_basis<T>(std::span<const T>(kept_knots), new_degree, true, space.tolerance()));
           const std::size_t cols = deriv.shape()[1];
           NdArray<T> trimmed({n_new, cols}, for_overwrite);
           std::copy(deriv.data(), deriv.data() + n_new * cols, trimmed.data());
           deriv = std::move(trimmed);
         }
-        return {BsplineSpace1D<T>(new_knots, new_degree, periodic), std::move(deriv)};
+        return {BsplineSpace1D<T>(std::span<const T>(kept_knots), new_degree, periodic),
+                std::move(deriv)};
       });
 }
 
@@ -180,8 +237,8 @@ template <StorageFloat T>
 ///         enough, though: an interior knot of multiplicity `p + 1` (a `C^-1` knot) becomes a run
 ///         of `p + 1` in a hodograph of degree `p - 1`, one more than a knot may repeat, and the
 ///         direction is refused, degree 1 included. A periodic direction is first opened, and
-///         is refused as `to_open_1d` refuses it (a seam with more than `degree + 1` copies, or a
-///         knot distinct from the seam within `tol` of it).
+///         is refused as `to_open_1d` refuses it (a knot distinct from the seam within `tol` of
+///         it).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> derivative_keep_degree_nonrational(const Bspline<T>& b,
                                                             long long direction) {

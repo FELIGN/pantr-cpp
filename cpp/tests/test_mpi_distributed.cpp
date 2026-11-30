@@ -1424,16 +1424,17 @@ TEST_CASE("mpi distributed space refuses a size, a cell count, a rank and a peri
 }
 
 TEST_CASE("mpi distributed space refuses a function of empty support on a rank that owns no cell") {
-  // Knots the 1D space accepts, with a multiplicity of four at degree 2: the function whose knots
-  // `t_3 .. t_6` are all 0.5 has a zero-width support, so the space is invalid. Every cell goes to
+  // Knots the 1D space accepts, with a knot before the domain start beside the three copies of it
+  // at degree 2: the function whose knots `t_0 .. t_3` are -1, 0, 0, 0 lies wholly before the
+  // domain [0, 1], so its support is empty and the space is invalid. Every cell goes to
   // rank 0; rank 1 owns none and builds no local space, and still has to refuse the space, or it
   // would go on into the next collective alone.
   const bs::BsplineSpace<double> space(
-      {bs::BsplineSpace1D<double>(std::vector<double>{0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1}, 2)});
+      {bs::BsplineSpace1D<double>(std::vector<double>{-1, 0, 0, 0, 0.5, 1, 1, 1}, 2)});
   const gr::Partition part(Owners(2, 0), 2);
   using Ds = mp::DistributedSpace<bs::BsplineSpace<double>>;
   const std::string what =
-      "B-spline function(s) with empty support detected at indices [3]. This indicates an invalid "
+      "B-spline function(s) with empty support detected at indices [0]. This indicates an invalid "
       "B-spline space.";
   THB_THROWS_WITH_AS(Ds(space, part, 0, 2), what, pantr::state_error);
   THB_THROWS_WITH_AS(Ds(space, part, 1, 2), what, pantr::state_error);
@@ -1523,9 +1524,9 @@ TEST_CASE(
   // fails on the invalid space gives rank 0 the partitioner's error and every other rank the
   // generic "could not compute" one, instead of the same error everywhere.
   const bs::BsplineSpace<double> empty_support(
-      {bs::BsplineSpace1D<double>(std::vector<double>{0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1, 1, 1}, 2)});
+      {bs::BsplineSpace1D<double>(std::vector<double>{-1, 0, 0, 0, 0.5, 1, 1, 1}, 2)});
   const Outcome invalid{"state_error",
-                        "B-spline function(s) with empty support detected at indices [3]. This "
+                        "B-spline function(s) with empty support detected at indices [0]. This "
                         "indicates an invalid B-spline space."};
   const std::vector<double> knots = bs::uniform_periodic_knots<double>(4, 2, 1, 0.0, 1.0);
   const bs::BsplineSpace<double> periodic({bs::BsplineSpace1D<double>(knots, 2, true)});

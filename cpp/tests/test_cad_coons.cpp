@@ -1158,8 +1158,9 @@ TEST_CASE_TEMPLATE("create_coons_volume: u edges of knots a rounding apart are o
 
 TEST_CASE_TEMPLATE("create_coons_volume: u edges of different control-net sizes are refused", T,
                    float, double) {
-  // `make_compat` matches interior knot classes only, so a u direction whose first knot class
-  // holds `degree + 2` knots (its first control point repeated) keeps its extra function: the u
+  // `make_compat` matches interior knot classes only, so a u direction with a knot before the
+  // domain start beside `degree + 1` copies of it (a first function wholly before the domain, its
+  // control point repeated) keeps its extra function: the u
   // edges read from the v faces carry 3 control points and those read from the w faces 2, the
   // corners agree, and the shape guard of `verify_edges_3d` refuses before anything is built.
   const auto corners = face_corners(cube(1.0));
@@ -1167,7 +1168,7 @@ TEST_CASE_TEMPLATE("create_coons_volume: u edges of different control-net sizes 
     // The (u, w) net of a v face, (2, 2, 3), with its u = 0 row repeated: (3, 2, 3).
     std::vector<double> flat(c.begin(), c.begin() + 6);
     flat.insert(flat.end(), c.begin(), c.end());
-    const std::vector<T> ku = bspline_test::cast_all<T>({0.0, 0.0, 0.0, 1.0, 1.0});
+    const std::vector<T> ku = bspline_test::cast_all<T>({-1.0, 0.0, 0.0, 1.0, 1.0});
     const std::vector<T> kw = bspline_test::cast_all<T>({0.0, 0.0, 1.0, 1.0});
     std::vector<bs::BsplineSpace1D<T>> spaces;
     spaces.emplace_back(std::span<const T>(ku), 1);

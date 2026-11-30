@@ -653,26 +653,27 @@ def test_an_order_beyond_int_is_refused_and_one_above_the_degree_is_zero() -> No
     np.testing.assert_array_equal(b.evaluate_derivatives(np.array([0.25]), [100]), [0.0])
 
 
-_LEFT_HEAVY = np.array([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
-"""Degree 2 with the left end repeated four times (p + 2): the span just left of 0 is empty."""
+_EMPTY_FIRST_SPAN = np.array([-1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+"""Degree 2 with the start 0 repeated ``p + 1`` times after an external knot: the span
+``[knots[2], knots[3]] = [0, 0)`` just left of the domain is empty."""
 
 
-def test_a_point_in_the_band_below_a_heavy_start_has_the_derivative_of_the_start() -> None:
-    """A band point below a start repeated ``p + 2`` times takes the first non-empty span.
+def test_a_point_in_the_band_beside_an_empty_first_span_has_the_derivative_of_the_start() -> None:
+    """A band point below a start beside an empty first span takes the first non-empty one.
 
     This holds in every dimension and for a rational spline. It used to land on the empty span
     ``[0, 0)``, where the derivative recurrence divided by zero and raised ``ZeroDivisionError``.
     Oracle: the value and derivative at the start ``0.0``, which the point differs from by
     ``1e-17`` times a derivative of order one, far below ``8 eps``.
     """
-    s1 = BsplineSpace([BsplineSpace1D(_LEFT_HEAVY, 2)])
+    s1 = BsplineSpace([BsplineSpace1D(_EMPTY_FIRST_SPAN, 2)])
     b1 = Bspline(s1, np.arange(4.0))
     bad = np.array([-1e-17])
     start = np.array([0.0])
     got = b1.evaluate_derivatives(bad, [1])
     assert np.isfinite(got).all()
     np.testing.assert_allclose(got, b1.evaluate_derivatives(start, [1]), rtol=0, atol=8 * _EPS64)
-    s2 = BsplineSpace([BsplineSpace1D(_LEFT_HEAVY, 2), _space_1d(1)])
+    s2 = BsplineSpace([BsplineSpace1D(_EMPTY_FIRST_SPAN, 2), _space_1d(1)])
     b2 = Bspline(s2, np.arange(8.0))
     np.testing.assert_allclose(
         b2.evaluate_derivatives(np.array([[-1e-17, 0.5]]), [1, 0]),

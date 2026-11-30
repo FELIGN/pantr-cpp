@@ -96,16 +96,19 @@ def test_create_distributed_space_matches_explicit_across_ranks() -> None:
     np.testing.assert_array_equal(np.sort(all_dofs), np.arange(space.num_total_basis))
 
 
-def _space_with_interior_knot(mult: int) -> BsplineSpace:
-    """Return a 2D space whose knot 0.9 in direction 0 (degree 2) has multiplicity ``mult``.
+def _space_with_empty_support_function(empty: bool) -> BsplineSpace:
+    """Return a 2D space, in direction 0 (degree 2) with or without a function of empty support.
 
-    At ``mult = 4`` (degree + 2) a function has an empty support and the space is invalid;
-    at ``mult = 1`` it is valid. The reproduction of issue #30.
+    With ``empty`` the knot vector ends ``1, 1, 1, 2``: the last function's knots are ``1, 1, 1,
+    2``, so its support lies beyond the domain end 1 and holds no cell, and the space is invalid.
+    Without it the vector ends ``1, 1, 1`` and the space is valid. (Issue #30's space had a knot of
+    multiplicity ``degree + 2``, which a space no longer accepts.)
     """
-    interior = [x for i in range(1, 10) for x in [i / 10] * (mult if i == 9 else 1)]
+    interior = [i / 10 for i in range(1, 10)]
+    tail = [1.0] * 3 + ([2.0] if empty else [])
     return BsplineSpace(
         [
-            BsplineSpace1D(np.array([0.0] * 3 + interior + [1.0] * 3), 2),
+            BsplineSpace1D(np.array([0.0] * 3 + interior + tail), 2),
             BsplineSpace1D(np.array([0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0]), 1),
         ]
     )
@@ -122,7 +125,7 @@ def test_invalid_space_is_refused_on_every_rank_including_one_without_cells() ->
     comm = MPI.COMM_WORLD
     if comm.size < 2:
         pytest.skip("needs a rank that owns no cell: run under mpiexec -n 2 or more")
-    space = _space_with_interior_knot(4)
+    space = _space_with_empty_support_function(True)
     part = Partition(np.zeros(space.num_total_intervals, dtype=np.int32), comm.size)
     try:
         DistributedSpace(space, part, comm)
@@ -138,7 +141,7 @@ def test_invalid_space_is_refused_on_every_rank_including_one_without_cells() ->
 def test_valid_space_with_a_rank_without_cells_quasi_interpolates() -> None:
     """The control of the test above: the same empty ranks, a valid space, a full collective."""
     comm = MPI.COMM_WORLD
-    space = _space_with_interior_knot(1)
+    space = _space_with_empty_support_function(False)
     part = Partition(np.zeros(space.num_total_intervals, dtype=np.int32), comm.size)
     ds = DistributedSpace(space, part, comm)
     assert ds.owns_cells == (comm.rank == 0)

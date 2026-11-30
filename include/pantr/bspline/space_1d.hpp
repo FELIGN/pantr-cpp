@@ -100,7 +100,8 @@ struct [[nodiscard]] BasisDerivatives {
 ///
 /// An immutable value (design §2.2): the knots are copied in at construction, everything derived
 /// from them is computed then, and every copy shares one read-only representation. An instance
-/// always has at least one interval.
+/// always has at least one interval, and at positive degree no knot repeats more than
+/// `degree + 1` times, so every basis function is non-zero somewhere.
 ///
 /// The tolerance (`tolerance()`) is an absolute parametric length, `8 eps * max(span, |knots[0]|,
 /// |knots[-1]|)` of the knots as given: two knots closer than it are one knot, a point within it
@@ -130,8 +131,10 @@ class BsplineSpace1D {
   /// Raises:
   ///     value_error: `degree < 0`; fewer than `2 * degree + 2` knots; decreasing or NaN knots;
   ///         fewer than `degree + 1` basis functions; snapping collapsed distinct knots onto one
-  ///         point; the domain spans no interval; or, at positive degree, the last knot repeats
-  ///         more than `degree + 1` times (its basis would not sum to one at the right end).
+  ///         point; the domain spans no interval; or, at positive degree, a knot repeats more
+  ///         than `degree + 1` times anywhere in the vector, external knots included (at the last
+  ///         knot its basis would not sum to one at the right end, elsewhere it adds an
+  ///         identically zero basis function).
   BsplineSpace1D(std::span<const T> knots, int degree, bool periodic = false,
                  bool snap_knots = true)
       : rep_(build(knots, degree, periodic, snap_knots, nullptr)) {}
@@ -558,10 +561,7 @@ class BsplineSpace1D {
     rep->hi_class = cls.hi_class;
     check_space_has_an_interval<T>(k, degree, static_cast<long long>(rep->hi_class - rep->lo_class),
                                    rep->tol);
-    if (degree > 0 && rep->classes.multiplicities.back() > degree + 1LL) {
-      throw value_error("the last knot may repeat at most " + std::to_string(degree + 1) +
-                        " times");
-    }
+    check_no_class_exceeds_degree_plus_one<T>(rep->classes, degree);
     rep->num_basis = bspline::num_basis<T>(k, degree, periodic, rep->tol);
     // The functions non-zero on the span starting at knot index p are p - degree .. p, p the last
     // position of the span's starting knot; the classes whose last position lies in

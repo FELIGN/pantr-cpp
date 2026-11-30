@@ -1488,15 +1488,6 @@ TEST_CASE("restrict and split: the ends the review pinned, one by one") {
       doctest::Contains("The bound 2.0 is within the tolerance"), pantr::value_error);
   check_clamped_on(bs::restrict<double>(below, BoundsList{bs::Bounds{2.0, 4.0}}), 2.0, 4.0);
 
-  // An open domain end the cut keeps is the space's own, even with an unsnapped knot in its class.
-  const bs::Bspline<double> start =
-      squares_curve<double>({0, 0, 0, 8 * eps, 1.0, 2.0, 2.0, 2.0}, 2, false);
-  REQUIRE(8 * eps <= start.space().spaces()[0].tolerance());
-  const bs::Bspline<double> kept = bs::restrict<double>(start, BoundsList{bs::Bounds{0.0, 1.5}});
-  const auto kk = kept.space().spaces()[0].knots();
-  CHECK(kk[2] == 0.0);
-  CHECK(kk[3] == 8 * eps);
-
   // Two bounds within the tolerance of each other enclose no interval.
   const bs::Bspline<double> b = squares_curve<double>({0, 0, 0, 0.5, 1, 1, 1}, 2, true);
   const double tol = b.space().spaces()[0].tolerance();

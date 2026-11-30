@@ -11,7 +11,11 @@
 /// with `s = degree - multiplicity`, and the Curry-Schoenberg theorem (Curry and Schoenberg,
 /// *J. Analyse Math.* 17, 1966, 71-107; Lyche and Mørken, *Spline Methods*, Thm 3.25) identifies
 /// the spline space with the piecewise polynomials of that smoothness, so the multiplicity is
-/// minimal, not merely sufficient. A `C^-1` operand (`m = p + 1`) is inside the range.
+/// minimal, not merely sufficient. A `C^-1` operand (`m = p + 1`) is inside the range. A degree-0
+/// operand may repeat a knot past `p + 1`, giving `m_h > r + 1` there: at `r > 0` the functions
+/// over the extra copies are identically zero and are dropped with them, so `m_h` is capped at
+/// `r + 1` (see `multiply_open_nonrational`); a product of degree 0 keeps them, as a space of
+/// degree 0 does.
 ///
 /// Rational operands are multiplied in homogeneous form: numerators and weights separately, a
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
@@ -538,7 +542,8 @@ template <StorageFloat T>
     n_elem[d] = meshes[d].breakpoints.size() + 1;
   }
   // Zero-initialized: a breakpoint class above `deg_h + 1` puts a gap between two elements that
-  // no element writes.
+  // no element writes. At degree 0, where a space does not limit a repeat, a product of operands
+  // with a double knot keeps it; at positive degree its rows are dropped below.
   NdArray<T> ctrl_h(shape_h);
   std::vector<std::size_t> pf(dim + 1, cp);
   std::vector<std::size_t> pg(dim + 1, cp);
@@ -597,6 +602,48 @@ template <StorageFloat T>
     knots_opt[d] =
         clamped_product_knots<T>(a, b, meshes[d].breakpoints, meshes[d].product, deg_h[d]);
     project = project || meshes[d].product != bez_h[d];
+  }
+  // A degree-0 operand may repeat a knot, which a space of degree 0 accepts, so a breakpoint can
+  // repeat `m > deg_h + 1` times (`m_f + q`), which the product's space refuses. The functions
+  // over the extra copies have all their knots at that one breakpoint, so they are identically
+  // zero, and their rows are those between two elements, which no element writes and `ctrl_h`
+  // holds as zero; they are dropped with their copies, as `derivative` drops its own
+  // (`excess_copies`). The minimal vector repeats such a breakpoint as often
+  // (`bezier_multiplicities` only raises a multiplicity to `deg_h`), so it loses the same copies.
+  // Runs are counted at the breakpoints, not at a tolerance: breakpoints that only chain within the
+  // space's tolerance are not one, and the space refuses them. Nor is anything dropped in a
+  // direction where an operand of positive degree reaches more than `degree + 1` at a breakpoint:
+  // its space holds no such class, so its knots there are separate classes that the mesh's
+  // tolerance (the larger of the two, rounded to `T`) chains into one; dropping would move values
+  // inside that cluster, and the space refuses it instead.
+  for (std::size_t d = 0; d < dim; ++d) {
+    const auto chained = [](const std::vector<std::int64_t>& mults, std::int64_t degree) {
+      return degree > 0 && std::any_of(mults.begin(), mults.end(),
+                                       [degree](std::int64_t m) { return m > degree + 1; });
+    };
+    if (chained(meshes[d].mults_f, sf[d].degree()) || chained(meshes[d].mults_g, sg[d].degree())) {
+      continue;
+    }
+    const auto with_ends = [&](const std::vector<std::int64_t>& interior) {
+      std::vector<std::int64_t> out{deg_h[d] + 1};
+      out.insert(out.end(), interior.begin(), interior.end());
+      out.push_back(deg_h[d] + 1);
+      return out;
+    };
+    const int r = static_cast<int>(deg_h[d]);
+    const ExcessCopies drop = excess_copies(with_ends(bez_h[d]), r, knots_full[d].size());
+    if (!drop.any) {
+      continue;
+    }
+    knots_full[d] = kept_knots<T>(knots_full[d], drop.keep_knot);
+    knots_opt[d] = kept_knots<T>(
+        knots_opt[d],
+        excess_copies(with_ends(meshes[d].product), r, knots_opt[d].size()).keep_knot);
+    const NdArray<T> flat = bezier::detail::flatten_along_axis<T>(ctrl_h.flat(), ctrl_h.shape(), d);
+    const NdArray<T> kept = kept_rows<T>(
+        mdview<const T, 2>(flat.data(), flat.shape()[0], flat.shape()[1]), drop.keep_row);
+    ctrl_h = bezier::detail::unflatten_along_axis<T>(
+        mdview<const T, 2>(kept.data(), kept.shape()[0], kept.shape()[1]), ctrl_h.shape(), d);
   }
   std::vector<BsplineSpace1D<T>> full_spaces;
   for (std::size_t d = 0; d < dim; ++d) {
@@ -679,7 +726,10 @@ template <StorageFloat T>
 /// the file note); a `C^-1` operand gives a `C^-1` product there. Rational operands are multiplied
 /// in homogeneous form, a non-rational operand promoted with unit weights when the other is
 /// rational. Per direction, either operand open gives an open result, both periodic a periodic
-/// one, and otherwise an unclamped one.
+/// one, and otherwise an unclamped one. Where a degree-0 operand's repeated knot makes a breakpoint
+/// of a product of positive degree repeat past `degree + 1` (the product's degree), the extra
+/// copies are dropped with their identically zero basis functions, so the product has fewer
+/// control points and the same values.
 ///
 /// Args:
 ///     f (const Bspline<T>&): The first operand.
@@ -692,7 +742,12 @@ template <StorageFloat T>
 ///     value_error: The operands differ in parametric dimension or in rank, or their parametric
 ///         domains differ in some direction by more than the larger tolerance of their open forms
 ///         in that direction. The messages are the previous release's (its one-direction and
-///         multi-direction paths worded them differently).
+///         multi-direction paths worded them differently). Or knots of the operands, separate
+///         classes of each, lie within the tolerance of each other in a chain that makes one
+///         class of more than `degree + 1` knots: refused by the product's space, naming the first
+///         class of its knot vector above its `degree + 1`, or earlier by the knot insertion that
+///         brings an operand to Bézier form ("Inserting these knots would exceed the maximum
+///         multiplicity", the operand's degree + 1).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> multiply(const Bspline<T>& f, const Bspline<T>& g) {
   using detail::ProductBoundary;

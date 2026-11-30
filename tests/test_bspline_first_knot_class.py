@@ -1,9 +1,10 @@
 """Knot vectors whose first domain knot's class continues past ``knots[degree]``.
 
-When ``knots[degree] == knots[degree + 1]`` on a non-clamped vector (or the first class is longer
-than ``degree + 1``), the first in-domain interval starts at the last knot of that class, not at
-``knots[degree]``. Bézier and Lagrange extraction, ``to_beziers``, the cardinal-interval flags and
-``slice`` at the domain start all assumed it started at ``knots[degree]``, and were wrong there.
+When ``knots[degree] == knots[degree + 1]`` on a non-clamped vector (the first class holds at most
+``degree + 1`` knots, and starts after ghost knots), the first in-domain interval starts at the last
+knot of that class, not at ``knots[degree]``. Bézier and Lagrange extraction, ``to_beziers``, the
+cardinal-interval flags and ``slice`` at the domain start all assumed it started at
+``knots[degree]``, and were wrong there.
 
 Oracles. ``Bspline.evaluate`` and ``tabulate_basis`` (Cox-de Boor, a different route from the
 extraction by knot insertion) against the Bézier pieces; the Bernstein and equispaced Lagrange
@@ -94,8 +95,9 @@ def test_to_beziers_matches_evaluate_on_every_interval() -> None:
     ``1, 2, 4, 3, 5``, a constant 4 where the spline runs from 2.7 to 3.6).
     """
     rng = np.random.default_rng(3)
-    longer = BsplineSpace1D([0.0] * 4 + [0.3, 0.7] + [1.0] * 3, 2)  # first class of degree + 2
-    for sp in [longer, *_random_spaces(60, seed=1)]:
+    # Unclamped, first class of 2 knots continuing past knots[degree], fixed rather than random.
+    fixed = BsplineSpace1D([-0.4, -0.2, 0.0, 0.0, 0.3, 0.7, 1.0, 1.2, 1.4], 2)
+    for sp in [fixed, *_random_spaces(60, seed=1)]:
         b = Bspline(BsplineSpace([sp]), rng.standard_normal((sp.num_basis, 1)))
         breaks = sp.get_unique_knots_and_multiplicity(True)[0]
         pieces = b.to_beziers()
@@ -128,10 +130,10 @@ def test_slice_at_the_domain_start_is_the_spline_value() -> None:
     """``slice`` at the first domain knot equals ``evaluate`` there.
 
     Bug caught: the span at the domain start was taken as ``degree``, which with
-    ``knots = [0, 0, 0, 1, 2, 2]`` at degree 1 returned the first control point (10) where the
+    ``knots = [-1, 0, 0, 1, 2, 2]`` at degree 1 returned the first control point (10) where the
     spline is 20.
     """
-    sp = BsplineSpace1D([0.0, 0.0, 0.0, 1.0, 2.0, 2.0], 1)
+    sp = BsplineSpace1D([-1.0, 0.0, 0.0, 1.0, 2.0, 2.0], 1)
     b = Bspline(BsplineSpace([sp]), np.array([[10.0], [20.0], [30.0], [40.0]]))
     assert b.evaluate(np.array([0.0])).ravel().tolist() == [20.0]
     assert np.asarray(b.slice(0, 0.0)).ravel().tolist() == [20.0]
@@ -147,13 +149,14 @@ def test_slice_at_the_domain_start_is_the_spline_value() -> None:
 
 
 def test_cardinal_intervals_do_not_depend_on_extra_leading_copies() -> None:
-    """A uniform vector's interior intervals are cardinal however often its first knot repeats.
+    """A uniform vector's interior intervals are cardinal whether or not a ghost knot precedes 0.
 
-    Bug caught: the walk started at ``knots[degree]``, so one extra leading copy shifted every
-    window and interval [1, 2] read as not cardinal.
+    Bug caught: the walk started at ``knots[degree]``, so a first class continuing past it (here a
+    ghost knot, then three copies of 0) shifted every window and interval [1, 2] read as not
+    cardinal.
     """
-    for lead in (3, 4):
-        knots = [0.0] * lead + [1.0, 2.0, 3.0, 4.0, 5.0] + [6.0] * 3
+    for lead in ([0.0] * 3, [-1.0] + [0.0] * 3):
+        knots = lead + [1.0, 2.0, 3.0, 4.0, 5.0] + [6.0] * 3
         flags = BsplineSpace1D(knots, 2).get_cardinal_intervals().tolist()
         # [0, 1] and [5, 6] touch a repeated knot; the interior ones have uniform windows.
         assert flags == [False, True, True, True, True, False], lead
