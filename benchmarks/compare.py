@@ -20,14 +20,13 @@ again.
 an ABI3 statistic over the reference's statistic plus its range **and** more than the reference's
 range above VERSIONED's statistic.
 
-``--ranks N`` (N > 1) runs each process as
-``taskset -c CPUS mpiexec -n N python -m mpi4py run.py --mpi``: only the S8 cases can be selected
-then. ``-m mpi4py`` aborts every rank when one raises or exits, where a plain ``python`` would leave
-the others waiting in a collective. Every rank times each repeat between barriers, the repeat's
-cost is the slowest rank's, and ``--threads`` is the thread count of each rank, so ``--cpus`` must
-hold ``N x`` the largest thread setting (refused otherwise). ``summary.json`` records the rank
-count, the launcher's name and the CPUs each rank saw (the launcher may pin the ranks inside
-``--cpus``).
+``--ranks N`` (N > 1) runs each process as ``taskset -c CPUS mpiexec -n N python -m mpi4py run.py
+--mpi``: only the S8 cases can be selected then. ``-m mpi4py`` aborts every rank when one raises or
+exits, where a plain ``python`` would leave the others waiting in a collective. Every rank times
+each repeat between barriers, the repeat's cost is the slowest rank's, and ``--threads`` is the
+thread count of each rank, so ``--cpus`` must hold ``N x`` the largest thread setting (refused
+otherwise, at any ``--ranks``, ``1`` included). ``summary.json`` records the rank count, the
+launcher's name and the CPUs each rank saw (the launcher may pin the ranks inside ``--cpus``).
 
 Writes ``raw/`` (every process's record), ``summary.json`` and ``summary.md`` under ``--out-dir``.
 """

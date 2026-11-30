@@ -1433,7 +1433,14 @@ class _OneRank:
 
 
 def _ranks(comm: Any) -> str:  # noqa: ANN401
-    """Return the rank count of ``comm`` in words, for a case's description."""
+    """Return the rank count of ``comm`` in words, for a case's description.
+
+    Args:
+        comm (Any): A communicator, with ``size``.
+
+    Returns:
+        str: ``"one rank"`` or ``"<n> ranks"``.
+    """
     return "one rank" if comm.size == 1 else f"{comm.size} ranks"
 
 

@@ -86,6 +86,7 @@ paper/
 # The pantr-mpi package `make ext` installs beside pantr (generated from bindings/mpi).
 /src/pantr_mpi/
 
-# Benchmark records: each results directory keeps summary.md and summary.json only
-# (benchmarks/README.md); compare.py also writes every process's record to raw/.
+# Benchmark records: a results directory commits summary.md and summary.json only
+# (benchmarks/README.md); compare.py also writes every process's record to raw/. The raw/
+# directories committed before this policy stay tracked.
 benchmarks/results/*/raw/

@@ -3,7 +3,7 @@
 Usage (one process; the interleaved protocol is ``compare.py``)::
 
     PYTHONPATH=<tree>/src python benchmarks/run.py --out FILE [--threads N] [--filter REGEX]
-    PYTHONPATH=<tree>/src mpiexec -n R python benchmarks/run.py --out FILE --mpi [...]
+    PYTHONPATH=<tree>/src mpiexec -n R python -m mpi4py benchmarks/run.py --out FILE --mpi [...]
 
 ``PYTHONPATH`` must be absolute and name the tree to measure: the record says which ``pantr`` it
 imported, and the caller checks it. Per case: one warm-up phase (a tree that runs Numba, such as
@@ -13,10 +13,12 @@ loop count chosen so one repeat lasts at least ``--min-time``, then ``--repeats`
 their median.
 
 ``--mpi`` times the S8 cases on ``mpi4py``'s ``COMM_WORLD`` (any other selected case is refused),
-one process per rank under ``mpiexec``. Every call is collective, so every decision that sets how
-many calls a case gets, the warm-up's length and the loop count, is taken on rank 0 and broadcast.
-Each repeat starts at a barrier, every rank times its loop, and the repeat's cost is the slowest
-rank's. Rank 0 alone writes the record, which adds ``ranks`` and each rank's CPU affinity.
+one process per rank under ``mpiexec``, through ``python -m mpi4py`` so that a rank that fails
+aborts the others rather than leaving them in a collective. Every call is collective, so every
+decision that sets how many calls a case gets, the warm-up's length and the loop count, is taken on
+rank 0 and broadcast. Each repeat starts at a barrier, every rank times its loop, and the repeat's
+cost is the slowest rank's. Rank 0 alone writes the record, which adds ``ranks`` and each rank's CPU
+affinity.
 """
 
 from __future__ import annotations
@@ -103,6 +105,12 @@ def _time_case(
 
     With ``comm`` (every rank calling ``fn`` collectively) rank 0 decides each warm-up call and
     the loop count and broadcasts them, and a repeat costs the slowest rank's time.
+
+    Args:
+        fn (Callable[[], object]): The call to time.
+        repeats (int): The number of timed repeats.
+        min_time (float): The least duration of one repeat, in seconds, which sets the loop count.
+        comm (Any): The communicator under ``--mpi``, else ``None``.
 
     Returns:
         dict[str, Any]: ``loops``, ``per_call_ns`` (one entry per repeat) and their median.
