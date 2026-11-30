@@ -8,6 +8,8 @@
 //   - derivatives against central finite differences of the values, with a derived step and bound;
 //   - the two-scale step against a matrix worked out by hand;
 //   - values recorded from the Python implementation (thb_golden.hpp says how);
+//   - each level's knots built from the definition of the level spaces (the root subdivided
+//     uniformly by the factor), never through the library's knot functions;
 //   - contributions at 1 and 8 threads, which are integers and so compared exactly.
 #include <doctest/doctest.h>
 
@@ -326,31 +328,44 @@ std::vector<double> level_knots_by_definition(const std::vector<double>& root, i
   return out;
 }
 
-/// Whether `v` is a multiple of 2^-10 below 2^10 in magnitude: then `v` and its binary subdivision
-/// to a few levels, with every intermediate of the construction above, fit the 24-bit significand
-/// of a float, so they are exact in float and in double.
+/// Whether `v` is a multiple of 2^-10 below 2^10 in magnitude. For such root knots and a factor
+/// 2^m per level, a span is below 2^11 and its points `breaks[s] + width * j / parts` are
+/// multiples of 2^-(10 + m L) below 2^12 at level L: 22 + m L significant bits, every
+/// intermediate included. They are exact in a type whose significand holds that many bits (a
+/// float while 22 + m L <= 24, a double while it is <= 53), which
+/// `check_level_knots_against_definition` requires level by level before comparing exactly.
 bool is_coarse_dyadic(double v) {
   const double scaled = std::ldexp(v, 10);
   return std::abs(v) < 1024.0 && scaled == std::trunc(scaled);
 }
 
-/// Compare each level space's knots with the definition: exactly where every root knot is coarse
-/// dyadic and every factor a power of two (so every subdivision point is representable and both
-/// constructions round nothing), else within the space's knot tolerance.
+/// Compare each level space's knots with the definition: exactly at a level where every root knot
+/// is coarse dyadic, every factor is a power of two and every subdivision point fits `T` (so both
+/// constructions round nothing, see `is_coarse_dyadic`), else within the space's knot tolerance.
+/// Returns whether every level was compared exactly.
 template <class T>
-void check_level_knots_against_definition(const THBSplineSpace<T>& space, const Setup& s) {
-  bool exact = true;
+bool check_level_knots_against_definition(const THBSplineSpace<T>& space, const Setup& s) {
+  bool dyadic = true;
   for (const auto& knots : s.knots) {
-    exact = exact && std::all_of(knots.begin(), knots.end(), is_coarse_dyadic);
+    dyadic = dyadic && std::all_of(knots.begin(), knots.end(), is_coarse_dyadic);
   }
+  int bits_per_level = 0;  // the largest m of a factor 2^m
   for (const I64 f : s.factor) {
-    exact = exact && (f & (f - 1)) == 0;
+    dyadic = dyadic && (f & (f - 1)) == 0;
+    int m = 0;
+    while ((I64{1} << m) < f) {
+      ++m;
+    }
+    bits_per_level = std::max(bits_per_level, m);
   }
-  const double tol = exact ? 0.0 : space.tolerance();
-  CAPTURE(exact);
+  bool all_exact = true;
   REQUIRE(space.num_levels() >= 2);
   for (I64 l = 0; l < space.num_levels(); ++l) {
     CAPTURE(l);
+    const bool exact = dyadic && 22 + bits_per_level * l <= std::numeric_limits<T>::digits;
+    all_exact = all_exact && exact;
+    const double tol = exact ? 0.0 : space.tolerance();
+    CAPTURE(exact);
     const bs::BsplineSpace<T> level_space = space.level_space(l);
     for (std::size_t k = 0; k < s.knots.size(); ++k) {
       CAPTURE(k);
@@ -369,16 +384,19 @@ void check_level_knots_against_definition(const THBSplineSpace<T>& space, const 
       }
     }
   }
+  return all_exact;
 }
 
 TEST_CASE("THBSplineSpace: level knots follow the definition for every golden case") {
   for (const GoldenCase& c : golden_cases()) {
-    CAPTURE(std::string(c.name));
-    if (c.single_precision) {
-      check_level_knots_against_definition(make_space<float>(c.setup), c.setup);
-    } else {
-      check_level_knots_against_definition(make_space<double>(c.setup), c.setup);
-    }
+    const std::string name(c.name);
+    CAPTURE(name);
+    const bool exact =
+        c.single_precision
+            ? check_level_knots_against_definition(make_space<float>(c.setup), c.setup)
+            : check_level_knots_against_definition(make_space<double>(c.setup), c.setup);
+    // Every golden root is a coarse dyadic with power-of-two factors, but f32's (k2n).
+    CHECK(exact == (name != "f32"));
   }
 }
 
@@ -2056,8 +2074,6 @@ TEST_CASE(
         make_space(smooth).level_space(1).spaces()[0].num_basis());
 }
 
-}  // namespace
-
 // ---- Level knots from the definition, beyond the golden setups ----------------------------------
 
 /// Everything differs per direction: the knots, the degree, the factor (3 and 2) and the regularity
@@ -2082,3 +2098,5 @@ TEST_CASE("THBSplineSpace: level knots follow the definition for the non-golden 
                                          anisotropic_setup());
   }
 }
+
+}  // namespace
