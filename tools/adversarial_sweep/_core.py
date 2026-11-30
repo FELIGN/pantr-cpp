@@ -212,8 +212,8 @@ class Summary(NamedTuple):
         suspected (tuple[Outcome, ...]): Every ``UNDOCUMENTED_REJECTION`` outcome.
         warned (tuple[Outcome, ...]): Every outcome that emitted a warning while
             *returning* normally. NumPy reports int64 overflow, division by zero and
-            invalid operations as ``RuntimeWarning``, so an ``OK`` case that warned is
-            the cheapest available lead on a silent numerical fault.
+            invalid operations as ``RuntimeWarning``, so an ``OK`` or ``NOT_VERIFIABLE``
+            case that warned is the cheapest available lead on a silent numerical fault.
         aborted (str | None): Set when *enumeration* failed, i.e. a probe generator
             raised while building a case rather than while running one. The cases after
             it never execute, so the run is incomplete and its counts mean nothing --
@@ -664,8 +664,8 @@ def run_sweep(  # noqa: PLR0913 -- five keyword-only knobs, each one CLI flag
             plus its float outputs as ``.npz`` for reuse as parity fixtures.
 
     Returns:
-        Summary: Per-verdict counts, the findings, and the abort reason if enumeration
-            failed.
+        Summary: Per-verdict counts, the findings, the suspected, warned and
+            ``NOT_VERIFIABLE`` outcomes, and the abort reason if enumeration failed.
     """
     counts: dict[str, int] = {verdict.name: 0 for verdict in Verdict}
     findings: list[Outcome] = []

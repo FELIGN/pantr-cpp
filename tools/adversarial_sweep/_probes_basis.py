@@ -875,10 +875,11 @@ def _round_trip_case(
         # A result outside the bound is a finding at any tolerance.
         if not np.isfinite(worst) or worst > tol:
             return InvariantResult("round-trip-identity", f"max|BA - I| > tol: {measured}")
-        # The identity's entries are 0 and 1, so a tolerance of 1 or more admits a result
-        # with no correct digit in any entry (BA = 0 among them): passing it verifies
-        # nothing, and the case grades not verifiable rather than verified. Below 1,
-        # max|BA - I| <= tol is the identity to that many digits.
+        # The identity's entries are 0 and 1, so a tolerance of 1 or more admits BA = 0,
+        # a result with no correct digit on the diagonal: passing it verifies nothing, and
+        # the case grades not verifiable rather than verified. Below 1 the zero result
+        # fails, and a pass bounds every entry's error by tol, about -log10(tol) digits:
+        # little until tol is well under 1.
         if tol >= 1.0:
             return InvariantResult(
                 "round-trip-identity", None, f"tol >= 1, nothing to verify: {measured}"

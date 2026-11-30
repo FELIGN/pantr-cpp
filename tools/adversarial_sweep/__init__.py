@@ -46,7 +46,8 @@ group                   covered
                         point counts 1-1000, both dtypes, exactness against exact
                         rational moments.
 ``basis``               every ``tabulate_*`` and every ``change_basis`` builder,
-                        degrees 0-62, both dtypes, conditioning-derived round trips.
+                        degrees 0-62, both dtypes, conditioning-derived round trips
+                        (a tolerance of 1 or more grades ``NOT_VERIFIABLE``).
 ``bspline``             the multiplicity ladder crossed with degree, dtype and
                         domain, then **every** operation that takes a spline pushed
                         through each fixture; plus nD spaces to dimension 4,
