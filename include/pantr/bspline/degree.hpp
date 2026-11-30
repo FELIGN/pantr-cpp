@@ -931,7 +931,8 @@ template <StorageFloat T>
           const std::int64_t m_bdy = orig_mults[0];
           KnotsAndCtrl<T> open = to_open_1d<T>(space.knots(), p, flat, true, tol);
           // Neither clause can fail here: `to_open_1d` writes both end runs, and the interior runs
-          // are the space's (see the open path below). It states the kernel's precondition.
+          // are the space's, which the construction check bounds (see the open path below). The
+          // call stays to check the conversion's output, as elevation does, not to trust it.
           check_clamped_knots<T>(open.knots, p,
                                  "Degree reduction in direction " + std::to_string(d), false);
           KnotsAndCtrl<T> red = detail::degree_reduce_kernel<T>(p, open.ctrl.template view<2>(),
@@ -968,10 +969,11 @@ template <StorageFloat T>
                   std::move(per.ctrl)};
         }
 
-        // A reduction needs `degree >= 1`, where the space refuses a class of more than
-        // `degree + 1` knots, and a run of equal knots lies in one class, so only the clamped-ends
-        // clause can fail here. The run clause is the kernel's precondition, which the raw entry
-        // point (`reduce_degree_1d`) reaches.
+        // A reduction has `degree >= 1` (its decrement is positive and at most the degree). At
+        // positive degree the space refuses a class of more than `degree + 1` knots at
+        // construction (`check_no_class_exceeds_degree_plus_one`), and a run of equal knots lies
+        // in one class, so only the clamped-ends clause can fail here. The run clause is the
+        // kernel's precondition, which the raw entry point (`reduce_degree_1d`) reaches.
         check_clamped_knots<T>(space.knots(), p,
                                "Degree reduction in direction " + std::to_string(d), false);
         KnotsAndCtrl<T> red = detail::degree_reduce_kernel<T>(p, flat, space.knots(), dec, *op);
