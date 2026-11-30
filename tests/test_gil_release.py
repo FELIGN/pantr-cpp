@@ -79,7 +79,7 @@ _MAX_TRACED_BYTES = 1 << 29
 type _Setup = Callable[[], Callable[[], object]]
 """Builds a call's arguments, outside the timed call, and returns the call."""
 type _Sized = Callable[[int], _Setup]
-"""The setup of a case at a scale, which multiplies its work and its input about in proportion."""
+"""The setup of a case at a scale, which multiplies its input and, most often alike, its work."""
 
 
 def _largest_gap(call: Callable[[], object]) -> tuple[float, float]:
@@ -118,41 +118,76 @@ def _rng() -> np.random.Generator:
     return np.random.default_rng(20261109)
 
 
-def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float, float]]:
+def _judge(name: str, tries: list[tuple[float, float]], tried: list[str]) -> None:
+    """Fail unless a try at least ``_MIN_DURATION`` long left the ticker a gap under half of it.
+
+    A held GIL blocks the ticker for the whole call on every try, so it cannot pass; a released
+    one can still show a long gap when an oversubscribed machine deschedules the ticker, which is
+    why one clean try suffices.
+
+    Args:
+        name (str): The case, for the failure message.
+        tries (list[tuple[float, float]]): Each try's duration and largest gap, the first of them
+            at least ``_MIN_DURATION`` long.
+        tried (list[str]): The scales grown through, for the failure message.
+    """
+    telling = [(duration, gap) for duration, gap in tries if duration >= _MIN_DURATION]
+    assert any(gap < 0.5 * duration for duration, gap in telling), (
+        f"{name}: blocked {tries}; grown through {tried}"
+    )
+
+
+def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float, float], list[str]]:
     """Double a case's scale from 1 until a try lasts ``_TARGET_DURATION``; return the call and try.
 
-    Each scale's input is built and its call tried (``_largest_gap``) under ``tracemalloc``. Growing
-    cannot hide a held GIL: it only lengthens the block, which the returned try already shows.
+    Each scale's input is built and its call tried (``_largest_gap``) under ``tracemalloc``. At the
+    first scale whose try reaches ``_MIN_DURATION`` but not the target, the case is judged there
+    (``_judge``, on that try and two more) before it grows on: a call that holds the GIL at that
+    scale and releases it at a larger one, as an estimate too low would make it, still fails.
+    Growing past it cannot hide a held GIL: it only lengthens the block.
 
     Args:
         name (str): The case, for the failure message.
         sized (_Sized): The case.
 
     Returns:
-        tuple[Callable[[], object], tuple[float, float]]: The call at the first scale long enough,
-        its arguments built, and that try's duration and largest gap.
+        tuple[Callable[[], object], tuple[float, float], list[str]]: The call at the first scale
+        long enough, its arguments built; that try's duration and largest gap; and each scale tried,
+        with its try's duration and traced memory.
 
     Raises:
-        pytest.fail.Exception: With the scales tried, their durations and traced memory, if the
-            next doubling would pass ``_MAX_TRACED_BYTES`` or ``_MAX_DOUBLINGS`` are spent.
+        pytest.fail.Exception: With each scale tried, if the doublings are spent or the next one
+            would pass ``_MAX_TRACED_BYTES``.
     """
     tried: list[str] = []
+    judged = False
     scale = 1
     for _ in range(_MAX_DOUBLINGS + 1):
-        tracemalloc.start()
+        # Already on when Python runs with ``-X tracemalloc``: then it is left on, and only what
+        # this scale adds is counted.
+        tracing = tracemalloc.is_tracing()
+        if tracing:
+            tracemalloc.reset_peak()
+        else:
+            tracemalloc.start()
         try:
+            base = tracemalloc.get_traced_memory()[0]
             call = sized(scale)()
             duration, gap = _largest_gap(call)
-            peak = tracemalloc.get_traced_memory()[1]
+            peak = tracemalloc.get_traced_memory()[1] - base
         finally:
-            tracemalloc.stop()
+            if not tracing:
+                tracemalloc.stop()
         tried.append(f"scale {scale}: {duration:.4f} s, {peak / 2**20:.1f} MiB")
         if duration >= _TARGET_DURATION:
-            return call, (duration, gap)
+            return call, (duration, gap), tried
+        if duration >= _MIN_DURATION and not judged:
+            _judge(name, [(duration, gap), *(_largest_gap(call) for _ in range(2))], tried)
+            judged = True
         del call  # the next scale's input is not built beside this one
         if 2 * peak > _MAX_TRACED_BYTES:  # the input grows about in proportion to the scale
             pytest.fail(
-                f"{name}: doubling again would pass the memory cap of {_MAX_TRACED_BYTES} bytes "
+                f"{name}: a doubling would pass the memory cap of {_MAX_TRACED_BYTES} bytes "
                 f"short of {_TARGET_DURATION} s; tried {tried}"
             )
         scale *= 2
@@ -548,17 +583,20 @@ _WINDOWS_BLOCKED = pytest.mark.skipif(
 # Each case takes its scale, ``s``, which multiplies one extent of its input, the one written with
 # it: most often the coordinates (a net's last extent, or a B-spline's rank), else the points, the
 # knots or one direction's cells or intervals. The work and the input then grow about in proportion
-# to it, and each estimate written beside a case is at ``s = 1``. The reductions' exact operators,
-# the bulk of their calls, do not grow with the coordinates, nor can they with the degree, which
-# ``bincoeff_max_n`` caps: for them the doubling cap is what would catch a machine too fast to tell.
+# to it, and each estimate written beside a case is at ``s = 1``. Two kinds of case grow less: the
+# reductions' exact operators, the bulk of their calls, do not grow with the coordinates, nor can
+# they with the degree, which ``bincoeff_max_n`` caps; and compose's products of the outer basis
+# with the inner one do not depend on the coordinates. For those the doubling cap is what would
+# catch a machine too fast to tell.
 SETUPS: dict[str, _Sized] = {
     "split": lambda s: _on(_net(_wider(_NET, s)), lambda b: b.split(0, 0.3)),
     "slice": lambda s: _on(_net(_wider(_NET, s)), lambda b: b.slice(0, 0.3)),
     "slice_point": lambda s: _on(_net(_wider((1201, 3000), s)), lambda b: b.slice(0, 0.3)),
     "restrict": lambda s: _on(_net(_wider(_NET, s)), lambda b: b.restrict([(0.2, 0.7), None])),
     "multiply": _multiply,
-    # Its estimate, outer.size() * (sum(outer degrees) * inner degree + 1)^2 = 256 * 151^2, is
-    # above the threshold.
+    # Its estimate (``compose_ops``, ``bindings/src/bezier.cpp``) is above the threshold: the
+    # composition's outer.size() * (sum(outer degrees) * inner degree + 1)^2 = 256 * 151^2, plus
+    # the basis products, 256 * 76^2 * 76^2, which do not grow with the coordinates.
     "compose": _compose,
     "reduce_degree": lambda s: _on(_net(_wider(_REDUCIBLE_SHAPE, s)), lambda b: b.reduce_degree(1)),
     "degree_reduction_error": _untimed(_reduction_error),
@@ -663,16 +701,11 @@ SETUPS: dict[str, _Sized] = {
 def test_long_call_lets_other_threads_run(name: str) -> None:
     """Another Python thread is not blocked for more than half of the call, in one of three tries.
 
-    The case is grown until a try is long enough to tell (``_grown``), which is the first. A held
-    GIL blocks the ticker for the whole call on every try, so it cannot pass; a released one can
-    still show a long gap when an oversubscribed machine deschedules the ticker, which is why one
-    clean try of three suffices.
+    The case is grown until a try is long enough to tell (``_grown``), which is the first, and
+    judged on it and two more (``_judge``).
     """
-    call, first = _grown(name, SETUPS[name])
-    tries = [first, *(_largest_gap(call) for _ in range(2))]
-    telling = [(duration, gap) for duration, gap in tries if duration >= _MIN_DURATION]
-    assert telling, f"{name} took {tries}: every try too short to tell"
-    assert any(gap < 0.5 * duration for duration, gap in telling), f"{name}: blocked {tries}"
+    call, first, tried = _grown(name, SETUPS[name])
+    _judge(name, [first, *(_largest_gap(call) for _ in range(2))], tried)
 
 
 def _instant(scale: int) -> _Setup:
@@ -690,11 +723,69 @@ def _swelling(scale: int) -> _Setup:
     return setup
 
 
+def _sleeping(scale: int) -> _Setup:
+    """A call that sleeps, releasing the GIL, a hundredth of a second per unit of scale."""
+
+    def sleep() -> int:
+        time.sleep(0.01 * scale)
+        return scale
+
+    return lambda: sleep
+
+
+def test_growth_returns_the_first_scale_long_enough() -> None:
+    """Growth doubles from 1 and returns the call at the first scale whose try reaches the target.
+
+    Unloaded, the sleeps put scale 8 first at the target; a loaded machine's longer sleeps can stop
+    it earlier, so the test reads which scale that was from the log.
+    """
+    call, (duration, gap), tried = _grown("sleeping", _sleeping)
+    scales = [int(t.split(":")[0].removeprefix("scale ")) for t in tried]
+    durations = [float(t.split(": ")[1].split(" s")[0]) for t in tried]
+    assert scales == [2**k for k in range(len(scales))]
+    assert all(d < _TARGET_DURATION for d in durations[:-1])
+    assert call() == scales[-1] <= 8
+    assert duration >= _TARGET_DURATION
+    assert gap < 0.5 * duration
+
+
+def _held_until(scale: int) -> _Setup:
+    """A call that holds the GIL for 7 ms per unit of scale up to scale 4, then sleeps as long.
+
+    Held, its first try at least ``_MIN_DURATION`` long is at scale 4 unloaded, or earlier, and
+    every scale it holds at is well short of the target.
+    """
+
+    def hold() -> int:
+        end = time.perf_counter() + 0.007 * scale
+        while time.perf_counter() < end:  # bytecode alone: the ticker cannot run until it yields
+            pass
+        return scale
+
+    def sleep() -> int:
+        time.sleep(0.007 * scale)
+        return scale
+
+    return lambda: sleep if scale > 4 else hold
+
+
+def test_growth_judges_the_first_telling_scale() -> None:
+    """A call that blocks the ticker at the first telling scale fails, though it releases later."""
+    previous = sys.getswitchinterval()
+    sys.setswitchinterval(1.0)  # longer than any try: the spinning call keeps the GIL throughout
+    try:
+        with pytest.raises(AssertionError, match="held: blocked"):
+            _grown("held", _held_until)
+    finally:
+        sys.setswitchinterval(previous)
+
+
 def test_growth_fails_at_the_doubling_cap() -> None:
     """A case that stays short fails once the doublings are spent, naming each scale tried."""
     with pytest.raises(pytest.fail.Exception, match=rf"after {_MAX_DOUBLINGS} doublings") as info:
         _grown("instant", _instant)
     assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
+    assert f"scale {2 ** (_MAX_DOUBLINGS + 1)}:" not in str(info.value)
 
 
 def test_growth_fails_at_the_memory_cap() -> None:
@@ -817,10 +908,11 @@ SHORT_CALLS: dict[str, _Setup] = {
     "create_coons_volume": _coons_volume(17),
     "join": _join([200, 200]),
     # Refused before any work, by an argument the estimate reads, on inputs whose estimate would
-    # otherwise be above the threshold (the long entries' sizes, or ones of the long entry's
-    # formula above it), so each counts no work and keeps the GIL: one per refining, modifying and
-    # CAD call that has such a refusal. ``refine_to_common_space_1d`` has none. Where the Python
-    # wrapper refuses the argument itself, the entry calls the binding, whose refusal it pins.
+    # otherwise be above the threshold (the long entries' sizes at scale 1, or ones of the long
+    # entry's formula above it), so each counts no work and keeps the GIL: one per refining,
+    # modifying and CAD call that has such a refusal. ``refine_to_common_space_1d`` has none. Where
+    # the Python wrapper refuses the argument itself, the entry calls the binding, whose refusal it
+    # pins.
     # The knots are made outside the timed call, since NumPy releases the GIL to compute them.
     "insert_knots refused": _refused(
         _prepared(
@@ -848,8 +940,8 @@ SHORT_CALLS: dict[str, _Setup] = {
     "Bspline.split refused": _refused(
         _on_spline(7, [993, 993], 3, lambda b: b.split(0, 1.5)), "strictly inside"
     ),
-    # 2 (n + 0) for n = 2.2e6 + 3 knots: above the threshold, which the long entry's knots alone
-    # are not.
+    # 2 (n + 0) for n = 2.2e6 + 3 knots: above the threshold, which the long entry's knots alone,
+    # at scale 1, are not.
     "compute_inserted_knot_vector refused": _refused(
         _inserted_knot_vector(2_200_000, 0, shuffled=False), "must not be empty"
     ),
