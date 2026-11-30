@@ -910,9 +910,8 @@ SHORT_CALLS: dict[str, _Setup] = {
     # Refused before any work, by an argument the estimate reads, on inputs whose estimate would
     # otherwise be above the threshold (the long entries' sizes at scale 1, or ones of the long
     # entry's formula above it), so each counts no work and keeps the GIL: one per refining,
-    # modifying and CAD call that has such a refusal. ``refine_to_common_space_1d`` has none. Where
-    # the Python wrapper refuses the argument itself, the entry calls the binding, whose refusal it
-    # pins.
+    # modifying and CAD call that has such a refusal. Where the Python wrapper refuses the argument
+    # itself, the entry calls the binding, whose refusal it pins.
     # The knots are made outside the timed call, since NumPy releases the GIL to compute them.
     "insert_knots refused": _refused(
         _prepared(
@@ -967,6 +966,17 @@ SHORT_CALLS: dict[str, _Setup] = {
     "derivative keep_degree refused": _refused(
         _on_spline(3, [897, 897], 3, lambda b: b._h.derivative_keep_degree(5)),
         "direction must be in",
+    ),
+    # A cubic surface of 803^2 points beside a curve of 3003: of different dimension, refused. Read
+    # as if direction 0 were common to both, the surface would receive the curve's 2200 extra knots,
+    # an estimate above the threshold; ``refine_to_common_space_1d``'s out-of-range direction is
+    # refused too, but counted as no work whether or not it is refused, so it pins nothing here.
+    "refine_to_common_space_1d refused": _refused(
+        _prepared(
+            lambda: (_spline(3, [800, 800], 3), _spline(3, [3000], 3)),
+            lambda ab: ext.bspline.refine_to_common_space_1d(ab[0]._h, ab[1]._h, 0),
+        ),
+        "same dimension",
     ),
     "make_compat refused": _refused(
         _make_compat((3, [500, 500]), (3, [501, 501]), axes=[9]), "out of range"

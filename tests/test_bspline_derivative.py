@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
 import numpy.typing as npt
 import pytest
 
+from pantr._ext import ext
 from pantr.bspline import (
     Bspline,
     BsplineSpace,
     BsplineSpace1D,
     create_uniform_open_knots,
     create_uniform_periodic_knots,
+    create_uniform_space,
 )
 
 # ---------------------------------------------------------------------------
@@ -1243,3 +1248,65 @@ class TestRationalBoundaryTypes:
         for keep_degree in (False, True):
             got = f.derivative(keep_degree=keep_degree).evaluate(np.array([[0.25]]))
             np.testing.assert_allclose(got, [[-0.5]], rtol=0, atol=1e-14)
+
+
+class TestRefineToCommonSpaceArguments:
+    """The private binding ``refine_to_common_space_1d`` refuses what it cannot index.
+
+    No public route reaches it unchecked (``Bspline.derivative`` checks the direction first). For a
+    direct caller, a direction outside the dimension, or operands of different dimension, would
+    index past the end of a space's per-direction vector, so the library refuses both.
+    """
+
+    @staticmethod
+    def _spline(dim: int, dtype: type) -> Bspline:
+        """A degree-1 B-spline of one interval per direction, of the given dimension and dtype."""
+        space = create_uniform_space(1, [1] * dim, dtype=dtype)
+        return Bspline(space, np.ones((*space.num_basis, 1), dtype=dtype))
+
+    @staticmethod
+    def _binding(dtype: type) -> Callable[[Any, Any, int], tuple[Any, Any]]:
+        """The binding for ``dtype``."""
+        if dtype == np.float32:
+            return ext.bspline.refine_to_common_space_1d_f32
+        return ext.bspline.refine_to_common_space_1d
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("dim", [1, 2, 3])
+    @pytest.mark.parametrize(
+        "direction_of",
+        [lambda d: d, lambda d: d + 3, lambda d: 2**40, lambda d: 2**62 + 1],
+        ids=["dim", "dim+3", "2**40", "2**62+1"],
+    )
+    def test_a_direction_outside_the_dimension_is_refused(
+        self, dim: int, dtype: type, direction_of: Callable[[int], int]
+    ) -> None:
+        """Each direction at or past ``dim`` raises, in-process, with the library's message.
+
+        ``2**62 + 1`` still fits the binding's unsigned argument, so it reaches the check rather
+        than nanobind's conversion.
+        """
+        s = self._spline(dim, dtype)
+        direction = direction_of(dim)
+        message = rf"direction must be in \[0, {dim}\), got {direction}\."
+        with pytest.raises(ValueError, match=message):
+            self._binding(dtype)(s._h, s._h, direction)
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize(("dim_a", "dim_b", "direction"), [(2, 1, 1), (2, 1, 0), (1, 3, 0)])
+    def test_operands_of_different_dimension_are_refused(
+        self, dim_a: int, dim_b: int, direction: int, dtype: type
+    ) -> None:
+        """Different dimensions raise, whether or not the direction is inside both."""
+        a, b = self._spline(dim_a, dtype), self._spline(dim_b, dtype)
+        with pytest.raises(ValueError, match=f"same dimension. Got {dim_a} and {dim_b}"):
+            self._binding(dtype)(a._h, b._h, direction)
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("dim", [1, 2, 3])
+    def test_a_valid_direction_still_refines(self, dim: int, dtype: type) -> None:
+        """The last direction of each dimension is accepted, and the result keeps the operands."""
+        s = self._spline(dim, dtype)
+        ra, rb = self._binding(dtype)(s._h, s._h, dim - 1)
+        assert ra.same_rep(s._h)
+        assert rb.same_rep(s._h)
