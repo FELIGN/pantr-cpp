@@ -1048,6 +1048,17 @@ TEST_CASE_TEMPLATE("product: a degree-0 double knot times a positive degree drop
   }
 }
 
+TEST_CASE_TEMPLATE("product: a dropped copy leaves the projected product too", T, double, float) {
+  // The simple knot 0.25 of `g` is raised to Bezier form and projected back, so the product goes
+  // through the projection onto its minimal knots, which must lose the extra copy of 0.5 as the
+  // Bezier knots do. Oracle as above, under the file's bound for the projected route.
+  const bs::Bspline<T> f = make_spline<T>({Dir{{0.0, 0.5, 0.5, 1.0}, 0}}, 1, false, 47U);
+  const bs::Bspline<T> g = make_spline<T>({Dir{{0, 0, 0, 0.25, 1, 1, 1}, 2}}, 1, false, 48U);
+  const bs::Bspline<T> h = bs::multiply<T>(f, g);
+  CHECK(knots_of<T>(h, 0) == cast_all<T>({0, 0, 0, 0.25, 0.5, 0.5, 0.5, 1, 1, 1}));
+  expect_product_values<T>(f, g, h, Route::projected);
+}
+
 TEST_CASE("product: breakpoints that chain within the tolerance are still refused") {
   // Issue #60. Each operand's knots are classes of at most `degree + 1` under its own tolerance
   // `t`, but 0.5, 0.5 + 0.6 t and 0.5 + 1.2 t chain into one class of the product's space, of 4
