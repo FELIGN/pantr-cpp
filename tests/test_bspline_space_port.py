@@ -703,7 +703,8 @@ def _pickle_as_this_port(knots: list[float], degree: int, protocol: int) -> byte
 
     It is what a space of these knots pickled to before a class past ``degree + 1`` was refused:
     :meth:`BsplineSpace1D._from_state` called on the knots, the degree, the periodic flag and the
-    tolerance (here that of a valid vector with the same ends, which the tolerance depends on).
+    tolerance, with no other state. The tolerance depends on the ends alone, so it is taken from a
+    valid vector with the same ends.
 
     Args:
         knots (list[float]): The knot vector.
@@ -716,7 +717,8 @@ def _pickle_as_this_port(knots: list[float], degree: int, protocol: int) -> byte
     arr = np.array(knots)
     tol = BsplineSpace1D(np.array([knots[0], knots[-1]]), 0).tolerance
     args = (arr, degree, False, tol)
-    writer = type("_Writer", (), {"__reduce__": lambda _self: (BsplineSpace1D._from_state, args)})
+    reduced: tuple[Any, ...] = (BsplineSpace1D._from_state, args, {})
+    writer = type("_Writer", (), {"__reduce__": lambda _self: reduced})
     return pickle.dumps(writer(), protocol=protocol)
 
 

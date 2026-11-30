@@ -6,8 +6,8 @@ vector can hold copies of an end inside its domain past an external knot too. Th
 open form counts every copy of a domain end, wherever it lies, and a space built with
 ``snap_knots=False`` holding a knot distinct from the seam but within its tolerance is refused with
 a message naming the seam and that knot, as ``restrict`` and ``split`` refuse at a cut end.
-At degree 0, which a space does not limit, a seam of more than ``degree + 1`` copies is refused
-by the callers that open the direction, and an interior knot of as many by degree elevation.
+At degree 0, which a space does not limit, ``to_open_bspline`` and ``elevate_degree`` refuse a
+seam of more than ``degree + 1`` copies, and ``elevate_degree`` an interior knot of as many copies.
 
 Oracle: :mod:`tests.oracles.bspline_exact`, the Cox-de Boor recursion on the unwrapped periodic
 knot vector with the control point of function ``i`` read at ``i % n_stored``, in exact rational
@@ -218,8 +218,8 @@ class TestDegreeZeroRepeat:
         """Issue #60: the opened vector holds the interior run, and the degree kernel refuses it.
 
         The cycle ``[0, 0.5, 0.5]`` at degree 0 repeats ``0.5`` twice inside the domain. The
-        conversion to open form keeps that run, and the elevation refuses it as the walk's
-        precondition, rather than walking it below its working arrays.
+        conversion to open form checks only the ends, so the run reaches the elevation, which
+        refuses it as the walk's precondition rather than walking it below its working arrays.
         """
         f = _periodic([0.0, 0.5, 0.5], 0, snap=True)
         np.testing.assert_array_equal(f.space.spaces[0].knots, [0.0, 0.5, 0.5, 1.0])
