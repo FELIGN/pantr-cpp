@@ -83,7 +83,10 @@ set(metis_args ${common} -DCONSUMER_WITH_METIS=ON -DPANTR_NATIVE_ARCH=OFF
 if("metis" IN_LIST COMPONENTS)
   run_step(configure-metis "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${WORK_DIR}/metis"
            ${metis_args})
-  run_step(build-metis "${CMAKE_COMMAND}" --build "${WORK_DIR}/metis")
+  # The metis target alone: pantr_consumer is built and run above, and metis mode changes nothing
+  # in it.
+  run_step(build-metis "${CMAKE_COMMAND}" --build "${WORK_DIR}/metis"
+           --target pantr_consumer_metis)
   run_step(run-metis "${WORK_DIR}/metis/pantr_consumer_metis")
   message(STATUS "metis consumer output: ${last_output}")
 else()
