@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
+from collections.abc import Sequence
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -444,3 +447,76 @@ class TestBlossomAgainstThePolarForm:
             kv, degree, ctrl, np.array([0.5 * (lo_arg + hi_arg), *rest]), 1e-12
         )
         np.testing.assert_allclose(f_m, 0.5 * (f_a + f_b), rtol=0.0, atol=tol)
+
+
+def _bezier_polar_form(points: Sequence[Fraction], args: Sequence[Fraction]) -> Fraction:
+    """Get the polar form of a scalar Bezier piece on ``[0, 1]``, exactly.
+
+    De Casteljau's algorithm with one argument per level, ``b_i <- (1 - u) b_i + u b_{i+1}``: the
+    blossom of the Bezier form, not the de Boor recurrence over the B-spline's knots.
+
+    Args:
+        points (Sequence[Fraction]): The ``p + 1`` Bezier control points.
+        args (Sequence[Fraction]): The ``p`` arguments.
+
+    Returns:
+        Fraction: ``f[u_1, ..., u_p]``.
+    """
+    b = list(points)
+    for u in args:
+        b = [(1 - u) * lo + u * hi for lo, hi in itertools.pairwise(b)]
+    return b[0]
+
+
+class TestBlossomBelowAStartBesideAnEmptySpan:
+    """An external knot before a start repeated ``degree + 1`` times: span ``degree`` is empty.
+
+    Knots ``[-1, 0 x (p + 1), 1 x (p + 1)]``: the domain is ``[0, 1]`` and its first non-empty
+    span is ``degree + 1``. A parameter within the tolerance below the start belongs to that span;
+    the recurrence started from the empty span ``degree`` returned ``P_0``.
+
+    Oracle: on ``[0, 1)`` the spline is the Bezier piece of ``P_1 .. P_{p + 1}`` (``P_0``'s basis
+    function lives on ``[-1, 0]``), whose polar form :func:`_bezier_polar_form` evaluates in
+    fractions. Tolerance: ``8 degree u max|P|``, the bound
+    :class:`TestBlossomAgainstThePolarForm` asserts (``u = eps / 2`` of the storage type).
+    """
+
+    @staticmethod
+    def _case(degree: int, dtype: type) -> tuple[npt.NDArray[Any], npt.NDArray[Any], float]:
+        """The knots, the control points ``1 .. p + 2`` and the tolerance band ``8 eps``."""
+        knots = np.array([-1.0] + [0.0] * (degree + 1) + [1.0] * (degree + 1), dtype=dtype)
+        ctrl = np.arange(1.0, degree + 3.0, dtype=dtype)[:, np.newaxis]
+        return knots, ctrl, 8.0 * float(np.finfo(dtype).eps)
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_within_the_band_below_the_start_equals_the_polar_form(
+        self, degree: int, dtype: type
+    ) -> None:
+        """The reproduction of #7's last comment, and the band's edge, against the exact value.
+
+        Diagonal arguments below, at and above the start and inside the domain, and one set of
+        distinct arguments all below the start.
+        """
+        knots, ctrl, band = self._case(degree, dtype)
+        blossom_fn = (
+            _testing.evaluate_blossom_1d_f32 if dtype == np.float32 else _evaluate_blossom_1d
+        )
+        piece = [Fraction(float(c)) for c in ctrl[1:, 0]]
+        bound = 8.0 * degree * float(np.finfo(dtype).eps) / 2 * float(np.max(np.abs(ctrl)))
+        cases = [[u] * degree for u in (-1e-17, -band / 2, -band, 0.0, 1e-17, 0.5)]
+        cases.append([-band * (i + 1) / degree for i in range(degree)])
+        for args in cases:
+            stored = np.array(args, dtype=dtype)
+            got = float(blossom_fn(knots, degree, ctrl, stored, band)[0])
+            want = _bezier_polar_form(piece, [Fraction(float(a)) for a in stored])
+            assert abs(bspline_exact.exact(got) - want) <= bound, (
+                f"args={stored.tolist()} got={got!r} want={float(want)!r}"
+            )
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_outside_the_band_is_still_refused(self, degree: int) -> None:
+        """A parameter further below the start than the tolerance is refused, as before."""
+        knots, ctrl, band = self._case(degree, np.float64)
+        with pytest.raises(ValueError, match="outside domain"):
+            _evaluate_blossom_1d(knots, degree, ctrl, np.full(degree, -2.0 * band), band)

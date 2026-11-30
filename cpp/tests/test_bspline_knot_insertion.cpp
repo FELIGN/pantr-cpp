@@ -1133,6 +1133,49 @@ TEST_CASE("blossom: a parameter at an end beside an empty span takes the last no
   CHECK(std::abs(bs::blossom<double>(sp(kn), 2, ctrl, sp(end), tol)[0] - 4.0) <= r);
 }
 
+TEST_CASE_TEMPLATE("blossom: a parameter in the band below a start beside an empty span", T, double,
+                   float) {
+  // Regression. Knots [-1, 0 x (p + 1), 1 x (p + 1)]: the domain is [0, 1], span p = [0, 0) is
+  // empty and the first non-empty span is p + 1. Started from span p, every weight of the
+  // recurrence had a zero denominator and the blossom returned P_0. Oracle: control points
+  // P_i = i + 1; on [0, 1) the spline is the Bezier piece of P_1 .. P_{p + 1} = 2 .. p + 2,
+  // equally spaced, so by linear precision it is the polynomial 2 + p t, whose polar form is
+  // 2 + (u_1 + ... + u_p). `got - 2` is exact (Sterbenz) and the sum of the arguments carries
+  // rounding far below the bound. Rounding: p levels of convex combinations of values at most
+  // p + 2, 8 p (p + 2) units of roundoff, the bound the blossom's polar-form tests assert.
+  for (std::int32_t p = 1; p <= 3; ++p) {
+    const auto pz = static_cast<std::size_t>(p);
+    std::vector<T> kn(1, T{-1});
+    kn.insert(kn.end(), pz + 1, T{0});
+    kn.insert(kn.end(), pz + 1, T{1});
+    std::vector<T> cp(pz + 2);
+    for (std::size_t i = 0; i < cp.size(); ++i) {
+      cp[i] = static_cast<T>(i + 1);
+    }
+    const mdview<const T, 2> ctrl(cp.data(), pz + 2, 1);
+    const double band = 8.0 * static_cast<double>(std::numeric_limits<T>::epsilon());
+    const double bound =
+        8.0 * static_cast<double>(p) * static_cast<double>(p + 2) * unit_roundoff<T>();
+    for (const double u : {-1e-17, -0.5 * band, -band}) {
+      const std::vector<T> args(pz, static_cast<T>(u));
+      const std::vector<T> got = bs::blossom<T>(sp(kn), p, ctrl, sp(args), band);
+      double sum = 0.0;
+      for (const T a : args) {
+        sum += static_cast<double>(a);
+      }
+      CAPTURE(p);
+      CAPTURE(u);
+      CHECK(std::abs((static_cast<double>(got[0]) - 2.0) - sum) <= bound);
+    }
+    // Outside the band, which only the unvalidated recurrence reaches, the span stays `degree`
+    // and the value P_0 = 1 as before (the polar form there is 2 - p / 4).
+    const std::vector<T> far(pz, T{-0.25});
+    const std::vector<T> kept = bs::detail::blossom_core<T>(sp(kn), p, ctrl, sp(far));
+    CAPTURE(p);
+    CHECK(std::abs(static_cast<double>(kept[0]) - 1.0) <= bound);
+  }
+}
+
 // ---- a float32 bound within the tolerance of a knot
 // -----------------------------------------------------
 //
