@@ -1059,6 +1059,34 @@ TEST_CASE_TEMPLATE("product: a dropped copy leaves the projected product too", T
   expect_product_values<T>(f, g, h, Route::projected);
 }
 
+TEST_CASE("product: a positive-degree class chained only at the product's tolerance is refused") {
+  // Three knots of a linear float operand are separate classes under its own tolerance, but the
+  // product groups breakpoints at its tolerance rounded to float, a hair above, where they chain
+  // into one breakpoint of 3 copies at degree 1. That is not a degree-0 repeat, so nothing is
+  // dropped (a dropped copy would move values inside the cluster) and the product's space refuses
+  // the class, in either order. The knots come from a search for gaps in that window, which the
+  // premise asserts.
+  const float lo = -0.082945026F;
+  const float hi = 0.55987614F;
+  const std::vector<float> kf = {lo, lo, 9.24729e-08F, 7.0551494e-07F, 1.318557e-06F, hi, hi};
+  const std::vector<float> kg = {lo, lo, hi, hi};
+  const std::vector<float> cf = {1.0F, -1.0F, 2.0F, 0.5F, 1.5F};
+  const std::vector<float> cg = {1.0F, 2.0F};
+  const bs::BsplineSpace1D<float> sf(sp(kf), 1);
+  const auto classes = sf.unique_knots_and_multiplicity(false);
+  REQUIRE(std::vector<std::int64_t>(classes.second.begin(), classes.second.end()) ==
+          std::vector<std::int64_t>{2, 1, 1, 1, 2});
+  const bs::Bspline<float> f(bs::BsplineSpace<float>({sf}), sp(cf), false);
+  const bs::Bspline<float> g(bs::BsplineSpace<float>({bs::BsplineSpace1D<float>(sp(kg), 1)}),
+                             sp(cg), false);
+  for (const bool swap : {false, true}) {
+    CAPTURE(swap);
+    CHECK_THROWS_WITH_AS(
+        static_cast<void>(swap ? bs::multiply<float>(g, f) : bs::multiply<float>(f, g)),
+        doctest::Contains("repeats 4 times at degree 2"), pantr::value_error);
+  }
+}
+
 TEST_CASE("product: breakpoints that chain within the tolerance are still refused") {
   // Issue #60. Each operand's knots are classes of at most `degree + 1` under its own tolerance
   // `t`, but 0.5, 0.5 + 0.6 t and 0.5 + 1.2 t chain into one class of the product's space, of 4

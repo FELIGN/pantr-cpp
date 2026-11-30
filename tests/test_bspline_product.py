@@ -259,13 +259,17 @@ class TestEdgeCases:
         pts = eval_pts()
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
 
-    def test_a_positive_degree_class_that_chains_only_in_the_product_is_refused(self) -> None:
+    @pytest.mark.parametrize("swap", [False, True])
+    def test_a_positive_degree_class_that_chains_only_in_the_product_is_refused(
+        self, swap: bool
+    ) -> None:
         """Three knots of a linear float32 operand, separate classes under its own tolerance.
 
         The product groups breakpoints at its tolerance rounded to float32, a hair above the
         operand's, under which the three knots chain into one breakpoint of 3 copies at degree 1.
-        That is not a degree-0 repeat, so nothing is dropped and the product's space refuses the
-        class (dropping a copy there moved values by about 0.08 inside the cluster).
+        That is not a degree-0 repeat, so nothing is dropped (a dropped copy would move values
+        inside the cluster) and the product's space refuses the class, in either operand order.
+        The knots come from a search for gaps in that window, which the premise asserts.
         """
         # float32 values, held as the Python floats they are exactly.
         lo, hi = (float(np.float32(v)) for v in ("-0.082945026", "0.55987614"))
@@ -273,10 +277,17 @@ class TestEdgeCases:
         f = make_bspline(
             [lo, lo, *cluster, hi, hi], 1, [[1.0], [-1.0], [2.0], [0.5], [1.5]], dtype=np.float32
         )
-        assert f.space.spaces[0].num_basis == 5  # three classes under f's own tolerance
         g = make_bspline([lo, lo, hi, hi], 1, [[1.0], [2.0]], dtype=np.float32)
+        tol = float(f.space.spaces[0].tolerance)
+        # Separate classes under f's own tolerance: each gap, formed in float32 as the space
+        # forms it, is above that tolerance.
+        np.testing.assert_array_equal(
+            f.space.spaces[0].get_unique_knots_and_multiplicity()[1], [2, 1, 1, 1, 2]
+        )
+        c32 = np.array(cluster, dtype=np.float32)
+        assert float(np.min(np.diff(c32))) > tol
         with pytest.raises(ValueError, match=r"repeats 4 times at degree 2"):
-            f.multiply(g)
+            g.multiply(f) if swap else f.multiply(g)
 
     def test_breakpoints_chaining_within_the_tolerance_are_still_refused(self) -> None:
         """Issue #60: knots of the two operands chaining into one class past ``degree + 1``.
