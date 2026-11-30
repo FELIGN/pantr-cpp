@@ -328,3 +328,50 @@ def test_full_nd_rejections_are_documented() -> None:
     assert len(cases) == 9
     verdicts = {case.label: run_case(0, case).verdict for case in cases}
     assert verdicts == dict.fromkeys(verdicts, Verdict.DOCUMENTED_REJECTION)
+
+
+def _round_trip_tolerance(pair: Any, degree: int, dtype: np.dtype[Any]) -> float:
+    """Return the round-trip tolerance ``16 (d + 1) cond(A) eps`` of one case."""
+    from pantr.tolerance import get_machine_epsilon  # noqa: PLC0415
+
+    forward = np.asarray(pair.forward(degree, dtype), dtype=np.float64)
+    return 16.0 * (degree + 1) * float(np.linalg.cond(forward)) * get_machine_epsilon(dtype)
+
+
+def test_round_trip_past_a_unit_tolerance_is_not_verifiable() -> None:
+    # cardinal_bernstein at degree 8 in float32 is inside both builders' domains and its
+    # tolerance is about 18: max|BA - I| <= tol then says nothing about the identity, so the
+    # case must not read as verified. It grades NOT_VERIFIABLE, naming its tolerance.
+    pair = next(p for p in _probes_basis._ROUND_TRIPS if p.label == "cardinal_bernstein")
+    dtype = np.dtype(np.float32)
+    tol = _round_trip_tolerance(pair, 8, dtype)
+    assert tol >= 1.0
+    case = _probes_basis._round_trip_case(pair, 8, dtype)
+    assert case.must_succeed
+    outcome = run_case(0, case)
+    assert outcome.verdict.name == "NOT_VERIFIABLE", (outcome.verdict.name, outcome.detail)
+    assert f"{tol:.3e}" in outcome.detail
+
+
+def test_no_round_trip_with_a_unit_tolerance_grades_ok() -> None:
+    # Every in-domain round trip of degree 0 to 62 (the issue's reproduction, wider than the
+    # full profile's degrees): one whose tolerance reaches 1 grades NOT_VERIFIABLE, and one
+    # below never does. Below 1 the grade is the check's own, OK or a finding, and is not
+    # asserted here.
+    unit = 0
+    for pair in _probes_basis._ROUND_TRIPS:
+        for dtype in (np.dtype(np.float32), np.dtype(np.float64)):
+            for degree in range(63):
+                if not all(_probes_basis._supports(lim, degree, dtype) for lim in pair.limits):
+                    continue
+                tol = _round_trip_tolerance(pair, degree, dtype)
+                verdict = run_case(0, _probes_basis._round_trip_case(pair, degree, dtype)).verdict
+                unit += tol >= 1.0
+                assert (verdict.name == "NOT_VERIFIABLE") == (tol >= 1.0), (
+                    pair.label,
+                    degree,
+                    dtype.name,
+                    tol,
+                    verdict.name,
+                )
+    assert unit > 0
