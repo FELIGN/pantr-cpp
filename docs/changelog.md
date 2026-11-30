@@ -1412,6 +1412,12 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **The C++ `pantr::bspline::blossom` (and the private testing binding `evaluate_blossom_1d`) of
+  values within the tolerance below the domain start, where an external knot precedes a start
+  repeated `degree + 1` times**, is the polar form of the first non-empty span (issue #7). The
+  recurrence started from span `degree`, which is empty there, and returned the first control point
+  instead. Values further below the start, which only the unvalidated `detail::blossom_core`
+  reaches, keep the previous result.
 - **`Bspline.slice` and `Bspline.boundary` at the end of a domain only a few ulps wider than the
   space's tolerance** (a space built with `snap_knots=False`) return the curve's value at the end.
   The end was tested as `value <= start + tol`, and the rounded `start + tol` could reach the end,
