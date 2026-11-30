@@ -12,9 +12,10 @@
 /// *J. Analyse Math.* 17, 1966, 71-107; Lyche and Mørken, *Spline Methods*, Thm 3.25) identifies
 /// the spline space with the piecewise polynomials of that smoothness, so the multiplicity is
 /// minimal, not merely sufficient. A `C^-1` operand (`m = p + 1`) is inside the range. A degree-0
-/// operand may repeat a knot past `p + 1`, giving `m_h > r + 1` there: the functions over the extra
-/// copies are identically zero and are dropped with them, so `m_h` is capped at `r + 1` (see
-/// `multiply_open_nonrational`).
+/// operand may repeat a knot past `p + 1`, giving `m_h > r + 1` there: at `r > 0` the functions
+/// over the extra copies are identically zero and are dropped with them, so `m_h` is capped at
+/// `r + 1` (see `multiply_open_nonrational`); a product of degree 0 keeps them, as a space of
+/// degree 0 does.
 ///
 /// Rational operands are multiplied in homogeneous form: numerators and weights separately, a
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
@@ -726,9 +727,10 @@ template <StorageFloat T>
 /// in homogeneous form, a non-rational operand promoted with unit weights when the other is
 /// rational. Per direction, either operand open gives an open result, both periodic a periodic
 /// one, and otherwise an unclamped one. Where a degree-0 operand's repeated knot makes a breakpoint
-/// of the product repeat past `degree + 1` (the product's degree), the extra copies are dropped
-/// with their identically zero basis functions, so the product has fewer control points and the
-/// same values.
+/// of a product of positive degree repeat past `degree + 1` (the product's degree), the extra
+/// copies are dropped with their identically zero basis functions, so the product has fewer
+/// control points and the same values, unless the same direction also holds a chained class (see
+/// Raises), which leaves the whole direction to the refusal.
 ///
 /// Args:
 ///     f (const Bspline<T>&): The first operand.
@@ -742,10 +744,12 @@ template <StorageFloat T>
 ///         domains differ in some direction by more than the larger tolerance of their open forms
 ///         in that direction. The messages are the previous release's (its one-direction and
 ///         multi-direction paths worded them differently). Or knots of the operands, separate
-///         classes of each, lie within the tolerance of each other in a chain that makes one class
-///         of more than `degree + 1` knots of the product (the product's degree): refused by the
-///         product's space, naming the knot, or earlier by the knot insertion that brings an
-///         operand to Bézier form ("Inserting these knots would exceed the maximum multiplicity").
+///         classes of each, lie within the tolerance of each other in a chain that makes one
+///         class of more than `degree + 1` knots: refused by the product's space, naming the first
+///         class of its knot vector above its `degree + 1` (in that direction a degree-0 repeat
+///         is not dropped, so it can be the one named), or earlier by the knot insertion that
+///         brings an operand to Bézier form ("Inserting these knots would exceed the maximum
+///         multiplicity", the operand's degree + 1).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> multiply(const Bspline<T>& f, const Bspline<T>& g) {
   using detail::ProductBoundary;

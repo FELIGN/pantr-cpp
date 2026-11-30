@@ -1283,10 +1283,12 @@ class Bspline:
         non-rational operand is promoted to rational (unit weights) when the
         other is rational.
 
-        Where a degree-0 operand's repeated knot makes a breakpoint of the
-        product repeat more than ``degree + 1`` times (the product's degree),
-        the extra copies are dropped with their identically zero basis
-        functions: the product has fewer control points and the same values.
+        Where a degree-0 operand's repeated knot makes a breakpoint of a
+        product of positive degree repeat more than ``degree + 1`` times (the
+        product's degree), the extra copies are dropped with their identically
+        zero basis functions: the product has fewer control points and the same
+        values. A direction that also holds a chained class (see Raises) is
+        refused whole instead.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
@@ -1302,10 +1304,12 @@ class Bspline:
             ValueError: If the operands have different parametric domains.
             ValueError: If knots of the operands, separate classes of each, chain
                 within the tolerance into one class of more than ``degree + 1``
-                knots of the product (the product's degree): refused by the
-                product's space, naming the knot, or earlier by the knot insertion
-                that brings an operand to Bezier form ("Inserting these knots would
-                exceed the maximum multiplicity").
+                knots: refused by the product's space, naming the first class of
+                its knot vector above the product's ``degree + 1`` (a degree-0
+                repeat in that direction is not dropped and can be the one
+                named), or earlier by the knot insertion that brings an operand
+                to Bezier form ("Inserting these knots would exceed the maximum
+                multiplicity", the operand's ``degree + 1``).
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
 
