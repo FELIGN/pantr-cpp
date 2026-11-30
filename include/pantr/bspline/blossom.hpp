@@ -151,8 +151,9 @@ template <StorageFloat T>
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed): `u_values` has `degree`
 ///     entries in ascending order, and the knots and points agree in size. For a value below the
-///     domain start the span is `degree`, which is empty where `knots[degree + 1]` equals the
-///     start `knots[degree]`; `blossom` starts a value within its tolerance below the start from
+///     domain start the span is that of the value, at least `degree`; with an external knot
+///     before the start, that is `degree`, which is empty where `knots[degree + 1]` equals the
+///     start `knots[degree]`. `blossom` starts a value within its tolerance below the start from
 ///     the first non-empty span instead, so only unvalidated callers reach this rule there.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> blossom_core(std::span<const T> knots, int degree,
