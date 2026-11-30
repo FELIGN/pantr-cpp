@@ -171,6 +171,17 @@ jobs:
         run: make doctest
       - name: Coverage
         run: make coverage
+      # Numba is in no pantr requirement (tools/check_dependencies.py enforces it), so the guide's
+      # promise that a user's @njit function takes an ExtractionStructView is checked here, in one
+      # leg, after the steps above have run without it. PANTR_REQUIRE_NUMBA=1 makes the test fail
+      # rather than skip if Numba cannot be imported.
+      - name: The ExtractionStructView consumer test, with Numba (py3.13 only)
+        if: matrix.python-version == '3.13'
+        env:
+          PANTR_REQUIRE_NUMBA: "1"
+        run: |
+          python -m pip install numba
+          python -m pytest tests/test_spanwise_element_extraction.py -rs
       - uses: actions/upload-artifact@v7
         with:
           name: coverage-xml-py${{ matrix.python-version }}-run${{ github.run_attempt }}

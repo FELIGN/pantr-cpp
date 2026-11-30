@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import copy
 import gc
+import importlib
+import os
 import pickle
 import threading
 from typing import Any
@@ -1571,9 +1573,10 @@ def test_struct_view_is_accepted_by_njit_code(dtype: Any, target: str) -> None:
 
     This is the property the guide promises (pantr ships no Numba kernels to call): the oracle is
     NumPy reading the same fields. Numba is not a pantr dependency, so the test runs where it is
-    installed and is skipped elsewhere. The operator sums differ from NumPy's only by the order of
-    summation: both are bounded by ``(n - 1) u sum|x|`` in the float64 accumulator, so they
-    agree within ``(n - 1) eps_64 sum|x|``.
+    installed and is skipped elsewhere, unless ``PANTR_REQUIRE_NUMBA=1`` (set by the CI leg that
+    installs Numba) makes a missing Numba an error rather than a skip. The operator sums differ
+    from NumPy's only by the order of summation: both are bounded by ``(n - 1) u sum|x|`` in the
+    float64 accumulator, so they agree within ``(n - 1) eps_64 sum|x|``.
     """
     knots = np.array([0, 0, 0, 1, 2, 3, 4, 5, 6, 6, 6], dtype=dtype)
     sp1 = BsplineSpace1D(knots, 2)
@@ -1581,7 +1584,11 @@ def test_struct_view_is_accepted_by_njit_code(dtype: Any, target: str) -> None:
     assert ext.dtype == dtype
     view = make_struct_view(ext)
 
-    numba: Any = pytest.importorskip("numba")
+    numba: Any = (
+        importlib.import_module("numba")
+        if os.environ.get("PANTR_REQUIRE_NUMBA") == "1"
+        else pytest.importorskip("numba")
+    )
     ops_total, idx_total, n_identity, ints = numba.njit(_read_view)(view)
 
     # NumPy reads the extraction's own properties, which the view must carry unchanged.
