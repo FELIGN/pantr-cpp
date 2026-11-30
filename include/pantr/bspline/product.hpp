@@ -508,7 +508,7 @@ void copy_box(const T* src, std::span<const std::size_t> src_shape,
 /// one) in each direction where the two differ. The Python projected every direction when any
 /// needed it; where they are equal the projection is the identity, except at degree 0 with a
 /// repeated knot, whose refinement matrix gives the function of empty support its live
-/// neighbour's row, so that the least squares halved the neighbour's coefficient.
+/// neighbor's row, so that the least squares halved the neighbor's coefficient.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).

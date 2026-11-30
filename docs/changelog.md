@@ -1421,11 +1421,11 @@
   to the start than the other operand's tolerance (a space restored from its pickled state, or a
   window from `restrict`, can carry a wider one than its partner's): the product takes that knot
   into the start, and now reads the operand from past the function over it.
-- **`Bspline.multiply` of two or more directions, one of them of degree 0 in both operands, not
-  periodic, with a repeated knot** (#76), returns `f g` and, rational, the product's weights. When another
-  direction needed the projection onto the product's minimal knots, every direction was projected,
-  and in the degree-0 one the refinement matrix gives the function of empty support over the
-  repeat the row of its live neighbour, so the least squares halved that neighbour's coefficient:
+- **`Bspline.multiply` of two or more directions, one of them not periodic, of degree 0 in both
+  operands, with a repeated knot** (#76), returns `f g` and, rational, the product's weights. When
+  another direction needed the projection onto the product's minimal knots, every direction was
+  projected, and in the degree-0 one the refinement matrix gives the function of empty support over
+  the repeat the row of its live neighbor, so the least squares halved that neighbor's coefficient:
   values off by order 1, or, rational, right values with wrong weights. Only the directions whose
   minimal knots differ from their Bézier knots are now projected.
 - **`Bspline.multiply` of operands with knots closer than the tolerance but a few units in the
