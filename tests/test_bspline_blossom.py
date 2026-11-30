@@ -486,8 +486,10 @@ class TestBlossomBelowAStartBesideAnEmptySpan:
     @staticmethod
     def _case(degree: int, dtype: type) -> tuple[npt.NDArray[Any], npt.NDArray[Any], float]:
         """The knots, the control points ``1 .. p + 2`` and the tolerance band ``8 eps``."""
-        knots = np.array([-1.0] + [0.0] * (degree + 1) + [1.0] * (degree + 1), dtype=dtype)
-        ctrl = np.arange(1.0, degree + 3.0, dtype=dtype)[:, np.newaxis]
+        knots: npt.NDArray[Any] = np.array(
+            [-1.0] + [0.0] * (degree + 1) + [1.0] * (degree + 1), dtype=dtype
+        )
+        ctrl: npt.NDArray[Any] = np.arange(1.0, degree + 3.0, dtype=dtype)[:, np.newaxis]
         return knots, ctrl, 8.0 * float(np.finfo(dtype).eps)
 
     @pytest.mark.parametrize("dtype", [np.float64, np.float32])
@@ -512,7 +514,7 @@ class TestBlossomBelowAStartBesideAnEmptySpan:
         # the check sees the slope of the piece and not only which span the recurrence used.
         wide = [-0.0625 * (i + 1) for i in range(degree)]
         for args, tol in [*((c, band) for c in cases), (wide, 0.25)]:
-            stored = np.array(args, dtype=dtype)
+            stored: npt.NDArray[Any] = np.array(args, dtype=dtype)
             got = float(blossom_fn(knots, degree, ctrl, stored, tol)[0])
             want = _bezier_polar_form(piece, [Fraction(float(a)) for a in stored])
             assert abs(bspline_exact.exact(got) - want) <= bound, (
