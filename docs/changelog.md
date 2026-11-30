@@ -1425,6 +1425,15 @@
   repeat the row of its live neighbour, so the least squares halved that neighbour's coefficient:
   values off by order 1, or, rational, right values with wrong weights. Only the directions whose
   minimal knots differ from their Bézier knots are now projected; the others were an identity.
+- **`Bspline.multiply` of operands with knots closer than the tolerance but a few units in the
+  last place apart** (#77) returns `f g`. The two knots become one breakpoint at their midpoint,
+  and each operand's multiplicity there was looked up among its knots at or above the midpoint,
+  which misses the lower knot of the pair once the rounded midpoint lies above it (from about 2
+  units in the last place apart up to the tolerance, 16 units at 0.5 in either precision). The
+  operand then took the midpoint as a new knot: at a simple knot the product was wrong by order 1
+  with no exception, at a repeated one it was refused ("Inserting these knots would exceed the
+  maximum multiplicity"). Each operand now keeps the multiplicity of the knot the merge paired
+  into the breakpoint. Inherited from the previous release.
 - **`Bspline.slice` and `Bspline.boundary` at the end of a domain only a few ulps wider than the
   space's tolerance** (a space built with `snap_knots=False`) return the curve's value at the end.
   The end was tested as `value <= start + tol`, and the rounded `start + tol` could reach the end,

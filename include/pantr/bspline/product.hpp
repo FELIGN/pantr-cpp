@@ -30,11 +30,12 @@
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the
 /// system has certified full column rank). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept. Three departures from
+/// before a boundary conversion (`convert_product_boundary`); both are kept. Four departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
 /// of any direction), a control point of the Bézier form no element writes is zero (it was left as
-/// `numpy.empty` left it), and only the directions whose minimal knots differ from their Bézier
-/// knots are projected (see `multiply_open_nonrational`).
+/// `numpy.empty` left it), only the directions whose minimal knots differ from their Bézier knots
+/// are projected (see `multiply_open_nonrational`), and each operand's multiplicity at a merged
+/// breakpoint is that of the knot the merge paired into it (see `merge_breakpoints`).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -106,65 +107,65 @@ template <StorageFloat T>
   return out;
 }
 
+/// The union of two operands' breakpoints and each operand's multiplicity at every one of them.
+///
+/// Attributes:
+///     knots (std::vector<T>): The merged breakpoints, ascending.
+///     mults_f (std::vector<std::int64_t>): The first operand's multiplicity at each (0 if absent).
+///     mults_g (std::vector<std::int64_t>): The second operand's.
+template <StorageFloat T>
+struct MergedBreakpoints {
+  std::vector<T> knots;
+  std::vector<std::int64_t> mults_f;
+  std::vector<std::int64_t> mults_g;
+};
+
 /// Merge two ascending breakpoint lists into their union; two within `tol` become their midpoint.
 ///
 /// The sum of the pair is rounded in `T` and halved in `double`, as the Python did (`float(a + b)
-/// / 2.0` on two `T` scalars); the result is stored in `T`.
+/// / 2.0` on two `T` scalars); the result is stored in `T`. Each merged breakpoint carries the
+/// multiplicity of the knot each operand gave it, so a knot the merge paired is counted where it
+/// was paired: the midpoint can lie above the lower knot of the pair, where the Python's search
+/// for it (`numpy.searchsorted`) missed it.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
-[[nodiscard]] std::vector<T> merge_breakpoints(std::span<const T> f, std::span<const T> g,
-                                               double tol) {
-  std::vector<T> out;
-  out.reserve(f.size() + g.size());
+[[nodiscard]] MergedBreakpoints<T> merge_breakpoints(const Breakpoints<T>& f,
+                                                     const Breakpoints<T>& g, double tol) {
+  MergedBreakpoints<T> out;
+  const std::size_t total = f.knots.size() + g.knots.size();
+  out.knots.reserve(total);
+  out.mults_f.reserve(total);
+  out.mults_g.reserve(total);
+  const auto push = [&out](T knot, std::int64_t mf, std::int64_t mg) {
+    out.knots.push_back(knot);
+    out.mults_f.push_back(mf);
+    out.mults_g.push_back(mg);
+  };
   std::size_t i = 0;
   std::size_t j = 0;
-  while (i < f.size() && j < g.size()) {
-    const auto a = static_cast<double>(f[i]);
-    const auto b = static_cast<double>(g[j]);
+  while (i < f.knots.size() && j < g.knots.size()) {
+    const auto a = static_cast<double>(f.knots[i]);
+    const auto b = static_cast<double>(g.knots[j]);
     if (std::abs(a - b) <= tol) {
-      const T sum = f[i] + g[j];
-      out.push_back(static_cast<T>(static_cast<double>(sum) / 2.0));
+      const T sum = f.knots[i] + g.knots[j];
+      push(static_cast<T>(static_cast<double>(sum) / 2.0), f.mults[i], g.mults[j]);
       ++i;
       ++j;
     } else if (a < b) {
-      out.push_back(f[i++]);
+      push(f.knots[i], f.mults[i], 0);
+      ++i;
     } else {
-      out.push_back(g[j++]);
+      push(g.knots[j], 0, g.mults[j]);
+      ++j;
     }
   }
-  out.insert(out.end(), f.begin() + static_cast<std::ptrdiff_t>(i), f.end());
-  out.insert(out.end(), g.begin() + static_cast<std::ptrdiff_t>(j), g.end());
-  return out;
-}
-
-/// The multiplicity of each merged breakpoint in one operand's list (0 where absent).
-///
-/// Reproduces the Python lookup exactly: `numpy.searchsorted` (left) of each merged value in the
-/// operand's list, then a match only against the entry found there, the difference taken and
-/// compared in `T` (a `T` array against a Python float compares in `T`, NEP 50).
-///
-/// Note:
-///     Inputs are assumed to be correct (no validation performed).
-template <StorageFloat T>
-[[nodiscard]] std::vector<std::int64_t> lookup_multiplicities(std::span<const T> merged,
-                                                              const Breakpoints<T>& own,
-                                                              double tol) {
-  std::vector<std::int64_t> out(merged.size(), 0);
-  if (own.knots.empty()) {
-    return out;
+  for (; i < f.knots.size(); ++i) {
+    push(f.knots[i], f.mults[i], 0);
   }
-  const T tol_t = static_cast<T>(tol);
-  for (std::size_t k = 0; k < merged.size(); ++k) {
-    const auto it = std::lower_bound(own.knots.begin(), own.knots.end(), merged[k]);
-    if (it == own.knots.end()) {
-      continue;
-    }
-    const T diff = *it - merged[k];
-    if (std::abs(diff) <= tol_t) {
-      out[k] = own.mults[static_cast<std::size_t>(it - own.knots.begin())];
-    }
+  for (; j < g.knots.size(); ++j) {
+    push(g.knots[j], 0, g.mults[j]);
   }
   return out;
 }
@@ -191,7 +192,7 @@ struct ProductMesh {
 /// Build the product mesh of two 1D spaces of degrees `p` and `q`.
 ///
 /// `tol` groups knots; the breakpoint classes of each space are taken at `tol` rounded to `T`, the
-/// merge and the lookup at `tol` itself, as in the Python.
+/// merge at `tol` itself, as in the Python.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
@@ -201,10 +202,11 @@ template <StorageFloat T>
   const auto tol_typed = static_cast<double>(static_cast<T>(tol));
   const Breakpoints<T> bf = interior_classes<T>(f.knots(), f.degree(), tol_typed);
   const Breakpoints<T> bg = interior_classes<T>(g.knots(), g.degree(), tol_typed);
+  MergedBreakpoints<T> merged = merge_breakpoints<T>(bf, bg, tol);
   ProductMesh<T> m;
-  m.breakpoints = merge_breakpoints<T>(bf.knots, bg.knots, tol);
-  m.mults_f = lookup_multiplicities<T>(m.breakpoints, bf, tol);
-  m.mults_g = lookup_multiplicities<T>(m.breakpoints, bg, tol);
+  m.breakpoints = std::move(merged.knots);
+  m.mults_f = std::move(merged.mults_f);
+  m.mults_g = std::move(merged.mults_g);
   m.first_f = bf.first_live;
   m.first_g = bg.first_live;
   m.product.resize(m.breakpoints.size());
