@@ -3,7 +3,8 @@ r"""Measure several trees interleaved and apply the port's no-slower statistic.
 Usage::
 
     python benchmarks/compare.py --out-dir DIR --side main=<tree>/src --side branch=<tree>/src \\
-        [--reference main] [--k 10] [--threads 1 8] [--cpus 0-7] [--filter REGEX]
+        [--reference main] [--k 10] [--threads 1 8] [--cpus 0-7] [--filter REGEX] \\
+        [--ranks N --mpiexec CMD]
 
 The protocol (design/port_design.md, section 9.2, with the plan's DR-3): K rounds; in each round
 every side runs once per thread setting, each in a fresh process pinned to ``--cpus`` with BLAS and
@@ -18,6 +19,12 @@ again.
 ``--r6 ABI3,VERSIONED`` adds the stage-0 stable-ABI verdict on the ``tiny`` cases: the trigger is
 an ABI3 statistic over the reference's statistic plus its range **and** more than the reference's
 range above VERSIONED's statistic.
+
+``--ranks N`` (N > 1) runs each process as ``taskset -c CPUS mpiexec -n N python run.py --mpi``:
+only the S8 cases can be selected then. Every rank times each repeat between barriers, the repeat's
+cost is the slowest rank's, and ``--threads`` is the thread count of each rank, so ``--cpus``
+should hold ``N x threads`` CPUs. ``summary.json`` records the rank count, the launcher's name and
+the CPUs each rank saw (the launcher may pin the ranks inside ``--cpus``).
 
 Writes ``raw/`` (every process's record), ``summary.json`` and ``summary.md`` under ``--out-dir``.
 """
@@ -50,10 +57,12 @@ def _env(src: Path, threads: int) -> dict[str, str]:
 
 def _run(side: str, src: Path, threads: int, round_: int, args: argparse.Namespace) -> Path:
     out: Path = args.out_dir / "raw" / f"{side}.t{threads}.k{round_}.json"
+    launch = [args.mpiexec, "-n", str(args.ranks)] if args.ranks > 1 else []
     command = [
         "taskset",
         "-c",
         args.cpus,
+        *launch,
         sys.executable,
         str(RUN),
         "--out",
@@ -66,6 +75,7 @@ def _run(side: str, src: Path, threads: int, round_: int, args: argparse.Namespa
         str(args.repeats),
         "--expect-src",
         str(src),
+        *(["--mpi"] if args.ranks > 1 else []),
     ]
     subprocess.run(command, env=_env(src, threads), check=True)
     return out
@@ -169,6 +179,8 @@ def main() -> int:
     parser.add_argument("--cpus", default="0-7")
     parser.add_argument("--filter", default=".")
     parser.add_argument("--repeats", type=int, default=30)
+    parser.add_argument("--ranks", type=int, default=1, help="MPI ranks per process (S8 cases)")
+    parser.add_argument("--mpiexec", default="mpiexec", help="the MPI launcher, for --ranks > 1")
     parser.add_argument("--r6", default=None, help="ABI3,VERSIONED side labels")
     args = parser.parse_args()
 
@@ -191,6 +203,8 @@ def main() -> int:
             "repeats": args.repeats,
             "threads": args.threads,
             "cpus": args.cpus,
+            "ranks": args.ranks,
+            "mpiexec": Path(args.mpiexec).name if args.ranks > 1 else None,
             "reference": args.reference,
             # Each side's path replaced by its label: a local path names this machine and session.
             "argv": _scrub_argv(sys.argv, sides),
@@ -199,6 +213,8 @@ def main() -> int:
             lab: {
                 "commit": records[(lab, args.threads[0])][0]["commit"],
                 "extension": records[(lab, args.threads[0])][0]["extension"],
+                "mpi_library": records[(lab, args.threads[0])][0].get("mpi_library"),
+                "rank_affinity": records[(lab, args.threads[0])][0]["rank_affinity"],
             }
             for lab, src in sides
         },

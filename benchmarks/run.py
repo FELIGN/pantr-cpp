@@ -3,6 +3,7 @@
 Usage (one process; the interleaved protocol is ``compare.py``)::
 
     PYTHONPATH=<tree>/src python benchmarks/run.py --out FILE [--threads N] [--filter REGEX]
+    PYTHONPATH=<tree>/src mpiexec -n R python benchmarks/run.py --out FILE --mpi [...]
 
 ``PYTHONPATH`` must be absolute and name the tree to measure: the record says which ``pantr`` it
 imported, and the caller checks it. Per case: one warm-up phase (a tree that runs Numba, such as
@@ -10,6 +11,12 @@ imported, and the caller checks it. Per case: one warm-up phase (a tree that run
 loop count chosen so one repeat lasts at least ``--min-time``, then ``--repeats`` timed repeats with
 ``time.perf_counter_ns``. The record keeps every repeat's per-call time; the process statistic is
 their median.
+
+``--mpi`` times the S8 cases on ``mpi4py``'s ``COMM_WORLD`` (any other selected case is refused),
+one process per rank under ``mpiexec``. Every call is collective, so every decision that sets how
+many calls a case gets, the warm-up's length and the loop count, is taken on rank 0 and broadcast.
+Each repeat starts at a barrier, every rank times its loop, and the repeat's cost is the slowest
+rank's. Rank 0 alone writes the record, which adds ``ranks`` and each rank's CPU affinity.
 """
 
 from __future__ import annotations
@@ -64,6 +71,13 @@ def _cpu_model() -> str:
     return platform.processor() or "unknown"
 
 
+def _mpi_library() -> str:
+    """Return the first line of the MPI library's version string."""
+    from mpi4py import MPI  # noqa: PLC0415 -- only under --mpi
+
+    return (MPI.Get_library_version().splitlines() or ["unknown"])[0]
+
+
 def _governor() -> str:
     path = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
     try:
@@ -79,22 +93,48 @@ WARMUP_SECONDS = 0.05
 """Time spent calling before timing at the least."""
 
 
-def _time_case(fn: Callable[[], object], repeats: int, min_time: float) -> dict[str, Any]:
+def _time_case(
+    fn: Callable[[], object],
+    repeats: int,
+    min_time: float,
+    comm: Any = None,  # noqa: ANN401 -- an mpi4py communicator, imported only under --mpi
+) -> dict[str, Any]:
+    """Time ``fn``: warm up, choose a loop count, then take ``repeats`` timed repeats.
+
+    With ``comm`` (every rank calling ``fn`` collectively) rank 0 decides each warm-up call and
+    the loop count and broadcasts them, and a repeat costs the slowest rank's time.
+
+    Returns:
+        dict[str, Any]: ``loops``, ``per_call_ns`` (one entry per repeat) and their median.
+    """
+
+    def on_rank0(value: Any) -> Any:  # noqa: ANN401
+        return value if comm is None else comm.bcast(value, root=0)
+
+    def slowest(seconds: float) -> float:
+        if comm is None:
+            return seconds
+        from mpi4py import MPI  # noqa: PLC0415 -- only under --mpi
+
+        return float(comm.allreduce(seconds, op=MPI.MAX))
+
     warm_until = time.perf_counter() + WARMUP_SECONDS
     calls = 0
-    while calls < WARMUP_CALLS or time.perf_counter() < warm_until:
+    while on_rank0(calls < WARMUP_CALLS or time.perf_counter() < warm_until):
         fn()
         calls += 1
     t0 = time.perf_counter_ns()
     fn()
     one = max(time.perf_counter_ns() - t0, 1)
-    loops = max(1, math.ceil(min_time * 1e9 / one))
+    loops = on_rank0(max(1, math.ceil(min_time * 1e9 / one)))
     per_call: list[float] = []
     for _ in range(repeats):
+        if comm is not None:
+            comm.Barrier()
         start = time.perf_counter_ns()
         for _ in range(loops):
             fn()
-        per_call.append((time.perf_counter_ns() - start) / loops)
+        per_call.append(slowest(float(time.perf_counter_ns() - start)) / loops)
     return {"loops": loops, "per_call_ns": per_call, "median_ns": statistics.median(per_call)}
 
 
@@ -113,7 +153,17 @@ def main() -> int:
     parser.add_argument(
         "--expect-src", type=Path, default=None, help="refuse to run unless pantr is under it"
     )
+    parser.add_argument(
+        "--mpi", action="store_true", help="time the S8 cases on COMM_WORLD (run under mpiexec)"
+    )
     args = parser.parse_args()
+
+    comm: Any = None
+    if args.mpi:
+        # Before pantr: pantr.mpi compares the MPI family of the library mpi4py loaded.
+        from mpi4py import MPI  # noqa: PLC0415
+
+        comm = MPI.COMM_WORLD
 
     import pantr  # noqa: PLC0415
 
@@ -142,17 +192,26 @@ def main() -> int:
         pass
 
     pattern = re.compile(args.filter)
+    selected = [c for c in all_cases(comm) if pattern.search(c.name)]
+    if comm is not None:
+        # The same on every rank, before any collective: all ranks exit together.
+        others = [c.name for c in selected if c.stage != "S8"]
+        if others:
+            raise SystemExit(f"--mpi times the S8 cases only; selected too: {others}")
     results: dict[str, Any] = {}
-    for case in all_cases():
-        if not pattern.search(case.name):
-            continue
+    for case in selected:
         fn = case.setup()
         results[case.name] = {
             "what": case.what,
             "stage": case.stage,
             "size": case.size,
-            **_time_case(fn, args.repeats, args.min_time),
+            **_time_case(fn, args.repeats, args.min_time, comm),
         }
+
+    affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
+    rank_affinity = [affinity] if comm is None else comm.gather(affinity, root=0)
+    if comm is not None and comm.rank != 0:
+        return 0
 
     tree = Path(pantr.__file__).resolve().parents[2]
     record = {
@@ -161,13 +220,14 @@ def main() -> int:
         "commit": _git_commit(tree),
         "extension": isa,
         "threads": args.threads,
+        "ranks": 1 if comm is None else comm.size,
+        "mpi_library": None if comm is None else _mpi_library(),
+        "rank_affinity": rank_affinity,
         "python": sys.version,
         "machine": {
             "cpu": _cpu_model(),
             "platform": platform.platform(),
-            "affinity": sorted(os.sched_getaffinity(0))
-            if hasattr(os, "sched_getaffinity")
-            else None,
+            "affinity": affinity,
             "governor": _governor(),
         },
         "env": {k: os.environ.get(k) for k in THREAD_VARS},
