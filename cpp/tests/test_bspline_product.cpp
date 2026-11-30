@@ -1120,6 +1120,54 @@ TEST_CASE_TEMPLATE("product: a degree-0 repeat beside a projecting direction kee
   }
 }
 
+TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands' multiplicity", T,
+                   double, float) {
+  // Issue #77. Two operand knots within the tolerance become one breakpoint at their midpoint,
+  // and each operand keeps its own multiplicity there. The midpoint lies above the lower knot as
+  // soon as the two are about 2 units in the last place apart, which a lookup of the midpoint
+  // among the knots at or above it misses. A simple knot 0.5 of two linear operands (the
+  // multiplicity max(1 + 1, 1 + 1) = 2 = r) and a double knot 0.3 of two quadratic ones
+  // (max(2 + 2, 2 + 2) = 4 = r), n units in the last place apart, from 2 to the most the
+  // tolerance merges. Oracle: tabulated structure, one breakpoint of that multiplicity, and the
+  // exact values of the operands, multiplied exactly, against the exact value of the product
+  // under the file's bound for the Bezier route; the sample points lie far from the breakpoint,
+  // where f g and the product agree. Both operand orders.
+  struct Merged {
+    double knot;
+    int degree;
+    std::int64_t mult;
+  };
+  for (const Merged c : {Merged{0.5, 1, 2}, Merged{0.3, 2, 4}}) {
+    const auto x = static_cast<T>(c.knot);
+    const auto ulp = static_cast<double>(std::nextafter(x, T{1}) - x);
+    const std::vector<double> repeat(static_cast<std::size_t>(c.degree), static_cast<double>(x));
+    const bs::Bspline<T> f =
+        make_spline<T>({Dir{clamped(c.degree, repeat), c.degree}}, 1, false, 71U);
+    const double tol = dir_space<T>(f, 0).tolerance();
+    const auto widest = static_cast<int>(tol / ulp);
+    REQUIRE(widest >= 2);
+    for (const int n : {2, widest}) {
+      CAPTURE(c.knot);
+      CAPTURE(n);
+      T y = x;
+      for (int i = 0; i < n; ++i) {
+        y = std::nextafter(y, T{1});
+      }
+      const std::vector<double> near(static_cast<std::size_t>(c.degree), static_cast<double>(y));
+      const bs::Bspline<T> g =
+          make_spline<T>({Dir{clamped(c.degree, near), c.degree}}, 1, false, 72U);
+      for (const bool swap : {false, true}) {
+        CAPTURE(swap);
+        const bs::Bspline<T>& a = swap ? g : f;
+        const bs::Bspline<T>& b = swap ? f : g;
+        const bs::Bspline<T> h = bs::multiply<T>(a, b);
+        expect_structure(interior_structure<T>(dir_space<T>(h, 0)), {{c.knot, c.mult}}, tol);
+        expect_product_values<T>(a, b, h, Route::bezier);
+      }
+    }
+  }
+}
+
 TEST_CASE("product: a positive-degree class chained only at the product's tolerance is refused") {
   // Three knots of a linear float operand are separate classes under its own tolerance, but the
   // product groups breakpoints at its tolerance rounded to float, a hair above, where they chain

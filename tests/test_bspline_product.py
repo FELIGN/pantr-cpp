@@ -358,6 +358,54 @@ class TestEdgeCases:
                 f_w = Bspline(f.space, f.control_points[..., -1:])
                 np.testing.assert_allclose(h_w.evaluate(pts), f_w.evaluate(pts), atol=1e-11)
 
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("swap", [False, True])
+    @pytest.mark.parametrize("n", [2, 16])
+    def test_knots_merged_into_one_breakpoint_keep_both_multiplicities(
+        self, n: int, swap: bool, dtype: type
+    ) -> None:
+        """Issue #77: knots ``n`` units in the last place apart at 0.5, merged at their midpoint.
+
+        From about 2 units apart the midpoint lies above the lower knot, and the operand holding
+        that knot must still count it there; 16 units is the most the tolerance merges at 0.5.
+        Oracle: the operands' own evaluations, multiplied, away from the breakpoint (where the
+        product and ``f g`` agree), at the file's tolerance, or float32's.
+        """
+        x = dtype(0.5)
+        y = x
+        for _ in range(n):
+            y = np.nextafter(y, dtype(1))
+        f = make_bspline([0.0, 0.0, float(x), 1.0, 1.0], 1, [[0.2], [-0.7], [0.9]], dtype=dtype)
+        g = make_bspline([0.0, 0.0, float(y), 1.0, 1.0], 1, [[0.5], [0.1], [-0.4]], dtype=dtype)
+        assert float(y - x) <= float(f.space.spaces[0].tolerance)
+
+        h = g.multiply(f) if swap else f.multiply(g)
+
+        assert h.space.spaces[0].num_basis == 5
+        pts = np.linspace(0.05, 0.95, 91)
+        pts = pts[np.abs(pts - 0.5) > 1e-3].astype(dtype)
+        atol = 1e-11 if dtype == np.float64 else 1e-5
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=atol)
+
+    def test_double_knots_merged_into_one_breakpoint(self) -> None:
+        """Issue #77 at a double knot: ``[0.3, 0.3]`` and its copy 2 units in the last place up.
+
+        The operand holding the lower knot lost it, so the product inserted two more copies
+        beside it and refused the class. Oracle: the operands' own evaluations, multiplied, at
+        the file's tolerance.
+        """
+        x = 0.3
+        y = float(np.nextafter(np.nextafter(x, 1.0), 1.0))
+        f = make_bspline([0.0] * 3 + [x, x] + [1.0] * 3, 2, [[0.2], [-0.7], [0.9], [0.4], [-0.1]])
+        g = make_bspline([0.0] * 3 + [y, y] + [1.0] * 3, 2, [[0.5], [0.1], [-0.4], [0.3], [0.8]])
+
+        h = f.multiply(g)
+
+        assert h.space.spaces[0].num_basis == 9
+        pts = np.linspace(0.05, 0.95, 91)
+        pts = pts[np.abs(pts - x) > 1e-3]
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
+
     @pytest.mark.parametrize("swap", [False, True])
     def test_a_positive_degree_class_that_chains_only_in_the_product_is_refused(
         self, swap: bool
