@@ -708,7 +708,7 @@
   domain; it happens where the knot differences cancel, at a point far outside the domain with
   `validate=False` (`-1e20` on `[-1, 0, 0, 0, 1, 1, 1]` at degree 2), or at a point of the
   tolerance band beside a span shorter than the rounding of its offset (`-1e-15` on
-  `[0, 0, 0, 1e-32, 1, 1, 1]` at degree 2 with `snap_knots=False`). At degree 0 it never does.
+  `[-1, 0, 0, 1e-32, 1, 1, 1]` at degree 2 with `snap_knots=False`). At degree 0 it never does.
   The previous release raised it below 4096 points and returned without an error for a larger
   batch. (A point at or within the tolerance of a domain end beside an empty span no longer
   divides by zero: see *Fixed*.)
@@ -1567,7 +1567,7 @@
   counted as a copy of the end. The first defect is inherited from the previous release.
 - **`Bspline.slice` and `Bspline.boundary` at the domain start agree with `Bspline.evaluate` in a
   space built with `snap_knots=False`, outside a Bézier-like direction** (#34). A knot closer to
-  the start than the space's tolerance (`[0, 0, 1e-15, 1, 1]` at degree 1) was taken for a copy of
+  the start than the space's tolerance (`[-1, 0, 1e-15, 1, 1]` at degree 1) was taken for a copy of
   the start, so the slice or boundary at the start, and the start point of a curve, read the wrong
   control points, an error of order 1 with no exception. The start now takes the span starting at
   the last knot equal to it, as evaluation does, and counts only knots equal to it as copies; a
