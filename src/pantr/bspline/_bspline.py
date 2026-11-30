@@ -1287,8 +1287,7 @@ class Bspline:
         product of positive degree repeat more than ``degree + 1`` times (the
         product's degree), the extra copies are dropped with their identically
         zero basis functions: the product has fewer control points and the same
-        values. A direction that also holds a chained class (see Raises) is
-        refused whole instead.
+        values.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
@@ -1305,11 +1304,10 @@ class Bspline:
             ValueError: If knots of the operands, separate classes of each, chain
                 within the tolerance into one class of more than ``degree + 1``
                 knots: refused by the product's space, naming the first class of
-                its knot vector above the product's ``degree + 1`` (a degree-0
-                repeat in that direction is not dropped and can be the one
-                named), or earlier by the knot insertion that brings an operand
-                to Bezier form ("Inserting these knots would exceed the maximum
-                multiplicity", the operand's ``degree + 1``).
+                its knot vector above the product's ``degree + 1``, or earlier by
+                the knot insertion that brings an operand to Bezier form
+                ("Inserting these knots would exceed the maximum multiplicity",
+                the operand's ``degree + 1``).
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
 

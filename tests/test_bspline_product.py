@@ -269,7 +269,8 @@ class TestEdgeCases:
         operand's, under which the three knots chain into one breakpoint of 3 copies at degree 1.
         That is not a degree-0 repeat, so nothing is dropped (a dropped copy would move values
         inside the cluster) and the product's space refuses the class, in either operand order.
-        The knots come from a search for gaps in that window, which the premise asserts.
+        The knots come from a search for gaps in that window; the premise asserts the lower end
+        (separate classes of the operand), and the refusal the upper.
         """
         # float32 values, held as the Python floats they are exactly.
         lo, hi = (float(np.float32(v)) for v in ("-0.082945026", "0.55987614"))

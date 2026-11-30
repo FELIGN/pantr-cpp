@@ -1064,8 +1064,8 @@ TEST_CASE("product: a positive-degree class chained only at the product's tolera
   // product groups breakpoints at its tolerance rounded to float, a hair above, where they chain
   // into one breakpoint of 3 copies at degree 1. That is not a degree-0 repeat, so nothing is
   // dropped (a dropped copy would move values inside the cluster) and the product's space refuses
-  // the class, in either order. The knots come from a search for gaps in that window, which the
-  // premise asserts.
+  // the class, in either order. The knots come from a search for gaps in that window; the premise
+  // asserts its lower end (separate classes of the operand), and the refusal its upper.
   const float lo = -0.082945026F;
   const float hi = 0.55987614F;
   const std::vector<float> kf = {lo, lo, 9.24729e-08F, 7.0551494e-07F, 1.318557e-06F, hi, hi};

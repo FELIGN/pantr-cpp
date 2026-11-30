@@ -729,8 +729,7 @@ template <StorageFloat T>
 /// one, and otherwise an unclamped one. Where a degree-0 operand's repeated knot makes a breakpoint
 /// of a product of positive degree repeat past `degree + 1` (the product's degree), the extra
 /// copies are dropped with their identically zero basis functions, so the product has fewer
-/// control points and the same values, unless the same direction also holds a chained class (see
-/// Raises), which leaves the whole direction to the refusal.
+/// control points and the same values.
 ///
 /// Args:
 ///     f (const Bspline<T>&): The first operand.
@@ -746,8 +745,7 @@ template <StorageFloat T>
 ///         multi-direction paths worded them differently). Or knots of the operands, separate
 ///         classes of each, lie within the tolerance of each other in a chain that makes one
 ///         class of more than `degree + 1` knots: refused by the product's space, naming the first
-///         class of its knot vector above its `degree + 1` (in that direction a degree-0 repeat
-///         is not dropped, so it can be the one named), or earlier by the knot insertion that
+///         class of its knot vector above its `degree + 1`, or earlier by the knot insertion that
 ///         brings an operand to Bézier form ("Inserting these knots would exceed the maximum
 ///         multiplicity", the operand's degree + 1).
 template <StorageFloat T>
