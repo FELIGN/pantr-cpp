@@ -57,13 +57,18 @@ class Verdict(enum.IntEnum):
     OK = 0
     """Returned, and every declared invariant held."""
 
-    DOCUMENTED_REJECTION = 1
+    NOT_VERIFIABLE = 1
+    """Returned, but an invariant could not check its property on this input (say, a
+    tolerance too wide to distinguish the result from a wrong one). Not a finding, and not a
+    verified case either."""
+
+    DOCUMENTED_REJECTION = 2
     """Raised an exception type listed in the entry point's ``Raises:`` section."""
 
-    UNDOCUMENTED_REJECTION = 2
+    UNDOCUMENTED_REJECTION = 3
     """Raised ``ValueError``/``TypeError`` that the ``Raises:`` section omits."""
 
-    BUG = 3
+    BUG = 4
     """A finding: unexpected exception, non-finite result, or broken invariant."""
 
 
@@ -82,10 +87,14 @@ class InvariantResult(NamedTuple):
         name (str): Invariant identifier, reported verbatim on failure.
         failure (str | None): ``None`` when the invariant held, otherwise a short
             message describing the violation.
+        unverifiable (str | None): ``None`` when the invariant could check its property,
+            otherwise why it could not; set only where ``failure`` is ``None``. The case then
+            grades :attr:`Verdict.NOT_VERIFIABLE` unless another check finds a violation.
     """
 
     name: str
     failure: str | None
+    unverifiable: str | None = None
 
 
 Invariant = Callable[[Any], InvariantResult]
@@ -582,6 +591,7 @@ def run_case(index: int, case: Case) -> Outcome:
         checks = [*case.invariants]
         if case.finite_inputs:
             checks.append(finite_result())
+        unverified: InvariantResult | None = None
         for check in checks:
             try:
                 outcome = check(result)
@@ -604,7 +614,15 @@ def run_case(index: int, case: Case) -> Outcome:
                     outcome.failure,
                     _warning_names(caught),
                 )
-        return Outcome(index, case, Verdict.OK, "ok", "", _warning_names(caught))
+            if outcome.unverifiable is not None and unverified is None:
+                unverified = outcome
+        if unverified is None:
+            verdict, kind, detail = Verdict.OK, "ok", ""
+        else:
+            verdict = Verdict.NOT_VERIFIABLE
+            kind = f"not-verifiable:{unverified.name}"
+            detail = unverified.unverifiable or ""
+        return Outcome(index, case, verdict, kind, detail, _warning_names(caught))
 
 
 def run_sweep(  # noqa: PLR0913 -- five keyword-only knobs, each one CLI flag

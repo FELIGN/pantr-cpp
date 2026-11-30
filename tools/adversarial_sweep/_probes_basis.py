@@ -70,7 +70,7 @@ from ._axes import (
     point_specs,
     rng,
 )
-from ._core import Case, custom, expected_shape, partition_of_unity
+from ._core import Case, InvariantResult, custom, expected_shape, partition_of_unity
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -835,7 +835,9 @@ def _round_trip_case(
     cardinal/Legendre pair): a bare literal
     tolerance would be meaningless across that five-orders-of-magnitude range.
     An explicit factor of ``16 * (degree + 1)`` covers the round trip's own
-    matrix product on top of the conditioning bound.
+    matrix product on top of the conditioning bound. Where that tolerance reaches 1
+    the check cannot tell the identity from a result with no correct digit, and the
+    case grades ``NOT_VERIFIABLE``, its detail carrying the tolerance.
 
     No builder is called here: both matrices, and the condition number, are computed
     when the case runs, so a builder's refusal is that case's outcome and cannot end
@@ -863,25 +865,23 @@ def _round_trip_case(
         conds.append(float(np.linalg.cond(np.asarray(matrix_a, dtype=np.float64))))
         return pair.backward(degree, dtype) @ matrix_a
 
-    def predicate(result: Any) -> str | None:  # noqa: ANN401 -- classifies any return value
+    def check(result: Any) -> InvariantResult:  # noqa: ANN401 -- classifies any return value
         cond = conds[-1]
-        # Once cond(A) * eps reaches 1, the classical backward-error bound for
-        # solving a linear system guarantees zero correct digits: no factor in
-        # front of it turns a vacuous bound into a meaningful one (an attainable-
-        # accuracy limit needs margin, not a claim placed exactly at the cliff
-        # where accuracy is already gone). At that point the round trip is
-        # still executed -- so a crash or a non-finite result is still a
-        # BUG via the automatic finiteness check -- but the numerical-identity
-        # claim itself is dropped rather than asserted with a tolerance that
-        # cannot fail informatively.
-        if cond * eps >= 1.0:
-            return None
         tol = 16.0 * (degree + 1) * cond * eps
         arr = np.asarray(result, dtype=np.float64)
         worst = float(np.max(np.abs(arr - identity)))
+        measured = f"max|BA - I| = {worst:.3e}, tol = {tol:.3e} (cond={cond:.3e})"
+        # The identity's entries are 0 and 1, so a tolerance of 1 or more admits a result
+        # with no correct digit in any entry: the check stops meaning anything there, and the
+        # case is graded not verifiable rather than verified (or failed against a bound that
+        # says nothing). Below 1, max|BA - I| <= tol is the identity to that many digits.
+        if tol >= 1.0:
+            return InvariantResult(
+                "round-trip-identity", None, f"tol >= 1, nothing to verify: {measured}"
+            )
         if not np.isfinite(worst) or worst > tol:
-            return f"max|BA - I| = {worst:.3e} > {tol:.3e} (cond={cond:.3e})"
-        return None
+            return InvariantResult("round-trip-identity", f"max|BA - I| > tol: {measured}")
+        return InvariantResult("round-trip-identity", None)
 
     return Case(
         GROUP,
@@ -889,7 +889,7 @@ def _round_trip_case(
         pair.entry,
         run,
         {"degree": degree, "dtype": dtype, "kind": "round-trip"},
-        invariants=(custom("round-trip-identity", predicate),) if supported else (),
+        invariants=(check,) if supported else (),
         # Inside both domains neither call may refuse; ill-conditioning is not grounds
         # for an exception.
         must_succeed=supported,
