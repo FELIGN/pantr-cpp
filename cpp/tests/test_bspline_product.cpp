@@ -1059,6 +1059,42 @@ TEST_CASE_TEMPLATE("product: a dropped copy leaves the projected product too", T
   expect_product_values<T>(f, g, h, Route::projected);
 }
 
+TEST_CASE_TEMPLATE("product: a degree-0 start repeat reads the operand's live functions", T, double,
+                   float) {
+  // Issue #75. A degree-0 space may repeat its first knot: on [0, 0, 0.5, 1] the first function
+  // has the empty support [0, 0), so it is identically zero and the space ignores its
+  // coefficient. Each element of the product must read the functions after the dead ones. The
+  // dead coefficients (5, -4) differ from the live ones, so reading one is an error of order 1.
+  // Oracle: the exact values of the operands, multiplied exactly, against the exact value of the
+  // product, under the file's bound for the Bezier route: a simple degree-0 knot times degree q
+  // gives m_f + q = 1 + q = r + 1 in the Bezier and the minimal form alike, and a product of
+  // degree 0 keeps each operand's multiplicity. Both operand orders, rational and not, and the
+  // repeat in either direction of a 2D product.
+  const Dir one_dead{{0.0, 0.0, 0.5, 1.0}, 0};
+  const Dir two_dead{{0.0, 0.0, 0.0, 0.5, 1.0}, 0};
+  const Dir linear{clamped(1, {}), 1};
+  const Dir quadratic{clamped(2, {}), 2};
+  for (const bool rational : {false, true}) {
+    CAPTURE(rational);
+    const bs::Bspline<T> g = rational ? curve<T>(linear, {0.3, 1.0, 1.7, 2.0}, true)
+                                      : curve<T>(linear, {0.3, 1.7}, false);
+    const bs::Bspline<T> f1 = curve<T>(one_dead, {5.0, 2.0, 3.0}, false);
+    const bs::Bspline<T> f2 = curve<T>(two_dead, {5.0, -4.0, 2.0, 3.0}, false);
+    for (const bs::Bspline<T>* f : {&f1, &f2}) {
+      expect_product_values<T>(*f, g, bs::multiply<T>(*f, g), Route::bezier);
+      expect_product_values<T>(g, *f, bs::multiply<T>(g, *f), Route::bezier);
+    }
+    const bs::Bspline<T> f1r =
+        rational ? curve<T>(one_dead, {5.0, 1.5, 2.0, 1.0, 3.0, 2.0}, true) : f1;
+    expect_product_values<T>(f1r, f2, bs::multiply<T>(f1r, f2), Route::bezier);
+
+    const bs::Bspline<T> a = make_spline<T>({linear, one_dead}, 1, rational, 51U);
+    const bs::Bspline<T> b = make_spline<T>({two_dead, quadratic}, 1, false, 52U);
+    expect_product_values<T>(a, b, bs::multiply<T>(a, b), Route::bezier);
+    expect_product_values<T>(b, a, bs::multiply<T>(b, a), Route::bezier);
+  }
+}
+
 TEST_CASE("product: a positive-degree class chained only at the product's tolerance is refused") {
   // Three knots of a linear float operand are separate classes under its own tolerance, but the
   // product groups breakpoints at its tolerance rounded to float, a hair above, where they chain

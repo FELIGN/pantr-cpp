@@ -259,6 +259,67 @@ class TestEdgeCases:
         pts = eval_pts()
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
 
+    @pytest.mark.parametrize("rational", [False, True])
+    @pytest.mark.parametrize("swap", [False, True])
+    @pytest.mark.parametrize(
+        ("knots", "ctrl"),
+        [
+            ([0.0, 0.0, 0.5, 1.0], [5.0, 2.0, 3.0]),
+            ([0.0, 0.0, 0.0, 0.5, 1.0], [5.0, -4.0, 2.0, 3.0]),
+        ],
+    )
+    def test_degree_0_start_repeat_reads_the_live_functions(
+        self, knots: list[float], ctrl: list[float], swap: bool, rational: bool
+    ) -> None:
+        """Issue #75: a degree-0 operand with a repeated first knot times a linear spline.
+
+        The first function of ``[0, 0, 0.5, 1]`` has the empty support ``[0, 0)``, so it is
+        identically zero and the space ignores its coefficient (5 here); the product must read the
+        functions after it. Oracle: the operands' own evaluations, multiplied, at the file's
+        tolerance.
+        """
+        f = make_bspline(knots, 0, [[c] for c in ctrl])
+        g_ctrl = [[0.3, 1.0], [1.7, 2.0]] if rational else [[0.3], [1.7]]
+        g = make_bspline([0.0, 0.0, 1.0, 1.0], 1, g_ctrl, is_rational=rational)
+
+        h = g.multiply(f) if swap else f.multiply(g)
+
+        pts = eval_pts()
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
+
+    @pytest.mark.parametrize("rational", [False, True])
+    def test_degree_0_start_repeat_in_either_direction_of_a_2d_product(
+        self, rational: bool
+    ) -> None:
+        """Issue #75: the start repeat read along each axis of a 2D control net.
+
+        ``f`` repeats its first knot in direction 1 and ``g`` in direction 0, both at degree 0,
+        beside a linear and a quadratic direction. Oracle: the operands' own evaluations,
+        multiplied, at the file's tolerance.
+        """
+        one_dead = BsplineSpace1D(np.array([0.0, 0.0, 0.5, 1.0]), 0)
+        two_dead = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.5, 1.0]), 0)
+        linear = BsplineSpace1D(np.array([0.0, 0.0, 1.0, 1.0]), 1)
+        quadratic = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]), 2)
+        if rational:
+            f_ctrl = [[[5.0, 1.0], [1.0, 1.5], [-2.0, 2.0]], [[-3.0, 2.0], [0.5, 1.0], [2.5, 1.5]]]
+        else:
+            f_ctrl = [[[5.0], [1.0], [-2.0]], [[-3.0], [0.5], [2.5]]]
+        f = Bspline(BsplineSpace([linear, one_dead]), np.array(f_ctrl), is_rational=rational)
+        g_ctrl = [
+            [[4.0], [-4.0], [3.0]],
+            [[1.0], [2.0], [-1.0]],
+            [[0.5], [1.5], [-2.0]],
+            [[-1.0], [0.25], [1.0]],
+        ]
+        g = Bspline(BsplineSpace([two_dead, quadratic]), np.array(g_ctrl))
+
+        pts = np.random.default_rng(75).uniform(0.0, 1.0, (400, 2))
+        for h in (f.multiply(g), g.multiply(f)):
+            np.testing.assert_allclose(
+                h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11
+            )
+
     @pytest.mark.parametrize("swap", [False, True])
     def test_a_positive_degree_class_that_chains_only_in_the_product_is_refused(
         self, swap: bool
