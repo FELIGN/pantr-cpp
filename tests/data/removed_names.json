@@ -1,0 +1,432 @@
+{
+  "removed": {
+    "pantr._numba_compat": [
+      "pantr._numba_compat"
+    ],
+    "wait_for_jit_warmup": [
+      "pantr._numba_compat:wait_for_jit_warmup"
+    ],
+    "pantr.quad": [
+      "pantr.quad:chebyshev",
+      "pantr.quad:legendre"
+    ],
+    "pantr.change_basis": [
+      "pantr.change_basis:functools",
+      "pantr.change_basis:comb",
+      "pantr.change_basis:Callable"
+    ],
+    "pantr": [
+      "pantr:sys",
+      "pantr:logging",
+      "pantr:threading",
+      "pantr:TYPE_CHECKING"
+    ],
+    "pantr.geometry": [
+      "pantr.geometry:Final"
+    ],
+    "pantr.bezier._bezier_core": [
+      "pantr.bezier._bezier_core"
+    ],
+    "_bezier_eval": [
+      "pantr.bezier._bezier_eval"
+    ],
+    "_bezier_derivative": [
+      "pantr.bezier._bezier_derivative"
+    ],
+    "_bezier_compose": [
+      "pantr.bezier._bezier_compose"
+    ],
+    "_bezier_collapse": [
+      "pantr.bezier._bezier_collapse"
+    ],
+    "_bezier_split": [
+      "pantr.bezier._bezier_split"
+    ],
+    "_bezier_slice": [
+      "pantr.bezier._bezier_slice"
+    ],
+    "_bezier_restrict": [
+      "pantr.bezier._bezier_restrict"
+    ],
+    "_bezier_degree._degree_elevate_bezier": [
+      "pantr.bezier._bezier_degree:_degree_elevate_bezier"
+    ],
+    "pantr.geometry._BOUNDS_NDIM": [
+      "pantr.geometry:_BOUNDS_NDIM"
+    ],
+    "_BOUNDS_AXIS_LEN": [
+      "pantr.geometry:_BOUNDS_AXIS_LEN"
+    ],
+    "_require_same_ndim": [
+      "pantr.geometry:_require_same_ndim"
+    ],
+    "pantr.transform._apply_center": [
+      "pantr.transform:_apply_center"
+    ],
+    "_with_optional_center": [
+      "pantr.transform:_with_optional_center"
+    ],
+    "pantr.bezier._bezier_product._multiply_bezier": [
+      "pantr.bezier._bezier_product:_multiply_bezier"
+    ],
+    "_multiply_nonrational": [
+      "pantr.bezier._bezier_product:_multiply_nonrational"
+    ],
+    "_multiply_rational": [
+      "pantr.bezier._bezier_product:_multiply_rational"
+    ],
+    "_ensure_rational_ctrl": [
+      "pantr.bezier._bezier_product:_ensure_rational_ctrl"
+    ],
+    "_append_unit_weight_column": [
+      "pantr.bezier._bezier_product:_append_unit_weight_column"
+    ],
+    "_bezier_utils._tabulate_Bernstein_basis_1D_core": [
+      "pantr.bezier._bezier_utils:_tabulate_Bernstein_basis_1D_core"
+    ],
+    "_bezier_degree._degree_elevate_bezier_1d_core": [
+      "pantr.bezier._bezier_degree:_degree_elevate_bezier_1d_core"
+    ],
+    "_tabulate_Bernstein_basis_1D_serial_core": [
+      "pantr.bezier._bezier_degree:_tabulate_Bernstein_basis_1D_serial_core",
+      "pantr.basis._basis_core:_tabulate_Bernstein_basis_1D_serial_core"
+    ],
+    "pantr.bezier._bezier_degree": [
+      "pantr.bezier._bezier_degree"
+    ],
+    "_bezier_utils": [
+      "pantr.bezier._bezier_utils"
+    ],
+    "_bezier_interpolate._bernstein_interpolate": [
+      "pantr.bezier._bezier_interpolate:_bernstein_interpolate"
+    ],
+    "_bernstein_vandermonde_svd": [
+      "pantr.bezier._bezier_interpolate:_bernstein_vandermonde_svd"
+    ],
+    "_build_bernstein_pinv": [
+      "pantr.bezier._bezier_interpolate:_build_bernstein_pinv"
+    ],
+    "_build_nd_bernstein_vandermonde": [
+      "pantr.bezier._bezier_interpolate:_build_nd_bernstein_vandermonde"
+    ],
+    "_fit_from_scattered": [
+      "pantr.bezier._bezier_interpolate:_fit_from_scattered"
+    ],
+    "_fit_from_values": [
+      "pantr.bezier._bezier_interpolate:_fit_from_values"
+    ],
+    "pantr.bspline._bspline_basis_multidim": [
+      "pantr.bspline._bspline_basis_multidim"
+    ],
+    "_bspline_basis_core._tabulate_Bspline_basis_1D_impl": [
+      "pantr.bspline._bspline_basis_core:_tabulate_Bspline_basis_1D_impl"
+    ],
+    "_tabulate_Bspline_basis_deriv_1D_impl": [
+      "pantr.bspline._bspline_basis_core:_tabulate_Bspline_basis_deriv_1D_impl"
+    ],
+    "_find_spans_and_first_basis": [
+      "pantr.bspline._bspline_basis_core:_find_spans_and_first_basis"
+    ],
+    "_PARALLEL_MIN_NUM_PTS": [
+      "pantr.bspline._bspline_basis_core:_PARALLEL_MIN_NUM_PTS"
+    ],
+    "_bspline_knots._knot_scale": [
+      "pantr.bspline._bspline_knots:_knot_scale"
+    ],
+    "_knot_tolerance": [
+      "pantr.bspline._bspline_knots:_knot_tolerance"
+    ],
+    "_KNOT_MERGE_SAFETY": [
+      "pantr.bspline._bspline_knots:_KNOT_MERGE_SAFETY"
+    ],
+    "_check_snapping_kept_an_interval": [
+      "pantr.bspline._bspline_knots:_check_snapping_kept_an_interval"
+    ],
+    "_check_space_has_an_interval": [
+      "pantr.bspline._bspline_knots:_check_space_has_an_interval"
+    ],
+    "_validate_knot_input": [
+      "pantr.bspline._bspline_knots:_validate_knot_input"
+    ],
+    "_get_last_knot_smaller_equal_impl": [
+      "pantr.bspline._bspline_knots:_get_last_knot_smaller_equal_impl"
+    ],
+    "_bspline_space_1d._cached_unique_knots_and_multiplicity": [
+      "pantr.bspline._bspline_space_1d:_cached_unique_knots_and_multiplicity"
+    ],
+    "_snap_knots": [
+      "pantr.bspline:BsplineSpace1D._snap_knots"
+    ],
+    "_validate_input": [
+      "pantr.bspline:BsplineSpace1D._validate_input"
+    ],
+    "_get_domain_indices": [
+      "pantr.bspline:BsplineSpace1D._get_domain_indices"
+    ],
+    "_left_end_open": [
+      "pantr.bspline:BsplineSpace1D._left_end_open"
+    ],
+    "_right_end_open": [
+      "pantr.bspline:BsplineSpace1D._right_end_open"
+    ],
+    "_bezier_like_knots": [
+      "pantr.bspline:BsplineSpace1D._bezier_like_knots"
+    ],
+    "_first_basis_per_interval_cached": [
+      "pantr.bspline:BsplineSpace1D._first_basis_per_interval_cached"
+    ],
+    "_bspline_basis_core._normalize_points_1D": [
+      "pantr.bspline._bspline_basis_core:_normalize_points_1D"
+    ],
+    "_reshaped_out": [
+      "pantr.bspline._bspline_basis_core:_reshaped_out"
+    ],
+    "_validate_out_array": [
+      "pantr.bspline._bspline_basis_core:_validate_out_array"
+    ],
+    "_compute_final_output_shape_1D": [
+      "pantr.bspline._bspline_basis_core:_compute_final_output_shape_1D"
+    ],
+    "_compute_final_output_shape_1D_deriv": [
+      "pantr.bspline._bspline_basis_core:_compute_final_output_shape_1D_deriv"
+    ],
+    "_tabulate_Bernstein_basis_1D_impl": [
+      "pantr.bspline._bspline_basis_core:_tabulate_Bernstein_basis_1D_impl"
+    ],
+    "_tabulate_Bernstein_basis_deriv_1D_core": [
+      "pantr.bspline._bspline_basis_core:_tabulate_Bernstein_basis_deriv_1D_core"
+    ],
+    "_tabulate_Bernstein_basis_deriv_1D_serial_core": [
+      "pantr.bspline._bspline_basis_core:_tabulate_Bernstein_basis_deriv_1D_serial_core"
+    ],
+    "_bspline_knots._validate_float_dtype": [
+      "pantr.bspline._bspline_knots:_validate_float_dtype"
+    ],
+    "pantr.bspline.multilevel_extraction": [
+      "pantr.bspline.multilevel_extraction:SpanwiseElementExtraction"
+    ],
+    "pantr.bspline._bspline_basis_core": [
+      "pantr.bspline._bspline_basis_core"
+    ],
+    "_bspline_knot_insertion_core": [
+      "pantr.bspline._bspline_knot_insertion_core"
+    ],
+    "_bspline_restrict": [
+      "pantr.bspline._bspline_restrict"
+    ],
+    "_bspline_split": [
+      "pantr.bspline._bspline_split"
+    ],
+    "_bspline_blossom": [
+      "pantr.bspline._bspline_blossom"
+    ],
+    "_bspline_blossom_core": [
+      "pantr.bspline._bspline_blossom_core"
+    ],
+    "_bspline_degree": [
+      "pantr.bspline._bspline_degree"
+    ],
+    "_bspline_degree_core": [
+      "pantr.bspline._bspline_degree_core"
+    ],
+    "_bspline_knot_removal": [
+      "pantr.bspline._bspline_knot_removal"
+    ],
+    "_bspline_knot_removal_core": [
+      "pantr.bspline._bspline_knot_removal_core"
+    ],
+    "_bspline_slice": [
+      "pantr.bspline._bspline_slice"
+    ],
+    "_bspline_to_beziers": [
+      "pantr.bspline._bspline_to_beziers"
+    ],
+    "_bspline_extraction": [
+      "pantr.bspline._bspline_extraction"
+    ],
+    "_extraction_kernels": [
+      "pantr.bspline._extraction_kernels"
+    ],
+    "_extraction_helpers": [
+      "pantr.bspline._extraction_helpers"
+    ],
+    "_bspline_knot_insertion": [
+      "pantr.bspline._bspline_knot_insertion"
+    ],
+    "pantr._transform_control_points": [
+      "pantr._transform_control_points"
+    ],
+    "_compute_oslo_matrix_1d_core": [
+      "pantr.bspline._bspline_knot_insertion:_compute_oslo_matrix_1d_core",
+      "pantr.bspline._bspline_knot_insertion_core:_compute_oslo_matrix_1d_core"
+    ],
+    "SpanwiseElementExtraction._ops_for_cell": [
+      "pantr.bspline.spanwise_element_extraction:SpanwiseElementExtraction._ops_for_cell"
+    ],
+    "_bspline_knots._is_in_domain_impl": [
+      "pantr.bspline._bspline_knots:_is_in_domain_impl"
+    ],
+    "_check_spline_info": [
+      "pantr.bspline._bspline_knots:_check_spline_info"
+    ],
+    "_find_span": [
+      "pantr.bspline._bspline_knots:_find_span"
+    ],
+    "_count_multiplicity": [
+      "pantr.bspline._bspline_knots:_count_multiplicity"
+    ],
+    "_find_knot_index_and_multiplicity": [
+      "pantr.bspline._bspline_knots:_find_knot_index_and_multiplicity"
+    ],
+    "_get_Bspline_cardinal_intervals_1D_core": [
+      "pantr.bspline._bspline_knots:_get_Bspline_cardinal_intervals_1D_core"
+    ],
+    "_impl": [
+      "pantr.bspline._bspline_knots:_get_Bspline_cardinal_intervals_1D_impl"
+    ],
+    "_control_points_utils._reverse_control_points": [
+      "pantr._control_points_utils:_reverse_control_points"
+    ],
+    "_permute_control_points": [
+      "pantr._control_points_utils:_permute_control_points"
+    ],
+    "spanwise_element_extraction._bezier_structural_identity_mask": [
+      "pantr.bspline.spanwise_element_extraction:_bezier_structural_identity_mask"
+    ],
+    "_lagrange_structural_identity_mask": [
+      "pantr.bspline.spanwise_element_extraction:_lagrange_structural_identity_mask"
+    ],
+    "pantr.bspline._bspline_product": [
+      "pantr.bspline._bspline_product"
+    ],
+    "_bspline_product_nd": [
+      "pantr.bspline._bspline_product_nd"
+    ],
+    "_bspline_knots._get_unique_knots_and_multiplicity_impl": [
+      "pantr.bspline._bspline_knots:_get_unique_knots_and_multiplicity_impl"
+    ],
+    "_get_Bspline_num_basis_1D_impl": [
+      "pantr.bspline._bspline_knots:_get_Bspline_num_basis_1D_impl"
+    ],
+    "_get_multiplicity_of_first_knot_in_domain_impl": [
+      "pantr.bspline._bspline_knots:_get_multiplicity_of_first_knot_in_domain_impl"
+    ],
+    "_bspline_derivative._derivative_rational": [
+      "pantr.bspline._bspline_derivative:_derivative_rational"
+    ],
+    "_derivative_rational_open": [
+      "pantr.bspline._bspline_derivative:_derivative_rational_open"
+    ],
+    "_refine_to_common_space_1d": [
+      "pantr.bspline._bspline_derivative:_refine_to_common_space_1d"
+    ],
+    "_tile_scalar_bspline": [
+      "pantr.bspline._bspline_derivative:_tile_scalar_bspline"
+    ],
+    "pantr.bspline._thb_eval_core": [
+      "pantr.bspline._thb_eval_core"
+    ],
+    "_local_space_core": [
+      "pantr.bspline._local_space_core"
+    ],
+    "_bspline_quasi_interpolation._interval_interior_points": [
+      "pantr.bspline._bspline_quasi_interpolation:_interval_interior_points"
+    ],
+    "_local_weight_row": [
+      "pantr.bspline._bspline_quasi_interpolation:_local_weight_row"
+    ],
+    "_tensor_point_grid": [
+      "pantr.bspline._bspline_quasi_interpolation:_tensor_point_grid"
+    ],
+    "_contract_weights": [
+      "pantr.bspline._bspline_quasi_interpolation:_contract_weights"
+    ],
+    "_validation._ColumnGroup": [
+      "pantr.cad._validation:_ColumnGroup"
+    ],
+    "_EUCLIDEAN_COLUMNS": [
+      "pantr.cad._validation:_EUCLIDEAN_COLUMNS"
+    ],
+    "_HOMOGENEOUS_COLUMNS": [
+      "pantr.cad._validation:_HOMOGENEOUS_COLUMNS"
+    ],
+    "_column_groups": [
+      "pantr.cad._validation:_column_groups"
+    ],
+    "_coarsest_dtype": [
+      "pantr.cad._validation:_coarsest_dtype"
+    ],
+    "_interface.face_axis_side": [
+      "pantr.multipatch._interface:face_axis_side"
+    ],
+    "tangential_axes": [
+      "pantr.multipatch._interface:tangential_axes"
+    ],
+    "_match.face_index_grids": [
+      "pantr.multipatch._match:face_index_grids"
+    ],
+    "_face_slab_index": [
+      "pantr.multipatch._match:_face_slab_index"
+    ],
+    "_validate_face": [
+      "pantr.multipatch._match:_validate_face"
+    ],
+    "_detect.verify_interface": [
+      "pantr.multipatch._detect:verify_interface"
+    ],
+    "pantr.bezier.find_roots": [
+      "pantr.bezier:find_roots"
+    ],
+    "find_monotone_root": [
+      "pantr.bezier:find_monotone_root"
+    ],
+    "pantr.bspline.find_roots": [
+      "pantr.bspline:find_roots"
+    ],
+    "pantr.bezier._find_roots": [
+      "pantr.bezier._find_roots"
+    ],
+    "_root_finding": [
+      "pantr.bezier._root_finding"
+    ],
+    "_root_finding_core": [
+      "pantr.bezier._root_finding_core"
+    ],
+    "_yuksel_core": [
+      "pantr.bezier._yuksel_core"
+    ],
+    "_clipping_core": [
+      "pantr.bezier._clipping_core"
+    ],
+    "_batch_core": [
+      "pantr.bezier._batch_core"
+    ],
+    "pantr.bspline._bspline_roots": [
+      "pantr.bspline._bspline_roots"
+    ],
+    "_bspline_roots_core": [
+      "pantr.bspline._bspline_roots_core"
+    ]
+  },
+  "not_removed": {
+    "pantr.get_num_threads": "kept: acts on pantr's own thread pool",
+    "pantr.set_num_threads": "kept: acts on pantr's own thread pool",
+    "pantr.num_threads": "kept: acts on pantr's own thread pool",
+    "__all__": "named as the export list the removed imports were never in",
+    "pantr.transform": "named as gaining names",
+    "pantr.bspline": "named as where SpanwiseElementExtraction is imported from",
+    "pantr.bspline.spanwise_element_extraction": "named as gaining names, and as where SpanwiseElementExtraction is imported from",
+    "_bspline_eval": "the module stays; the evaluation kernels it lost are not named",
+    "_bspline_derivative": "the module stays; the non-rational helpers it lost are not named (the rational ones are, under _bspline_derivative.*)",
+    "pantr.cad": "the package stays; its removed helpers are named in the same sentence",
+    "pantr.multipatch": "the package stays; its removed helpers are named in the same sentence",
+    "_compat": "the module stays; its private members are removed as a class, none named",
+    "_join": "the module stays; its private members are removed as a class, none named",
+    "_coons": "the module stays; its private members are removed as a class, none named",
+    "_primitives": "the module stays; its private members are removed as a class, none named",
+    "_operations": "the module stays; its private members are removed as a class, none named",
+    "_detect": "the module stays; its private functions and classes are removed as a class, none named",
+    "_primitives._linear_space_1d": "kept: the sentence's exception",
+    "_operations._MAX_DIM_FOR_OPERATIONS": "kept: the sentence's exception"
+  }
+}
