@@ -165,8 +165,9 @@
   now refuses such a knot at construction (above), so of these only `remove_knots` and
   `elevate_degree` meet one, in a space of degree 0 (`reduce_degree` and `derivative` refuse
   degree 0 first); the C++ 1D entry points, which take a raw knot vector, meet one too, and a
-  `C^-1` knot of the original still reaches `derivative(keep_degree=True)` and the rational
-  `derivative` through the knot vector of its hodograph. The algorithms index their arrays
+  knot of `degree + 1` copies of the original (a `C^-1` knot, or an end class beside an external
+  knot) still reaches `derivative(keep_degree=True)` and the rational `derivative` through the
+  knot vector of its hodograph. The algorithms index their arrays
   assuming at most `degree + 1` copies of a knot, and the C++ code refuses rather than
   read past them. For the knot to remove, the previous release returned the B-spline unchanged by
   default and with `num=1`, and removed up to `degree` copies under a large `tol` (through a
@@ -177,7 +178,9 @@
   ...", "Inserting these knots would exceed the maximum multiplicity", `ZeroDivisionError`) or
   ended the process, except that `reduce_degree` returned another function in one sampled
   degree-1 case; the rational `derivative` raised, ended the process or, in a sampled degree-1
-  case, returned another function. The non-rational `derivative()` with `keep_degree=False` still works on such a B-spline.
+  case, returned another function. The non-rational `derivative()` with `keep_degree=False`
+  works on a knot of `degree + 1` copies, dropping the copy its hodograph cannot hold (see the
+  `BsplineSpace1D` entry above).
 - **`Bspline.reduce_degree` refuses a direction whose knot vector is not clamped** ("needs a
   clamped knot vector"); the previous release returned a different function or raised another
   error ("knots must be non-decreasing", "knot vector spans no interval", "A periodic knot vector
@@ -1721,9 +1724,10 @@
   cross-direction grouping of #10 (above) made such breakpoints, in `float32`, in a
   direction a few `1e-6` long beside one of length 1, and the product read them as `numpy.empty`
   left them, so the result could change from call to call on the same input, up to `1e37` or NaN.
-  They are now zero and the result is repeatable; a product of positive degree now drops them
-  with their copies of the breakpoint (see the entry on knots repeated more than `degree + 1`
-  times), and one of degree 0 keeps them. The previous release could also raise
+  They are now zero and the result is repeatable. A product of positive degree now drops those
+  from a degree-0 operand's repeat with their copies of the breakpoint, and refuses breakpoints
+  that only chain within the tolerance (see the `BsplineSpace1D` entry on a knot repeated more
+  than `degree + 1` times, above); one of degree 0 keeps them. The previous release could also raise
   `numpy.linalg.LinAlgError` ("SVD did not converge in Linear Least Squares") there; no such
   input raising it on the new release was found.
 - **`SpanwiseElementExtraction`'s batch applications no longer race on an overlapping `out`.**
