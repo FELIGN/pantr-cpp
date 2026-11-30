@@ -969,7 +969,7 @@ SHORT_CALLS: dict[str, _Setup] = {
     ),
     # A cubic surface of 803^2 points beside a curve of 3003: of different dimension, refused. Read
     # as if direction 0 were common to both, the surface would receive the curve's 2200 extra knots,
-    # an estimate above the threshold; ``refine_to_common_space_1d``'s out-of-range direction is
+    # 2409 * ((803 + 2200) * 4 - 12), about 2.9e7, above the threshold; an out-of-range direction is
     # refused too, but counted as no work whether or not it is refused, so it pins nothing here.
     "refine_to_common_space_1d refused": _refused(
         _prepared(

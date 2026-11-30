@@ -395,4 +395,7 @@ TEST_CASE_TEMPLATE("common refinement: a bad direction or a dimension mismatch i
                        "Operands must have the same dimension. Got 2 and 1.", pantr::value_error);
   CHECK_THROWS_WITH_AS(static_cast<void>(bs::refine_to_common_space_1d<T>(surface, curve, 1)),
                        "Operands must have the same dimension. Got 2 and 1.", pantr::value_error);
+  // The dimensions are checked first: a direction outside both still gives that message.
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::refine_to_common_space_1d<T>(curve, surface, 5)),
+                       "Operands must have the same dimension. Got 1 and 2.", pantr::value_error);
 }

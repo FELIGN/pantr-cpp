@@ -1293,13 +1293,18 @@ class TestRefineToCommonSpaceArguments:
             self._binding(dtype)(s._h, s._h, direction)
 
     @pytest.mark.parametrize("dtype", [np.float64, np.float32])
-    @pytest.mark.parametrize(("dim_a", "dim_b", "direction"), [(2, 1, 1), (2, 1, 0), (1, 3, 0)])
+    @pytest.mark.parametrize(
+        ("dim_a", "dim_b", "direction"), [(2, 1, 1), (2, 1, 0), (1, 3, 0), (1, 2, 5)]
+    )
     def test_operands_of_different_dimension_are_refused(
         self, dim_a: int, dim_b: int, direction: int, dtype: type
     ) -> None:
-        """Different dimensions raise, whether or not the direction is inside both."""
+        """Different dimensions raise, whether or not the direction is inside either.
+
+        The dimensions are checked first, so a direction outside both still gives this message.
+        """
         a, b = self._spline(dim_a, dtype), self._spline(dim_b, dtype)
-        with pytest.raises(ValueError, match=f"same dimension. Got {dim_a} and {dim_b}"):
+        with pytest.raises(ValueError, match=rf"same dimension\. Got {dim_a} and {dim_b}\."):
             self._binding(dtype)(a._h, b._h, direction)
 
     @pytest.mark.parametrize("dtype", [np.float64, np.float32])
