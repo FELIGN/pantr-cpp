@@ -1069,9 +1069,11 @@ TEST_CASE_TEMPLATE("product: a degree-0 start repeat reads the operand's live fu
   // product, under the file's bound for the Bezier route: a simple degree-0 knot times degree q
   // gives m_f + q = 1 + q = r + 1 in the Bezier and the minimal form alike, and a product of
   // degree 0 keeps each operand's multiplicity. Both operand orders, rational and not, and the
-  // repeat in either direction of a 2D product.
+  // repeat in either direction of a 2D product. A start repeat beside an end repeat, whose
+  // function of empty support is past the last element, checks that only the start is skipped.
   const Dir one_dead{{0.0, 0.0, 0.5, 1.0}, 0};
   const Dir two_dead{{0.0, 0.0, 0.0, 0.5, 1.0}, 0};
+  const Dir both_ends{{0.0, 0.0, 0.5, 1.0, 1.0}, 0};
   const Dir linear{clamped(1, {}), 1};
   const Dir quadratic{clamped(2, {}), 2};
   for (const bool rational : {false, true}) {
@@ -1080,7 +1082,8 @@ TEST_CASE_TEMPLATE("product: a degree-0 start repeat reads the operand's live fu
                                       : curve<T>(linear, {0.3, 1.7}, false);
     const bs::Bspline<T> f1 = curve<T>(one_dead, {5.0, 2.0, 3.0}, false);
     const bs::Bspline<T> f2 = curve<T>(two_dead, {5.0, -4.0, 2.0, 3.0}, false);
-    for (const bs::Bspline<T>* f : {&f1, &f2}) {
+    const bs::Bspline<T> f3 = curve<T>(both_ends, {5.0, 2.0, 3.0, -1.0}, false);
+    for (const bs::Bspline<T>* f : {&f1, &f2, &f3}) {
       expect_product_values<T>(*f, g, bs::multiply<T>(*f, g), Route::bezier);
       expect_product_values<T>(g, *f, bs::multiply<T>(g, *f), Route::bezier);
     }
@@ -1114,8 +1117,14 @@ TEST_CASE_TEMPLATE("product: a degree-0 repeat beside a projecting direction kee
       CAPTURE(repeat.knots);
       CAPTURE(rational);
       const bs::Bspline<T> f = make_spline<T>({repeat, quadratic}, 1, rational, 61U);
-      expect_product_values<T>(f, g, bs::multiply<T>(f, g), Route::projected);
-      expect_product_values<T>(g, f, bs::multiply<T>(g, f), Route::projected);
+      for (const bool swap : {false, true}) {
+        CAPTURE(swap);
+        const bs::Bspline<T> h = swap ? bs::multiply<T>(g, f) : bs::multiply<T>(f, g);
+        // The premise: direction 1 is projected back to the simple knot 0.3.
+        const bs::BsplineSpace1D<T>& s1 = dir_space<T>(h, 1);
+        expect_structure(interior_structure<T>(s1), {{0.3, 1}}, s1.tolerance());
+        expect_product_values<T>(swap ? g : f, swap ? f : g, h, Route::projected);
+      }
     }
   }
 }
