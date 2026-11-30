@@ -25,10 +25,12 @@ reading one: `NUMBA_NUM_THREADS` for `main` (Numba's pool) and `PANTR_NUM_THREAD
 (the C++ pool's capacity); `run.py` then sets it with `pantr.set_num_threads` on both.
 
 The S8 cases also run on several ranks: `--ranks N` launches each process as
-`taskset -c <cpus> <mpiexec> -n N python run.py ... --mpi` (`--mpiexec` names the launcher), and
-`run.py --mpi` times them on `mpi4py`'s `COMM_WORLD`. Every rank runs the same warm-up and loop
-counts, decided on rank 0, each repeat starts at a barrier, and a repeat's cost is the slowest
-rank's. Only S8 cases may be selected; each rank checks that it imported the `pantr` it was given.
+`taskset -c <cpus> <mpiexec> -n N python -m mpi4py run.py ... --mpi` (`--mpiexec` names the
+launcher; `-m mpi4py` aborts every rank when one fails), and `run.py --mpi` times them on
+`mpi4py`'s `COMM_WORLD`. `--cpus` must hold `N` times the largest `--threads` value. Every rank
+runs the same warm-up and loop counts, decided on rank 0, each repeat starts at a barrier, and a
+repeat's cost is the slowest rank's. Only S8 cases may be selected; each rank checks that it
+imported the `pantr` it was given.
 
 ## Results
 

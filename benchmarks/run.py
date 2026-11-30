@@ -111,12 +111,12 @@ def _time_case(
     def on_rank0(value: Any) -> Any:  # noqa: ANN401
         return value if comm is None else comm.bcast(value, root=0)
 
-    def slowest(seconds: float) -> float:
+    def slowest(elapsed_ns: float) -> float:
         if comm is None:
-            return seconds
+            return elapsed_ns
         from mpi4py import MPI  # noqa: PLC0415 -- only under --mpi
 
-        return float(comm.allreduce(seconds, op=MPI.MAX))
+        return float(comm.allreduce(elapsed_ns, op=MPI.MAX))
 
     warm_until = time.perf_counter() + WARMUP_SECONDS
     calls = 0

@@ -20,11 +20,14 @@ again.
 an ABI3 statistic over the reference's statistic plus its range **and** more than the reference's
 range above VERSIONED's statistic.
 
-``--ranks N`` (N > 1) runs each process as ``taskset -c CPUS mpiexec -n N python run.py --mpi``:
-only the S8 cases can be selected then. Every rank times each repeat between barriers, the repeat's
-cost is the slowest rank's, and ``--threads`` is the thread count of each rank, so ``--cpus``
-should hold ``N x threads`` CPUs. ``summary.json`` records the rank count, the launcher's name and
-the CPUs each rank saw (the launcher may pin the ranks inside ``--cpus``).
+``--ranks N`` (N > 1) runs each process as
+``taskset -c CPUS mpiexec -n N python -m mpi4py run.py --mpi``: only the S8 cases can be selected
+then. ``-m mpi4py`` aborts every rank when one raises or exits, where a plain ``python`` would leave
+the others waiting in a collective. Every rank times each repeat between barriers, the repeat's
+cost is the slowest rank's, and ``--threads`` is the thread count of each rank, so ``--cpus`` must
+hold ``N x`` the largest thread setting (refused otherwise). ``summary.json`` records the rank
+count, the launcher's name and the CPUs each rank saw (the launcher may pin the ranks inside
+``--cpus``).
 
 Writes ``raw/`` (every process's record), ``summary.json`` and ``summary.md`` under ``--out-dir``.
 """
@@ -55,6 +58,22 @@ def _env(src: Path, threads: int) -> dict[str, str]:
     return env
 
 
+def _cpu_list(cpus: str) -> list[int]:
+    """Expand a ``taskset -c`` list such as ``0-3,8,10-11`` into its CPU numbers.
+
+    Args:
+        cpus (str): Comma-separated CPU numbers and inclusive ranges.
+
+    Returns:
+        list[int]: The CPU numbers, in the order given.
+    """
+    out: list[int] = []
+    for part in cpus.split(","):
+        lo, _, hi = part.partition("-")
+        out.extend(range(int(lo), int(hi or lo) + 1))
+    return out
+
+
 def _run(side: str, src: Path, threads: int, round_: int, args: argparse.Namespace) -> Path:
     out: Path = args.out_dir / "raw" / f"{side}.t{threads}.k{round_}.json"
     launch = [args.mpiexec, "-n", str(args.ranks)] if args.ranks > 1 else []
@@ -64,6 +83,7 @@ def _run(side: str, src: Path, threads: int, round_: int, args: argparse.Namespa
         args.cpus,
         *launch,
         sys.executable,
+        *(["-m", "mpi4py"] if args.ranks > 1 else []),
         str(RUN),
         "--out",
         str(out),
@@ -183,6 +203,14 @@ def main() -> int:
     parser.add_argument("--mpiexec", default="mpiexec", help="the MPI launcher, for --ranks > 1")
     parser.add_argument("--r6", default=None, help="ABI3,VERSIONED side labels")
     args = parser.parse_args()
+    if args.ranks < 1:
+        raise SystemExit(f"--ranks must be >= 1, got {args.ranks}")
+    n_cpus = len(_cpu_list(args.cpus))
+    if args.ranks * max(args.threads) > n_cpus:
+        raise SystemExit(
+            f"--ranks {args.ranks} x --threads {max(args.threads)} needs more than the "
+            f"{n_cpus} CPUs of --cpus {args.cpus}"
+        )
 
     sides = [(lab, Path(path).resolve()) for lab, path in (s.split("=", 1) for s in args.side)]
     records: dict[tuple[str, int], list[dict[str, Any]]] = {}
