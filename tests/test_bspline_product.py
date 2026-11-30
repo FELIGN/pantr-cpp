@@ -219,6 +219,42 @@ class TestEdgeCases:
         pts = eval_pts()
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts), atol=1e-11)
 
+    @pytest.mark.parametrize("rational", [False, True])
+    def test_degree_0_double_knot_times_degree_2_drops_the_extra_copy(self, rational: bool) -> None:
+        """Issue #60: a product knot past ``degree + 1`` copies loses them with their functions.
+
+        The degree-0 ``[0, .5, .5, 1]`` (degree 0 is not limited) times a quadratic repeats 0.5
+        four times at degree 2. The extra copy's function is identically zero, so the product
+        constructs with one control point fewer and its values are ``f g``. Oracle: the operands'
+        own evaluations, multiplied, at the file's tolerance.
+        """
+        f = make_bspline([0.0, 0.5, 0.5, 1.0], 0, [[1.5], [-2.0], [3.0]])
+        g_ctrl = [[1.0, 1.0], [2.0, 0.5], [-1.0, 2.0]] if rational else [[1.0], [2.0], [-1.0]]
+        g = make_bspline([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2, g_ctrl, is_rational=rational)
+
+        h = f.multiply(g)
+
+        np.testing.assert_array_equal(
+            h.space.spaces[0].knots, [0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]
+        )
+        assert h.space.spaces[0].num_basis == 6
+        pts = eval_pts()
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
+
+    def test_breakpoints_chaining_within_the_tolerance_are_still_refused(self) -> None:
+        """Issue #60: knots of the two operands chaining into one class past ``degree + 1``.
+
+        Each operand is legal under its own tolerance ``t``, but 0.5, 0.5 + 0.6 t and
+        0.5 + 1.2 t are one class of the product's space, of 4 knots at degree 2, which it refuses.
+        """
+        t = float(BsplineSpace1D(np.array([0.0, 0.0, 1.0, 1.0]), 1).tolerance)
+        f = make_bspline([0.0, 0.0, 0.5, 0.5 + 1.2 * t, 1.0, 1.0], 1, [[1.0], [2.0], [0.5], [3.0]])
+        g = make_bspline([0.0, 0.0, 0.5 + 0.6 * t, 1.0, 1.0], 1, [[2.0], [1.0], [-1.0]])
+        with pytest.raises(
+            ValueError, match=r"repeats 4 times at degree 2: a knot may repeat at most degree \+ 1"
+        ):
+            f.multiply(g)
+
     def test_error_dim_not_1_f(self) -> None:
         """Raises ValueError when f has dim != 1."""
         knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
