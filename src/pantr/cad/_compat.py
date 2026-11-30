@@ -70,10 +70,15 @@ def make_compat(
             of more than ``degree + 1`` knots. At degree 0, which a space
             does not limit, a knot one input repeats is inserted as often
             into another, and the insertion refuses ("Inserting these
-            knots would exceed the maximum multiplicity"); with inputs of
-            mixed precision, two merged knots that round to one
+            knots would exceed the maximum multiplicity"); so, at positive
+            degree too, are breakpoints of another input that chain into
+            one class under the first B-spline's larger tolerance; with
+            inputs of mixed precision, two merged knots that round to one
             ``float32`` value are refused the same way at degree 0, and
             by the ``float32`` space, naming the knot, at positive degree.
+        ValueError: If a B-spline of degree 0 that repeats a knot is to
+            be elevated to a higher degree of another input: the
+            elevation refuses the repeat ("cannot walk a knot vector").
     """
     if axes is None:
         axis_list = None
