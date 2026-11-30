@@ -6,11 +6,13 @@ the changelog (the key, spelled as the changelog spells it) with the targets it 
 (``pantr.bezier._bezier_eval``) or a name in one (``pantr.geometry:_BOUNDS_NDIM``, a dotted name
 for a class attribute); under ``not_removed``, the names the same sentences mention without
 removing them, each with the reason. Each target was present at 11ab436, the last tree before the
-port, so none of them is absent because it is misspelled.
+port, so none of them is absent because it is misspelled; the changelog's instance attributes
+(``Bezier._control_points`` and the like) are checked on instances. At a release the list
+describes that release and a new one starts.
 
 The census is :func:`_census`: every ``pantr.``-qualified or underscore-prefixed backticked name
-in a sentence of the Unreleased section that contains "gone", "removed" or "no longer". Print it
-from the repository root with::
+in a sentence of the Unreleased section that contains "gone", "removed" or "no longer", or that
+stands under its ``### Removed`` heading. Print it from the repository root with::
 
     python -c "from tests.test_removed_names import _census; print(*sorted(_census()), sep='\n')"
 
@@ -25,14 +27,19 @@ import json
 import re
 from pathlib import Path
 
+import numpy as np
 import pytest
+
+from pantr.bezier import Bezier
+from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D
 
 _ROOT = Path(__file__).resolve().parents[1]
 _CHANGELOG = _ROOT / "docs" / "changelog.md"
 _LIST = Path(__file__).resolve().parent / "data" / "removed_names.json"
 
-_REMOVAL = re.compile(r"\b(gone|removed|no longer)\b")
-"""A sentence that removes something says so with one of these."""
+_REMOVAL = re.compile(r"\b(gone|removed|no longer)\b", re.IGNORECASE)
+"""A sentence that removes something says so with one of these (every sentence under a
+``### Removed`` heading counts too)."""
 
 
 def _load() -> tuple[dict[str, list[str]], dict[str, str]]:
@@ -53,7 +60,11 @@ def _unreleased() -> str:
         str: From its heading to the next release's heading.
     """
     text = _CHANGELOG.read_text(encoding="utf-8")
-    start = text.index("## Unreleased")
+    start = text.find("## Unreleased")
+    if start < 0:
+        # At a release the section is renamed: the list then describes that release, and a new
+        # one (empty) starts for the next Unreleased section.
+        raise LookupError(f"{_CHANGELOG} has no '## Unreleased' section; roll {_LIST.name} over")
     return text[start : text.index("\n## ", start + 1)]
 
 
@@ -91,16 +102,19 @@ def _census() -> set[str]:
 
     Returns:
         set[str]: Every backticked name starting with ``pantr.`` or ``_`` in a sentence that
-        contains "gone", "removed" or "no longer".
+        contains "gone", "removed" or "no longer" (in any case), or that stands under the
+        section's ``### Removed`` heading.
     """
     names: set[str] = set()
-    for sentence in _sentences(_unreleased()):
-        if _REMOVAL.search(sentence):
-            names.update(
-                name
-                for name in re.findall(r"`([^`]+)`", sentence)
-                if name.startswith(("pantr.", "_"))
-            )
+    for part in re.split(r"\n(?=### )", _unreleased()):
+        under_removed = part.startswith("### Removed")
+        for sentence in _sentences(part):
+            if under_removed or _REMOVAL.search(sentence):
+                names.update(
+                    name
+                    for name in re.findall(r"`([^`]+)`", sentence)
+                    if name.startswith(("pantr.", "_"))
+                )
     return names
 
 
@@ -147,3 +161,44 @@ def test_census_is_covered() -> None:
     # A kept name the census no longer finds is stale.
     assert sorted(set(not_removed) - census) == []
     assert set(removed).isdisjoint(not_removed)
+
+
+def test_every_listed_name_has_a_target() -> None:
+    """A name listed with no target is pinned by no test."""
+    removed, _ = _load()
+    assert sorted(name for name, targets in removed.items() if not targets) == []
+
+
+def test_every_target_ends_in_a_name_the_changelog_spells() -> None:
+    """A target spelled wrongly is "absent" for the wrong reason, so its last name must be one.
+
+    The last name of every target ends a backticked name of the Unreleased section, but the one
+    the changelog abbreviates (``_impl``).
+    """
+    tails = {name.rsplit(".", 1)[-1] for name in re.findall(r"`([^`]+)`", _unreleased())}
+    abbreviated = {"pantr.bspline._bspline_knots:_get_Bspline_cardinal_intervals_1D_impl"}
+    stray = [
+        target
+        for target in _targets()
+        if (target.partition(":")[2] or target).rsplit(".", 1)[-1] not in tails
+        and target not in abbreviated
+    ]
+    assert stray == []
+
+
+def test_removed_instance_attributes_are_absent() -> None:
+    """The removed attributes are not set on an instance (a class-level check misses that)."""
+    space = BsplineSpace1D(np.array([0, 0, 0, 1, 1, 1.0]), 2)
+    bezier = Bezier(np.array([0.0, 1.0, 3.0]))
+    bspline = Bspline(BsplineSpace([space]), np.arange(3.0))
+    for name in (
+        "_left_end_open",
+        "_right_end_open",
+        "_bezier_like_knots",
+        "_first_basis_per_interval_cached",
+    ):
+        assert not hasattr(space, name), f"BsplineSpace1D instance has {name}"
+    for obj in (bezier, bspline):
+        assert not hasattr(obj, "_control_points"), (
+            f"{type(obj).__name__} instance has _control_points"
+        )
