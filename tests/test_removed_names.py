@@ -96,7 +96,8 @@ def _sentences(section: str) -> list[str]:
             # The next piece's first character (a backtick) decides a cut at this piece's end,
             # so it is looked at here and taken off again.
             after = pieces[i + 1][:1] if i + 1 < len(pieces) else ""
-            parts = re.split(r"(?<=[.!?])\s+(?=[A-Z*(`])", piece + after)
+            # Not after "e.g." or "i.e.", which a backticked name often follows mid-sentence.
+            parts = re.split(r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)\s+(?=[A-Z*(`])", piece + after)
             parts[-1] = parts[-1][: len(parts[-1]) - len(after)]
             current += parts[0]
             for part in parts[1:]:
@@ -230,6 +231,11 @@ def test_removed_instance_attributes_are_absent() -> None:
         pytest.param("### Removed\n\n- `Foo._d`.\n", {"Foo._d"}, id="removed-heading"),
         pytest.param("### Changed\n\n- `_e` is faster. `pantr.f` is kept.\n", set(), id="none"),
         pytest.param("### Changed\n\n- `_g` is new. `_h` is gone.\n", {"_h"}, id="per-sentence"),
+        pytest.param(
+            "### Changed\n\n- Helpers are removed, e.g. `_i` and `_j`.\n",
+            {"_i", "_j"},
+            id="no-cut-after-e.g.",
+        ),
     ],
 )
 def test_census_finds_each_removal_wording(tmp_path: Path, section: str, found: set[str]) -> None:
