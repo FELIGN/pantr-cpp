@@ -1176,6 +1176,35 @@ TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands
   }
 }
 
+TEST_CASE_TEMPLATE("product: a knot the partner's tolerance takes into the start class is skipped",
+                   T, double, float) {
+  // The product groups a direction's knots at the larger of its operands' tolerances. `g` is
+  // restored with a stored tolerance wider than the distance from the start to `f`'s knot
+  // `delta`, so there `delta` joins `f`'s start class, which the product takes as one point: the
+  // function over `[0, delta)` is treated as zero and each element must read `f` from past it.
+  // `f` is constant on `[delta, 0.5]` (its live coefficients there are 2 and 2), so skipping that
+  // function moves no value at the sample points, none of which is below `delta`. Oracle: the
+  // exact values of the operands, multiplied exactly, against the exact value of the product
+  // under the file's bound for the Bezier route (both operands linear with no shared interior
+  // knot: `m_h = 1 + 1 = r` at 0.5). Reading `f` from its front takes the coefficient 5 for
+  // the first element, an error of order 1. Both operand orders.
+  const double delta = 0x1p-12;
+  const double wide = 0x1p-8;
+  const bs::Bspline<T> f =
+      curve<T>(Dir{{0.0, 0.0, delta, 0.5, 1.0, 1.0}, 1}, {5.0, 2.0, 2.0, 3.0}, false);
+  const std::vector<T> kg = cast_all<T>({0.0, 0.0, 1.0, 1.0});
+  const bs::Bspline<T> g(
+      bs::BsplineSpace<T>({bs::BsplineSpace1D<T>::from_state(sp(kg), 1, false, wide)}),
+      sp(cast_all<T>({0.3, 1.7})), false);
+  REQUIRE(dir_space<T>(f, 0).tolerance() < delta);
+  for (const bool swap : {false, true}) {
+    CAPTURE(swap);
+    const bs::Bspline<T>& a = swap ? g : f;
+    const bs::Bspline<T>& b = swap ? f : g;
+    expect_product_values<T>(a, b, bs::multiply<T>(a, b), Route::bezier);
+  }
+}
+
 TEST_CASE("product: a positive-degree class chained only at the product's tolerance is refused") {
   // Three knots of a linear float operand are separate classes under its own tolerance, but the
   // product groups breakpoints at its tolerance rounded to float, a hair above, where they chain
