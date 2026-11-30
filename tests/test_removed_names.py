@@ -6,8 +6,9 @@ the changelog (the key, spelled as the changelog spells it) with the targets it 
 (``pantr.bezier._bezier_eval``) or a name in one (``pantr.geometry:_BOUNDS_NDIM``, a dotted name
 for a class attribute); under ``not_removed``, the names the same sentences mention without
 removing them, each with the reason. Each target was present at 11ab436, the last tree before the
-port, so none of them is absent because it is misspelled; the changelog's instance attributes
-(``Bezier._control_points`` and the like) are checked on instances. At a release the list
+port, so none of them is absent because it is misspelled. Under ``removed_on_instances``, the
+attributes the changelog removes from instances (``Bezier._control_points`` and the like), which
+are checked on an instance, since a class-level check cannot see them. At a release the list
 describes that release and a new one starts.
 
 The census is :func:`_census`: every ``pantr.``-qualified or underscore-prefixed backticked name
@@ -148,9 +149,11 @@ def test_removed_name_is_absent(target: str) -> None:
 def test_listed_names_are_in_the_changelog() -> None:
     """Every name of the list appears in backticks in the Unreleased section."""
     removed, not_removed = _load()
+    on_instances = json.loads(_LIST.read_text(encoding="utf-8"))["removed_on_instances"]
     backticked = set(re.findall(r"`([^`]+)`", _unreleased()))
     assert sorted(set(removed) - backticked) == []
     assert sorted(set(not_removed) - backticked) == []
+    assert sorted(set(on_instances) - backticked) == []
 
 
 def test_census_is_covered() -> None:
@@ -189,16 +192,13 @@ def test_every_target_ends_in_a_name_the_changelog_spells() -> None:
 def test_removed_instance_attributes_are_absent() -> None:
     """The removed attributes are not set on an instance (a class-level check misses that)."""
     space = BsplineSpace1D(np.array([0, 0, 0, 1, 1, 1.0]), 2)
-    bezier = Bezier(np.array([0.0, 1.0, 3.0]))
-    bspline = Bspline(BsplineSpace([space]), np.arange(3.0))
-    for name in (
-        "_left_end_open",
-        "_right_end_open",
-        "_bezier_like_knots",
-        "_first_basis_per_interval_cached",
-    ):
-        assert not hasattr(space, name), f"BsplineSpace1D instance has {name}"
-    for obj in (bezier, bspline):
-        assert not hasattr(obj, "_control_points"), (
-            f"{type(obj).__name__} instance has _control_points"
-        )
+    instances = {
+        "Bezier": Bezier(np.array([0.0, 1.0, 3.0])),
+        "Bspline": Bspline(BsplineSpace([space]), np.arange(3.0)),
+        "BsplineSpace1D": space,
+    }
+    on_instances = json.loads(_LIST.read_text(encoding="utf-8"))["removed_on_instances"]
+    assert on_instances
+    for target in on_instances.values():
+        cls, _, attribute = target.partition(".")
+        assert not hasattr(instances[cls], attribute), f"a {cls} instance has {attribute}"

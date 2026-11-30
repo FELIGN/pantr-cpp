@@ -428,5 +428,13 @@
     "_detect": "the module stays; its private functions and classes are removed as a class, none named",
     "_primitives._linear_space_1d": "kept: the sentence's exception",
     "_operations._MAX_DIM_FOR_OPERATIONS": "kept: the sentence's exception"
+  },
+  "removed_on_instances": {
+    "Bezier._control_points": "Bezier._control_points",
+    "Bspline._control_points": "Bspline._control_points",
+    "_left_end_open": "BsplineSpace1D._left_end_open",
+    "_right_end_open": "BsplineSpace1D._right_end_open",
+    "_bezier_like_knots": "BsplineSpace1D._bezier_like_knots",
+    "_first_basis_per_interval_cached": "BsplineSpace1D._first_basis_per_interval_cached"
   }
 }
