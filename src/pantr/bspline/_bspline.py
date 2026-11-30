@@ -1283,6 +1283,11 @@ class Bspline:
         non-rational operand is promoted to rational (unit weights) when the
         other is rational.
 
+        Where a degree-0 operand's repeated knot makes a breakpoint of the
+        product repeat more than ``degree + 1`` times (the product's degree),
+        the extra copies are dropped with their identically zero basis
+        functions: the product has fewer control points and the same values.
+
         Args:
             other (Bspline): The second B-spline operand. Must have the
                 same dimension, dtype, rank, and parametric domain as ``self``.
@@ -1295,12 +1300,12 @@ class Bspline:
             ValueError: If the operands have different dtypes.
             ValueError: If the operands have different ranks.
             ValueError: If the operands have different parametric domains.
-            ValueError: If knots of the two operands, distinct breakpoints of the
-                product, chain within the tolerance into one class of more than
-                ``degree + 1`` knots of the product's space, which refuses it,
-                naming the knot. A breakpoint that itself repeats past
-                ``degree + 1`` (a repeated knot of a degree-0 operand) instead loses
-                its extra copies, with their identically zero basis functions.
+            ValueError: If knots of the operands, separate classes of each, chain
+                within the tolerance into one class of more than ``degree + 1``
+                knots of the product (the product's degree): refused by the
+                product's space, naming the knot, or earlier by the knot insertion
+                that brings an operand to Bezier form ("Inserting these knots would
+                exceed the maximum multiplicity").
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
 
