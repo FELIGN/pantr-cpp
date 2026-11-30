@@ -80,9 +80,12 @@ enum class ProductBoundary : std::uint8_t {
 /// Attributes:
 ///     knots (std::vector<T>): Interior breakpoints, ascending.
 ///     mults (std::vector<std::int64_t>): Their multiplicities.
-///     first_live (std::size_t): The copies of the start class beyond `degree + 1`, which only
-///         degree 0 allows: the functions over them have empty support and are identically zero,
-///         so the first element's control points start past them.
+///     first_live (std::size_t): The copies of the start class beyond `degree + 1`. Degree 0 may
+///         repeat its first knot, and a tolerance larger than the space's own (the product
+///         groups at the larger of its operands') can take a knot near the start into the class.
+///         The functions over those copies have their support within the class, so the product
+///         treats them as zero, as it treats the class as one point: the first element's control
+///         points start past them.
 template <StorageFloat T>
 struct Breakpoints {
   std::vector<T> knots;
@@ -120,7 +123,8 @@ struct MergedBreakpoints {
   std::vector<std::int64_t> mults_g;
 };
 
-/// Merge two ascending breakpoint lists into their union; two within `tol` become their midpoint.
+/// Merge two operands' interior breakpoints into their union; two within `tol` become their
+/// midpoint.
 ///
 /// The sum of the pair is rounded in `T` and halved in `double`, as the Python did (`float(a + b)
 /// / 2.0` on two `T` scalars); the result is stored in `T`. Each merged breakpoint carries the
@@ -674,7 +678,7 @@ template <StorageFloat T>
     return h_full;
   }
   return map_directions<T>(
-      h_full, [&knots_opt, &knots_full](std::size_t d) { return knots_opt[d] != knots_full[d]; },
+      h_full, [&meshes, &bez_h](std::size_t d) { return meshes[d].product != bez_h[d]; },
       [&](std::size_t d, const BsplineSpace1D<T>& /*space*/,
           mdview<const T, 2> flat) -> std::pair<BsplineSpace1D<T>, NdArray<T>> {
         using Mat = linalg::RowMatrix<T>;

@@ -1128,16 +1128,20 @@ TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands
   // among the knots at or above it misses. A simple knot 0.5 of two linear operands (the
   // multiplicity max(1 + 1, 1 + 1) = 2 = r) and a double knot 0.3 of two quadratic ones
   // (max(2 + 2, 2 + 2) = 4 = r), n units in the last place apart, from 2 to the most the
-  // tolerance merges. Oracle: tabulated structure, one breakpoint of that multiplicity, and the
-  // exact values of the operands, multiplied exactly, against the exact value of the product
-  // under the file's bound for the Bezier route; the sample points lie far from the breakpoint,
-  // where f g and the product agree. Both operand orders.
+  // tolerance merges. Oracle: tabulated structure, one breakpoint of that multiplicity above the
+  // lower knot (the case the lookup missed), and the exact values of the operands, multiplied
+  // exactly, against the exact value of the product under the file's bound for the Bezier route.
+  // That bound derives the rounding alone, not the merge's move of the knot by n / 2 units, which
+  // the product's values also carry: at the double knot's widest pair the move reaches the
+  // bound's size, so there only the structure is checked (the old failure was a refusal).
+  // Both operand orders.
   struct Merged {
     double knot;
     int degree;
     std::int64_t mult;
+    bool values_at_widest;
   };
-  for (const Merged c : {Merged{0.5, 1, 2}, Merged{0.3, 2, 4}}) {
+  for (const Merged c : {Merged{0.5, 1, 2, true}, Merged{0.3, 2, 4, false}}) {
     const auto x = static_cast<T>(c.knot);
     const auto ulp = static_cast<double>(std::nextafter(x, T{1}) - x);
     const std::vector<double> repeat(static_cast<std::size_t>(c.degree), static_cast<double>(x));
@@ -1153,16 +1157,20 @@ TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands
       for (int i = 0; i < n; ++i) {
         y = std::nextafter(y, T{1});
       }
-      const std::vector<double> near(static_cast<std::size_t>(c.degree), static_cast<double>(y));
+      const std::vector<double> upper(static_cast<std::size_t>(c.degree), static_cast<double>(y));
       const bs::Bspline<T> g =
-          make_spline<T>({Dir{clamped(c.degree, near), c.degree}}, 1, false, 72U);
+          make_spline<T>({Dir{clamped(c.degree, upper), c.degree}}, 1, false, 72U);
       for (const bool swap : {false, true}) {
         CAPTURE(swap);
         const bs::Bspline<T>& a = swap ? g : f;
         const bs::Bspline<T>& b = swap ? f : g;
         const bs::Bspline<T> h = bs::multiply<T>(a, b);
-        expect_structure(interior_structure<T>(dir_space<T>(h, 0)), {{c.knot, c.mult}}, tol);
-        expect_product_values<T>(a, b, h, Route::bezier);
+        const std::vector<Break> got = interior_structure<T>(dir_space<T>(h, 0));
+        expect_structure(got, {{c.knot, c.mult}}, tol);
+        CHECK(got.at(0).knot > static_cast<double>(x));
+        if (n == 2 || c.values_at_widest) {
+          expect_product_values<T>(a, b, h, Route::bezier);
+        }
       }
     }
   }

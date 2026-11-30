@@ -1424,7 +1424,7 @@
   and in the degree-0 one the refinement matrix gives the function of empty support over the
   repeat the row of its live neighbour, so the least squares halved that neighbour's coefficient:
   values off by order 1, or, rational, right values with wrong weights. Only the directions whose
-  minimal knots differ from their Bézier knots are now projected; the others were an identity.
+  minimal knots differ from their Bézier knots are now projected.
 - **`Bspline.multiply` of operands with knots closer than the tolerance but a few units in the
   last place apart** (#77) returns `f g`. The two knots become one breakpoint at their midpoint,
   and each operand's multiplicity there was looked up among its knots at or above the midpoint,

@@ -266,6 +266,8 @@ class TestEdgeCases:
         [
             ([0.0, 0.0, 0.5, 1.0], [5.0, 2.0, 3.0]),
             ([0.0, 0.0, 0.0, 0.5, 1.0], [5.0, -4.0, 2.0, 3.0]),
+            ([0.0, 0.0, 1.0], [5.0, 2.0]),
+            ([0.0, 0.0, 0.5, 1.0, 1.0], [5.0, 2.0, 3.0, -1.0]),
         ],
     )
     def test_degree_0_start_repeat_reads_the_live_functions(
@@ -275,8 +277,9 @@ class TestEdgeCases:
 
         The first function of ``[0, 0, 0.5, 1]`` has the empty support ``[0, 0)``, so it is
         identically zero and the space ignores its coefficient (5 here); the product must read the
-        functions after it. Oracle: the operands' own evaluations, multiplied, at the file's
-        tolerance.
+        functions after it (also with no interior knot, and beside a repeated last knot, whose
+        function of empty support is past the elements). Oracle: the operands' own evaluations,
+        multiplied, at the file's tolerance.
         """
         f = make_bspline(knots, 0, [[c] for c in ctrl])
         g_ctrl = [[0.3, 1.0], [1.7, 2.0]] if rational else [[0.3], [1.7]]
@@ -382,6 +385,7 @@ class TestEdgeCases:
         h = g.multiply(f) if swap else f.multiply(g)
 
         assert h.space.spaces[0].num_basis == 5
+        assert float(h.space.spaces[0].get_unique_knots_and_multiplicity()[0][1]) > float(x)
         pts = np.linspace(0.05, 0.95, 91)
         pts = pts[np.abs(pts - 0.5) > 1e-3].astype(dtype)
         atol = 1e-11 if dtype == np.float64 else 1e-5
