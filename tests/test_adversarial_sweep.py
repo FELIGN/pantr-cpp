@@ -32,6 +32,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import warnings
 from functools import partial
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
@@ -334,7 +335,11 @@ def test_full_nd_rejections_are_documented() -> None:
 
 
 def _round_trip_tolerance(pair: Any, degree: int, dtype: np.dtype[Any]) -> float:
-    """Return the round-trip tolerance ``16 (d + 1) cond(A) eps`` of one case."""
+    """Return the round-trip tolerance ``16 (d + 1) cond(A) eps`` of one case.
+
+    The formula restates the issue's tolerance on purpose: it pins the factor ``16 (d + 1)``,
+    so a tolerance review that changes the factor updates this helper and the scales below.
+    """
     from pantr.tolerance import get_machine_epsilon  # noqa: PLC0415
 
     forward = np.asarray(pair.forward(degree, dtype), dtype=np.float64)
@@ -343,8 +348,9 @@ def _round_trip_tolerance(pair: Any, degree: int, dtype: np.dtype[Any]) -> float
 
 def test_round_trip_past_a_unit_tolerance_is_not_verifiable() -> None:
     # cardinal_bernstein at degree 8 in float32 is inside both builders' domains and its
-    # tolerance is about 18: max|BA - I| <= tol then says nothing about the identity, so the
-    # case must not read as verified. It grades NOT_VERIFIABLE, naming its tolerance.
+    # tolerance reaches 1 (asserted below): max|BA - I| <= tol then says nothing about the
+    # identity, so the case must not read as verified. It grades NOT_VERIFIABLE, naming its
+    # tolerance.
     pair = next(p for p in _probes_basis._ROUND_TRIPS if p.label == "cardinal_bernstein")
     dtype = np.dtype(np.float32)
     tol = _round_trip_tolerance(pair, 8, dtype)
@@ -407,8 +413,8 @@ _UNIT_SCALE = 2.0**47
 def test_round_trip_grade_switches_at_a_tolerance_of_exactly_one(
     scale: float, expected: str
 ) -> None:
-    # No in-domain case has a tolerance between about 0.74 and 1.44, so the boundary itself
-    # is constructed: `>` for `>=`, or a threshold moved off 1, fails here.
+    # No in-domain case need sit near a tolerance of 1, so the boundary itself is
+    # constructed: `>` for `>=`, or a threshold moved off 1, fails here.
     from pantr.tolerance import get_machine_epsilon  # noqa: PLC0415
 
     assert get_machine_epsilon(np.float64) == 2.0**-52
@@ -425,9 +431,20 @@ def test_round_trip_outside_a_unit_tolerance_is_a_bug() -> None:
     assert outcome.kind == "invariant:round-trip-identity"
 
 
+def test_round_trip_outside_a_tolerance_past_cond_eps_one_is_a_bug() -> None:
+    # cond * eps = 4 (tol = 128): the regime of the removed `cond * eps >= 1` early return,
+    # which graded any result there OK. BA = diag(1, 1281) is outside the bound: still a BUG.
+    scale = 2.0**54
+    outcome = run_case(0, _diagonal_round_trip(scale, np.diag([1.0, 1281.0 / scale])))
+    assert outcome.verdict is Verdict.BUG, (outcome.verdict.name, outcome.detail)
+    assert outcome.kind == "invariant:round-trip-identity"
+
+
 def test_non_finite_round_trip_past_a_unit_tolerance_is_a_bug() -> None:
+    # The round-trip check itself grades the NaN, not only the generic finiteness check.
     outcome = run_case(0, _diagonal_round_trip(2.0**50, np.full((2, 2), np.nan)))
     assert outcome.verdict is Verdict.BUG, (outcome.verdict.name, outcome.detail)
+    assert outcome.kind == "invariant:round-trip-identity"
 
 
 def _case_with(*results: Any) -> Any:
@@ -438,6 +455,7 @@ def _case_with(*results: Any) -> Any:
 
 _HELD = _sweep_core.InvariantResult("held", None)
 _UNVERIFIED = _sweep_core.InvariantResult("unverified", None, "the tolerance is too wide")
+_UNVERIFIED_TOO = _sweep_core.InvariantResult("unverified-too", None, "another reason")
 _BROKEN = _sweep_core.InvariantResult("broken", "it broke")
 
 
@@ -451,6 +469,13 @@ _BROKEN = _sweep_core.InvariantResult("broken", "it broke")
             "not-verifiable:unverified",
             "the tolerance is too wide",
             id="unverifiable-then-held",
+        ),
+        pytest.param(
+            [_UNVERIFIED, _UNVERIFIED_TOO],
+            "NOT_VERIFIABLE",
+            "not-verifiable:unverified",
+            "the tolerance is too wide",
+            id="first-unverifiable-reported",
         ),
         pytest.param(
             [_UNVERIFIED, _BROKEN], "BUG", "invariant:broken", "it broke", id="unv-then-broken"
@@ -474,3 +499,26 @@ def test_run_sweep_lists_not_verifiable_cases_apart() -> None:
     assert summary.counts["OK"] == 1
     assert [o.case.label for o in summary.not_verifiable] == ["synthetic"]
     assert not summary.findings
+
+
+def test_run_sweep_keeps_a_warning_on_a_not_verifiable_case() -> None:
+    def warn_and_return() -> Any:
+        warnings.warn("overflow encountered", RuntimeWarning, stacklevel=1)
+        return np.zeros(2)
+
+    checks = ((lambda _result: _UNVERIFIED),)
+    case = _sweep_core.Case("g", "warned", len, warn_and_return, invariants=checks)
+    summary = _sweep_core.run_sweep([case], journal=io.StringIO(), progress=io.StringIO())
+    assert [o.verdict.name for o in summary.warned] == ["NOT_VERIFIABLE"]
+
+
+def test_report_lists_not_verifiable_cases_with_their_detail() -> None:
+    sweep_main: Any = import_module("tools.adversarial_sweep.__main__")
+    cases = [_case_with(_HELD), _case_with(_UNVERIFIED)]
+    summary = _sweep_core.run_sweep(cases, journal=io.StringIO(), progress=io.StringIO())
+    stream = io.StringIO()
+    sweep_main._report(summary, stream)
+    report = stream.getvalue()
+    assert "--- NOT VERIFIABLE (1)" in report
+    assert "g/synthetic" in report
+    assert "the tolerance is too wide" in report
