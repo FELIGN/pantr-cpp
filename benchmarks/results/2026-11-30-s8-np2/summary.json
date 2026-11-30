@@ -1,0 +1,1809 @@
+{
+ "protocol": {
+  "k": 10,
+  "repeats": 30,
+  "threads": [
+   1,
+   4
+  ],
+  "cpus": "0-7",
+  "ranks": 2,
+  "mpiexec": "mpiexec",
+  "reference": "main",
+  "argv": [
+   "benchmarks/compare.py",
+   "--out-dir",
+   "benchmarks/results/2026-11-30-s8-np2",
+   "--side",
+   "main=<main src>",
+   "--side",
+   "branch=<branch src>",
+   "--ranks",
+   "2",
+   "--k",
+   "10",
+   "--threads",
+   "1",
+   "4",
+   "--cpus",
+   "0-7",
+   "--filter",
+   "^S8\\."
+  ]
+ },
+ "sides": {
+  "main": {
+   "commit": "11ab436abd94edf8f414d1ec2d9ed0bf77e38e89",
+   "extension": "none",
+   "mpi_library": "Intel(R) MPI Library 2021.19.2 for Linux* OS",
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3
+    ],
+    [
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  },
+  "branch": {
+   "commit": "607627052441d66b2aca33ac60f379b866fbbc38-dirty",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": "Intel(R) MPI Library 2021.19.2 for Linux* OS",
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3
+    ],
+    [
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  }
+ },
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Gold 6148 CPU @ 2.40GHz",
+  "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+  "affinity": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "governor": "schedutil"
+ },
+ "cases": {
+  "S8.create_distributed_space.tiny@t1": {
+   "what": {
+    "main": "create_distributed_space, biquadratic 2^2 intervals, 2 ranks",
+    "branch": "create_distributed_space, biquadratic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 893922.6666666666,
+     "range_ns": 393525.75,
+     "process_medians_ns": [
+      892640.5,
+      895204.8333333333,
+      875800.0,
+      879513.6666666667,
+      1218769.75,
+      879878.6666666667,
+      1262436.25,
+      992788.75,
+      868910.5,
+      1123433.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 250152.71875,
+     "range_ns": 70845.15873015876,
+     "process_medians_ns": [
+      238715.0,
+      229704.55555555556,
+      300310.0,
+      246099.0,
+      252798.1875,
+      245910.11111111112,
+      300549.7142857143,
+      285990.7142857143,
+      247507.25,
+      298719.2142857143
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.interpolate_distributed.tiny@t1": {
+   "what": {
+    "main": "interpolate_bspline_distributed, biquadratic 2^2 intervals, 2 ranks",
+    "branch": "interpolate_bspline_distributed, biquadratic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 389047.0,
+     "range_ns": 139095.54166666663,
+     "process_medians_ns": [
+      399110.5,
+      376368.25,
+      378515.9166666666,
+      371761.8333333334,
+      468474.6,
+      378983.5,
+      510857.375,
+      470745.25,
+      378952.25,
+      473429.625
+     ]
+    },
+    "branch": {
+     "statistic_ns": 77447.95969202898,
+     "range_ns": 21238.355769230766,
+     "process_medians_ns": [
+      73524.51923076923,
+      74224.92857142857,
+      92198.38095238095,
+      74770.66,
+      78573.5652173913,
+      76322.35416666666,
+      92396.35714285714,
+      87005.45,
+      75673.18,
+      94762.875
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.fit_distributed.tiny@t1": {
+   "what": {
+    "main": "fit_bspline_distributed (distributed values), biquadratic 2^2 intervals, 2 ranks",
+    "branch": "fit_bspline_distributed (distributed values), biquadratic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 232724.45,
+     "range_ns": 84719.0,
+     "process_medians_ns": [
+      229857.90000000002,
+      221483.7,
+      250154.84999999998,
+      219125.0,
+      270671.4285714286,
+      219549.2,
+      276568.0,
+      235591.0,
+      225578.11111111112,
+      303844.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 38151.11967178175,
+     "range_ns": 10924.00402504472,
+     "process_medians_ns": [
+      34786.019230769234,
+      35181.48148148148,
+      45710.023255813954,
+      34815.778846153844,
+      39376.641304347824,
+      36769.205882352944,
+      44615.666666666664,
+      43006.01190476191,
+      36925.598039215685,
+      45097.08139534884
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.l2_project_distributed.tiny@t1": {
+   "what": {
+    "main": "l2_project_bspline_distributed, biquadratic 2^2 intervals, 2 ranks",
+    "branch": "l2_project_bspline_distributed, biquadratic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1033448.0,
+     "range_ns": 269447.9166666666,
+     "process_medians_ns": [
+      1015052.0,
+      945776.8333333334,
+      1215224.75,
+      999245.8333333333,
+      1120067.5,
+      958432.0,
+      1165162.5,
+      1051844.0,
+      950809.0,
+      1196236.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 104877.5875,
+     "range_ns": 30562.037500000006,
+     "process_medians_ns": [
+      96231.025,
+      95703.92857142858,
+      121859.1875,
+      94882.9,
+      110031.5,
+      99723.675,
+      122348.58823529413,
+      112628.86666666667,
+      99123.9,
+      125444.9375
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_distributed.tiny@t1": {
+   "what": {
+    "main": "quasi_interpolate_bspline_distributed, bicubic 2^2 intervals, 2 ranks",
+    "branch": "quasi_interpolate_bspline_distributed, bicubic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1774616.125,
+     "range_ns": 611568.25,
+     "process_medians_ns": [
+      1683516.75,
+      1697940.75,
+      2244254.5,
+      1632686.25,
+      2003284.0,
+      1644501.5,
+      2012838.5,
+      1851291.5,
+      1661474.25,
+      2089245.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 84547.86363636363,
+     "range_ns": 32922.64,
+     "process_medians_ns": [
+      78468.36,
+      78813.25,
+      99484.475,
+      79314.92,
+      85283.97727272726,
+      81920.0,
+      103383.6,
+      99592.40909090909,
+      83811.75,
+      111391.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.create_distributed_space.medium@t1": {
+   "what": {
+    "main": "create_distributed_space, biquadratic 16^2 intervals, 2 ranks",
+    "branch": "create_distributed_space, biquadratic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1120965.0,
+     "range_ns": 310866.25,
+     "process_medians_ns": [
+      1071734.5,
+      1105035.0,
+      1136895.0,
+      1074217.25,
+      1270396.75,
+      1097605.75,
+      1350856.75,
+      1203607.0,
+      1099963.75,
+      1382600.75
+     ]
+    },
+    "branch": {
+     "statistic_ns": 328348.4345238095,
+     "range_ns": 81955.75,
+     "process_medians_ns": [
+      318318.4285714286,
+      319036.5,
+      399235.75,
+      317280.0,
+      330300.0833333334,
+      320657.0,
+      386376.0833333334,
+      395987.5,
+      326396.7857142857,
+      382659.3333333334
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.interpolate_distributed.medium@t1": {
+   "what": {
+    "main": "interpolate_bspline_distributed, biquadratic 16^2 intervals, 2 ranks",
+    "branch": "interpolate_bspline_distributed, biquadratic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 634082.1875,
+     "range_ns": 249781.91666666674,
+     "process_medians_ns": [
+      568599.75,
+      577875.25,
+      716383.625,
+      556304.75,
+      694348.1666666667,
+      621014.75,
+      794746.3333333333,
+      647149.625,
+      571039.5,
+      806086.6666666667
+     ]
+    },
+    "branch": {
+     "statistic_ns": 99484.77976190476,
+     "range_ns": 27747.522727272735,
+     "process_medians_ns": [
+      91891.30952380953,
+      104369.91666666667,
+      116466.4705882353,
+      90664.97727272726,
+      93901.54761904762,
+      92769.47727272726,
+      114644.94117647059,
+      118412.5,
+      94599.64285714287,
+      115271.27777777778
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.fit_distributed.medium@t1": {
+   "what": {
+    "main": "fit_bspline_distributed (distributed values), biquadratic 16^2 intervals, 2 ranks",
+    "branch": "fit_bspline_distributed (distributed values), biquadratic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 296157.46875,
+     "range_ns": 123385.54999999999,
+     "process_medians_ns": [
+      284589.0,
+      273721.75,
+      290115.1875,
+      279092.3125,
+      335671.0833333334,
+      311722.9285714286,
+      394241.6666666667,
+      302199.75,
+      282824.4375,
+      397107.3
+     ]
+    },
+    "branch": {
+     "statistic_ns": 46698.29136904762,
+     "range_ns": 14905.470754052149,
+     "process_medians_ns": [
+      43324.69047619047,
+      45806.828571428574,
+      57072.80882352941,
+      43271.95348837209,
+      47368.7375,
+      45868.52380952381,
+      56237.58333333333,
+      56209.20588235294,
+      46027.84523809524,
+      58177.42424242424
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.l2_project_distributed.medium@t1": {
+   "what": {
+    "main": "l2_project_bspline_distributed, biquadratic 16^2 intervals, 2 ranks",
+    "branch": "l2_project_bspline_distributed, biquadratic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1362867.0,
+     "range_ns": 557891.75,
+     "process_medians_ns": [
+      1245989.25,
+      1260213.5,
+      1212098.5,
+      1345239.0,
+      1522083.75,
+      1389140.25,
+      1769990.25,
+      1380495.0,
+      1287131.75,
+      1757811.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 294905.46875,
+     "range_ns": 137168.24285714282,
+     "process_medians_ns": [
+      290450.2142857143,
+      279891.85714285716,
+      417060.1,
+      287503.2857142857,
+      284178.7142857143,
+      294699.75,
+      410757.7,
+      400554.1,
+      295111.1875,
+      408777.6
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_distributed.medium@t1": {
+   "what": {
+    "main": "quasi_interpolate_bspline_distributed, bicubic 16^2 intervals, 2 ranks",
+    "branch": "quasi_interpolate_bspline_distributed, bicubic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 11194966.5,
+     "range_ns": 18369695.0,
+     "process_medians_ns": [
+      10619390.0,
+      11017027.5,
+      11388758.5,
+      10924713.5,
+      11926341.0,
+      11300860.0,
+      13037730.5,
+      11089073.0,
+      10931008.5,
+      28989085.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 320957.4107142857,
+     "range_ns": 104184.75,
+     "process_medians_ns": [
+      311287.5833333334,
+      305334.0,
+      409518.75,
+      311149.5,
+      318585.0714285714,
+      323329.75,
+      387396.1666666666,
+      396199.0,
+      317072.2142857143,
+      405158.3333333333
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.create_distributed_space.large@t1": {
+   "what": {
+    "main": "create_distributed_space, biquadratic 64^2 intervals, 2 ranks",
+    "branch": "create_distributed_space, biquadratic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 3404426.25,
+     "range_ns": 855885.0,
+     "process_medians_ns": [
+      3531855.5,
+      3285967.0,
+      3292219.5,
+      3279177.5,
+      3712779.5,
+      3388086.5,
+      4040577.0,
+      3298921.5,
+      3420766.0,
+      4135062.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 1288278.125,
+     "range_ns": 403763.0,
+     "process_medians_ns": [
+      1258174.75,
+      1209050.0,
+      1566456.0,
+      1235375.0,
+      1270563.25,
+      1305993.0,
+      1524327.0,
+      1549071.25,
+      1257785.5,
+      1612813.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.interpolate_distributed.large@t1": {
+   "what": {
+    "main": "interpolate_bspline_distributed, biquadratic 64^2 intervals, 2 ranks",
+    "branch": "interpolate_bspline_distributed, biquadratic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1418934.5,
+     "range_ns": 400727.0,
+     "process_medians_ns": [
+      1508871.0,
+      1423549.75,
+      1397840.0,
+      1393023.0,
+      1657572.0,
+      1361376.5,
+      1710615.5,
+      1406990.0,
+      1414319.25,
+      1762103.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 314712.25,
+     "range_ns": 86959.35714285716,
+     "process_medians_ns": [
+      305512.9285714286,
+      302044.14285714284,
+      366256.0833333334,
+      304717.2142857143,
+      310421.5,
+      319003.0,
+      364483.8333333334,
+      371366.1666666667,
+      306208.5714285714,
+      389003.5
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.fit_distributed.large@t1": {
+   "what": {
+    "main": "fit_bspline_distributed (distributed values), biquadratic 64^2 intervals, 2 ranks",
+    "branch": "fit_bspline_distributed (distributed values), biquadratic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 616159.875,
+     "range_ns": 250601.125,
+     "process_medians_ns": [
+      615937.5,
+      616382.25,
+      602788.6666666666,
+      592464.875,
+      711576.8333333333,
+      615161.875,
+      814275.0,
+      623106.0,
+      605022.125,
+      843066.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 165874.8701923077,
+     "range_ns": 39308.40909090909,
+     "process_medians_ns": [
+      159935.0,
+      157221.18181818182,
+      193633.31818181818,
+      158073.96153846156,
+      161840.5,
+      162404.61538461538,
+      189446.5,
+      190336.63636363635,
+      169345.125,
+      196529.5909090909
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.l2_project_distributed.large@t1": {
+   "what": {
+    "main": "l2_project_bspline_distributed, biquadratic 64^2 intervals, 2 ranks",
+    "branch": "l2_project_bspline_distributed, biquadratic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 3257311.0,
+     "range_ns": 1112032.0,
+     "process_medians_ns": [
+      3210935.5,
+      3158617.0,
+      3285407.5,
+      3222595.5,
+      3185894.5,
+      3309437.5,
+      4097263.0,
+      3229214.5,
+      4057087.0,
+      4270649.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 3008827.75,
+     "range_ns": 771641.0,
+     "process_medians_ns": [
+      2916738.5,
+      2856455.0,
+      3532053.5,
+      2972134.0,
+      3033678.0,
+      2983977.5,
+      3370482.0,
+      3628096.0,
+      2942611.5,
+      3617944.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_distributed.large@t1": {
+   "what": {
+    "main": "quasi_interpolate_bspline_distributed, bicubic 64^2 intervals, 2 ranks",
+    "branch": "quasi_interpolate_bspline_distributed, bicubic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 90399772.25,
+     "range_ns": 106191737.0,
+     "process_medians_ns": [
+      89228607.0,
+      92646300.5,
+      89623329.0,
+      86493003.5,
+      97562307.0,
+      88828009.5,
+      107980092.0,
+      90614712.5,
+      90184832.0,
+      192684740.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 3037906.5,
+     "range_ns": 811508.0,
+     "process_medians_ns": [
+      2924829.0,
+      2917054.0,
+      3566654.5,
+      3024400.5,
+      3051412.5,
+      2976084.5,
+      3479826.5,
+      3540168.5,
+      2958672.0,
+      3728562.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_thb_distributed.tiny@t1": {
+   "what": {
+    "main": "quasi_interpolate_thb_spline_distributed, THB fixture 4^2 root, 2 ranks",
+    "branch": "quasi_interpolate_thb_spline_distributed, THB fixture 4^2 root, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 14385305.5,
+     "range_ns": 9344824.5,
+     "process_medians_ns": [
+      13816107.0,
+      13675091.0,
+      14155380.5,
+      15496751.5,
+      14594653.5,
+      14175957.5,
+      17748819.5,
+      13923100.5,
+      23019915.5,
+      18935591.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 189601.2409090909,
+     "range_ns": 59681.354166666686,
+     "process_medians_ns": [
+      179523.5833333333,
+      190280.8,
+      213042.86363636365,
+      182248.4090909091,
+      187382.45,
+      188921.68181818182,
+      228131.94444444444,
+      233289.77777777778,
+      184520.63636363635,
+      239204.9375
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_thb_distributed.medium@t1": {
+   "what": {
+    "main": "quasi_interpolate_thb_spline_distributed, THB fixture 16^2 root, 2 ranks",
+    "branch": "quasi_interpolate_thb_spline_distributed, THB fixture 16^2 root, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 174743770.0,
+     "range_ns": 68832577.0,
+     "process_medians_ns": [
+      162483709.5,
+      161932634.5,
+      170444997.5,
+      158690587.5,
+      179042542.5,
+      162512604.0,
+      207737041.5,
+      183499944.5,
+      188117804.0,
+      227523164.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 1593127.375,
+     "range_ns": 499449.0,
+     "process_medians_ns": [
+      1628576.75,
+      1473522.5,
+      1972971.5,
+      1545351.75,
+      1537081.25,
+      1550167.0,
+      1891820.5,
+      1850299.75,
+      1557678.0,
+      1867429.5
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_thb_distributed.large@t1": {
+   "what": {
+    "main": "quasi_interpolate_thb_spline_distributed, THB fixture 48^2 root, 2 ranks",
+    "branch": "quasi_interpolate_thb_spline_distributed, THB fixture 48^2 root, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1004161785.25,
+     "range_ns": 272683561.0,
+     "process_medians_ns": [
+      958186081.5,
+      1006994590.5,
+      1047220806.0,
+      1099600063.5,
+      997164699.5,
+      1001328980.0,
+      1230869642.5,
+      979043168.0,
+      1031954392.0,
+      973681840.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 9547312.25,
+     "range_ns": 3020046.5,
+     "process_medians_ns": [
+      9238041.0,
+      8945776.5,
+      11569782.5,
+      9220594.0,
+      9315770.5,
+      9548112.5,
+      11524790.0,
+      11476540.5,
+      9546512.0,
+      11965823.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.from_dolfinx.tiny@t1": {
+   "what": {
+    "main": "from_dolfinx, 1 cells, 2 ranks",
+    "branch": "from_dolfinx, 1 cells, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 56510.48529411764,
+     "range_ns": 8094.1267361111095,
+     "process_medians_ns": [
+      55020.625,
+      56181.07352941176,
+      61075.890625,
+      55183.171428571426,
+      54196.51388888889,
+      58147.5,
+      62290.640625,
+      57183.328571428574,
+      55473.45714285714,
+      56839.897058823524
+     ]
+    },
+    "branch": {
+     "statistic_ns": 11898.520547945205,
+     "range_ns": 3778.043333333333,
+     "process_medians_ns": [
+      11300.88888888889,
+      11101.823333333334,
+      14529.346491228069,
+      11457.49025974026,
+      11513.906040268455,
+      12204.15410958904,
+      14504.81081081081,
+      13941.120689655174,
+      11592.886986301372,
+      14879.866666666667
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.from_dolfinx.medium@t1": {
+   "what": {
+    "main": "from_dolfinx, 1000 cells, 2 ranks",
+    "branch": "from_dolfinx, 1000 cells, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 75947.89245014245,
+     "range_ns": 22209.579629629632,
+     "process_medians_ns": [
+      72681.37037037036,
+      76522.69230769231,
+      94890.95,
+      73588.11111111111,
+      74502.70370370371,
+      88524.44230769231,
+      92691.86363636363,
+      73209.5925925926,
+      78412.19230769231,
+      75373.09259259258
+     ]
+    },
+    "branch": {
+     "statistic_ns": 15955.747966072357,
+     "range_ns": 4826.219315245478,
+     "process_medians_ns": [
+      15619.99074074074,
+      15198.402777777777,
+      19039.233333333334,
+      15667.891509433963,
+      15897.51886792453,
+      16013.977064220184,
+      20024.622093023256,
+      19696.306818181816,
+      15768.577272727272,
+      19077.22891566265
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.from_dolfinx.large@t1": {
+   "what": {
+    "main": "from_dolfinx, 1000000 cells, 2 ranks",
+    "branch": "from_dolfinx, 1000000 cells, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 19271642.5,
+     "range_ns": 3637683.0,
+     "process_medians_ns": [
+      19141227.5,
+      19915454.5,
+      21970975.5,
+      19227448.5,
+      19109037.5,
+      20275402.0,
+      22376470.0,
+      18738787.0,
+      19315836.5,
+      19098028.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 17746708.75,
+     "range_ns": 3878359.0,
+     "process_medians_ns": [
+      17786181.0,
+      16563345.5,
+      20219888.5,
+      16935668.0,
+      17623793.0,
+      17707236.5,
+      20441704.5,
+      19933262.0,
+      16814318.0,
+      19805674.5
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.create_distributed_space.tiny@t4": {
+   "what": {
+    "main": "create_distributed_space, biquadratic 2^2 intervals, 2 ranks",
+    "branch": "create_distributed_space, biquadratic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1079648.125,
+     "range_ns": 352510.1666666666,
+     "process_medians_ns": [
+      1178095.75,
+      882674.3333333333,
+      1130789.25,
+      858138.1666666667,
+      1203533.0,
+      1104649.25,
+      1054647.0,
+      851022.8333333334,
+      868948.8333333333,
+      1175272.75
+     ]
+    },
+    "branch": {
+     "statistic_ns": 245481.70486111112,
+     "range_ns": 47233.15277777775,
+     "process_medians_ns": [
+      239103.3125,
+      245120.22222222222,
+      244242.4375,
+      238031.72222222225,
+      240568.1666666667,
+      260979.5,
+      285264.875,
+      248382.33333333334,
+      285180.5714285714,
+      245843.1875
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.interpolate_distributed.tiny@t4": {
+   "what": {
+    "main": "interpolate_bspline_distributed, biquadratic 2^2 intervals, 2 ranks",
+    "branch": "interpolate_bspline_distributed, biquadratic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 375541.1666666667,
+     "range_ns": 116135.04166666663,
+     "process_medians_ns": [
+      375471.5833333334,
+      376431.6666666666,
+      480708.625,
+      369763.3333333334,
+      373424.4166666666,
+      460820.4,
+      452930.0,
+      364573.5833333334,
+      369745.5833333333,
+      375610.75
+     ]
+    },
+    "branch": {
+     "statistic_ns": 75997.4131054131,
+     "range_ns": 16639.333333333343,
+     "process_medians_ns": [
+      72608.0,
+      75841.80769230769,
+      76164.98076923078,
+      73649.80769230769,
+      74555.3,
+      86941.0,
+      89247.33333333334,
+      76153.01851851851,
+      89026.77272727274,
+      73981.09259259258
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.fit_distributed.tiny@t4": {
+   "what": {
+    "main": "fit_bspline_distributed (distributed values), biquadratic 2^2 intervals, 2 ranks",
+    "branch": "fit_bspline_distributed (distributed values), biquadratic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 219735.8361111111,
+     "range_ns": 68917.5875,
+     "process_medians_ns": [
+      219373.45,
+      220098.22222222222,
+      279769.9375,
+      216953.88888888888,
+      231247.09999999998,
+      276965.125,
+      269412.8125,
+      210852.35,
+      217982.2,
+      218602.95
+     ]
+    },
+    "branch": {
+     "statistic_ns": 35480.964935064934,
+     "range_ns": 8362.374776386401,
+     "process_medians_ns": [
+      34071.346153846156,
+      35575.857142857145,
+      37435.84375,
+      35150.31730769231,
+      35001.38461538461,
+      40380.607142857145,
+      42221.82291666667,
+      35386.07272727272,
+      42433.72093023256,
+      35369.60784313726
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.l2_project_distributed.tiny@t4": {
+   "what": {
+    "main": "l2_project_bspline_distributed, biquadratic 2^2 intervals, 2 ranks",
+    "branch": "l2_project_bspline_distributed, biquadratic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 951541.5,
+     "range_ns": 284975.8333333334,
+     "process_medians_ns": [
+      950205.6666666666,
+      968798.0,
+      1223634.5,
+      952659.8333333333,
+      940703.5,
+      1205287.75,
+      1172115.0,
+      938658.6666666666,
+      950423.1666666667,
+      944721.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 99851.35681114551,
+     "range_ns": 31286.749122807014,
+     "process_medians_ns": [
+      97320.18421052632,
+      98794.68421052632,
+      104682.84210526316,
+      97601.025,
+      98723.31578947368,
+      128606.93333333333,
+      115548.53846153847,
+      100908.0294117647,
+      115651.94117647059,
+      97434.75
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_distributed.tiny@t4": {
+   "what": {
+    "main": "quasi_interpolate_bspline_distributed, bicubic 2^2 intervals, 2 ranks",
+    "branch": "quasi_interpolate_bspline_distributed, bicubic 2^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1662596.5,
+     "range_ns": 552558.0,
+     "process_medians_ns": [
+      1650742.5,
+      1672076.75,
+      2153423.5,
+      1640309.0,
+      1653116.25,
+      2093815.0,
+      2099051.0,
+      1600865.5,
+      1627497.5,
+      1703746.25
+     ]
+    },
+    "branch": {
+     "statistic_ns": 81987.05857142857,
+     "range_ns": 16033.652631578952,
+     "process_medians_ns": [
+      78222.4,
+      81782.76000000001,
+      84773.30434782608,
+      78572.98000000001,
+      79633.16,
+      83807.25,
+      94256.05263157895,
+      82191.35714285713,
+      93049.45,
+      80507.91666666666
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.create_distributed_space.medium@t4": {
+   "what": {
+    "main": "create_distributed_space, biquadratic 16^2 intervals, 2 ranks",
+    "branch": "create_distributed_space, biquadratic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1111162.0,
+     "range_ns": 339612.25,
+     "process_medians_ns": [
+      1125577.0,
+      1104209.25,
+      1395295.25,
+      1069999.75,
+      1118114.75,
+      1364440.5,
+      1344088.75,
+      1055683.0,
+      1080790.5,
+      1075977.25
+     ]
+    },
+    "branch": {
+     "statistic_ns": 325668.5535714286,
+     "range_ns": 85908.64285714284,
+     "process_medians_ns": [
+      315662.2142857143,
+      325479.75,
+      322261.4285714286,
+      322570.5833333334,
+      319495.7857142857,
+      325857.35714285716,
+      372278.75,
+      328240.75,
+      376682.1666666666,
+      401570.85714285716
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.interpolate_distributed.medium@t4": {
+   "what": {
+    "main": "interpolate_bspline_distributed, biquadratic 16^2 intervals, 2 ranks",
+    "branch": "interpolate_bspline_distributed, biquadratic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 575998.8958333333,
+     "range_ns": 273766.9166666666,
+     "process_medians_ns": [
+      561168.75,
+      578071.1666666666,
+      811354.1666666667,
+      573926.625,
+      591667.0,
+      804782.3333333333,
+      813994.1666666666,
+      540227.25,
+      555632.625,
+      566356.75
+     ]
+    },
+    "branch": {
+     "statistic_ns": 94368.66666666667,
+     "range_ns": 27574.6974789916,
+     "process_medians_ns": [
+      89251.71428571429,
+      93183.42857142858,
+      95553.90476190476,
+      92327.66666666667,
+      92561.02272727272,
+      98710.525,
+      114360.46875,
+      92716.88095238095,
+      106336.44117647059,
+      116826.41176470589
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.fit_distributed.medium@t4": {
+   "what": {
+    "main": "fit_bspline_distributed (distributed values), biquadratic 16^2 intervals, 2 ranks",
+    "branch": "fit_bspline_distributed (distributed values), biquadratic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 287680.0357142857,
+     "range_ns": 117850.625,
+     "process_medians_ns": [
+      280469.6875,
+      290171.9285714285,
+      394136.5,
+      289722.2857142857,
+      285637.7857142857,
+      394122.5833333334,
+      386524.6666666666,
+      278454.375,
+      276285.875,
+      279878.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 47420.11584302326,
+     "range_ns": 13957.052611367122,
+     "process_medians_ns": [
+      42927.01190476191,
+      45499.74418604651,
+      49340.4875,
+      43950.19047619047,
+      44476.14102564103,
+      52895.270270270266,
+      54094.390625,
+      45384.928571428565,
+      52389.22857142857,
+      56884.06451612903
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.l2_project_distributed.medium@t4": {
+   "what": {
+    "main": "l2_project_bspline_distributed, biquadratic 16^2 intervals, 2 ranks",
+    "branch": "l2_project_bspline_distributed, biquadratic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1265963.25,
+     "range_ns": 607190.75,
+     "process_medians_ns": [
+      1263657.75,
+      1279714.75,
+      1791078.5,
+      1238528.75,
+      1192291.25,
+      1799482.0,
+      1748138.25,
+      1201257.75,
+      1268268.75,
+      1255535.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 311541.57857142854,
+     "range_ns": 101942.02083333337,
+     "process_medians_ns": [
+      280186.75,
+      293241.0714285714,
+      331368.85714285716,
+      291653.8125,
+      278141.0625,
+      328636.3,
+      378766.4,
+      338417.125,
+      380083.0833333334,
+      294446.85714285716
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_distributed.medium@t4": {
+   "what": {
+    "main": "quasi_interpolate_bspline_distributed, bicubic 16^2 intervals, 2 ranks",
+    "branch": "quasi_interpolate_bspline_distributed, bicubic 16^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 10577322.75,
+     "range_ns": 3690820.5,
+     "process_medians_ns": [
+      10714971.5,
+      10958023.5,
+      13857181.5,
+      10374615.0,
+      10331859.0,
+      13311792.5,
+      13667271.5,
+      10166361.0,
+      10314507.0,
+      10439674.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 316743.10714285716,
+     "range_ns": 67293.369047619,
+     "process_medians_ns": [
+      315251.4166666667,
+      317854.28571428574,
+      324004.0,
+      315631.9285714286,
+      315630.19999999995,
+      340152.75,
+      368293.9166666666,
+      315279.2142857143,
+      382372.0833333333,
+      315078.7142857143
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.create_distributed_space.large@t4": {
+   "what": {
+    "main": "create_distributed_space, biquadratic 64^2 intervals, 2 ranks",
+    "branch": "create_distributed_space, biquadratic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 3265641.25,
+     "range_ns": 1057268.0,
+     "process_medians_ns": [
+      3458346.5,
+      3270952.5,
+      4213219.5,
+      3232601.5,
+      3208664.0,
+      4037304.0,
+      3967776.5,
+      3155951.5,
+      3220831.0,
+      3260330.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 1301669.75,
+     "range_ns": 238558.0,
+     "process_medians_ns": [
+      1251396.25,
+      1312290.5,
+      1299770.75,
+      1269773.75,
+      1245483.75,
+      1303568.75,
+      1461441.5,
+      1326412.25,
+      1484041.75,
+      1272596.25
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.interpolate_distributed.large@t4": {
+   "what": {
+    "main": "interpolate_bspline_distributed, biquadratic 64^2 intervals, 2 ranks",
+    "branch": "interpolate_bspline_distributed, biquadratic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1379655.25,
+     "range_ns": 458448.5,
+     "process_medians_ns": [
+      1422529.0,
+      1387312.5,
+      1757801.75,
+      1347684.25,
+      1338741.25,
+      1738364.25,
+      1774747.5,
+      1316299.0,
+      1341211.0,
+      1371998.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 315481.625,
+     "range_ns": 61321.761904761894,
+     "process_medians_ns": [
+      304331.0714285715,
+      308622.2142857143,
+      320150.25,
+      309281.5714285715,
+      310813.0,
+      327387.0833333333,
+      365652.8333333334,
+      321296.75,
+      359143.75,
+      310349.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.fit_distributed.large@t4": {
+   "what": {
+    "main": "fit_bspline_distributed (distributed values), biquadratic 64^2 intervals, 2 ranks",
+    "branch": "fit_bspline_distributed (distributed values), biquadratic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 602570.4375,
+     "range_ns": 269993.20833333326,
+     "process_medians_ns": [
+      601065.125,
+      607422.375,
+      845014.8333333333,
+      585873.25,
+      575021.625,
+      834842.8333333334,
+      806277.8333333333,
+      584217.0,
+      591115.25,
+      604075.75
+     ]
+    },
+    "branch": {
+     "statistic_ns": 163306.41856060608,
+     "range_ns": 35335.93706293707,
+     "process_medians_ns": [
+      157608.65384615384,
+      162929.2916666667,
+      162566.31818181818,
+      163683.54545454547,
+      162742.76923076922,
+      175521.4166666667,
+      187124.9,
+      164194.31818181818,
+      192944.5909090909,
+      161855.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.l2_project_distributed.large@t4": {
+   "what": {
+    "main": "l2_project_bspline_distributed, biquadratic 64^2 intervals, 2 ranks",
+    "branch": "l2_project_bspline_distributed, biquadratic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 3042413.0,
+     "range_ns": 1316777.5,
+     "process_medians_ns": [
+      2990951.0,
+      3049277.5,
+      4217586.5,
+      3002877.0,
+      2900809.0,
+      4205087.5,
+      4190534.5,
+      3007295.0,
+      3035548.5,
+      3056898.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 2982458.5,
+     "range_ns": 589039.0,
+     "process_medians_ns": [
+      2905077.0,
+      3041921.5,
+      2803204.0,
+      2922749.5,
+      3001834.0,
+      2972826.5,
+      3392243.0,
+      2992090.5,
+      3281937.5,
+      2969436.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_distributed.large@t4": {
+   "what": {
+    "main": "quasi_interpolate_bspline_distributed, bicubic 64^2 intervals, 2 ranks",
+    "branch": "quasi_interpolate_bspline_distributed, bicubic 64^2 intervals, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 88203772.5,
+     "range_ns": 33539251.5,
+     "process_medians_ns": [
+      89304922.0,
+      90392238.5,
+      118373166.0,
+      87015874.0,
+      87102623.0,
+      112836053.5,
+      112881924.0,
+      84833914.5,
+      84951659.0,
+      85956806.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 3008693.25,
+     "range_ns": 438793.5,
+     "process_medians_ns": [
+      2950028.0,
+      3004675.5,
+      2999127.0,
+      3099539.5,
+      2942581.5,
+      3012711.0,
+      3381375.0,
+      3025867.5,
+      3208209.0,
+      2976939.0
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_thb_distributed.tiny@t4": {
+   "what": {
+    "main": "quasi_interpolate_thb_spline_distributed, THB fixture 4^2 root, 2 ranks",
+    "branch": "quasi_interpolate_thb_spline_distributed, THB fixture 4^2 root, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 13727613.75,
+     "range_ns": 5451857.5,
+     "process_medians_ns": [
+      14287078.0,
+      13785998.0,
+      18824692.0,
+      13669229.5,
+      13436721.0,
+      18167620.5,
+      17186048.0,
+      13372834.5,
+      13535173.0,
+      13410925.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 186466.05909090908,
+     "range_ns": 44249.28787878784,
+     "process_medians_ns": [
+      182432.13636363635,
+      186844.8,
+      188036.18181818182,
+      179062.04545454547,
+      184560.2727272727,
+      186087.31818181818,
+      223311.3333333333,
+      187636.27272727274,
+      191431.45,
+      183176.04545454544
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_thb_distributed.medium@t4": {
+   "what": {
+    "main": "quasi_interpolate_thb_spline_distributed, THB fixture 16^2 root, 2 ranks",
+    "branch": "quasi_interpolate_thb_spline_distributed, THB fixture 16^2 root, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 165619406.5,
+     "range_ns": 57962364.5,
+     "process_medians_ns": [
+      163402296.0,
+      167581498.5,
+      217532550.0,
+      163657314.5,
+      171053141.0,
+      203217796.0,
+      204487870.0,
+      160601863.5,
+      159570185.5,
+      162814016.5
+     ]
+    },
+    "branch": {
+     "statistic_ns": 1610064.625,
+     "range_ns": 327708.5,
+     "process_medians_ns": [
+      1633946.25,
+      1609221.75,
+      1601489.75,
+      1588580.25,
+      1573180.75,
+      1610907.5,
+      1892994.25,
+      1646866.0,
+      1900889.25,
+      1589082.75
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.quasi_interpolate_thb_distributed.large@t4": {
+   "what": {
+    "main": "quasi_interpolate_thb_spline_distributed, THB fixture 48^2 root, 2 ranks",
+    "branch": "quasi_interpolate_thb_spline_distributed, THB fixture 48^2 root, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 1030434655.5,
+     "range_ns": 304453568.5,
+     "process_medians_ns": [
+      968172537.0,
+      1019973822.0,
+      1052937717.5,
+      1081263200.0,
+      1040895489.0,
+      1272626105.5,
+      1221623058.0,
+      988197801.5,
+      996584084.0,
+      989246704.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 9716726.5,
+     "range_ns": 2841061.0,
+     "process_medians_ns": [
+      9609528.0,
+      9737028.0,
+      9452507.5,
+      9000073.5,
+      9840851.0,
+      10602590.0,
+      11407261.5,
+      9696425.0,
+      11841134.5,
+      9517626.5
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.from_dolfinx.tiny@t4": {
+   "what": {
+    "main": "from_dolfinx, 1 cells, 2 ranks",
+    "branch": "from_dolfinx, 1 cells, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 57132.94607843137,
+     "range_ns": 18871.846031746034,
+     "process_medians_ns": [
+      56553.55555555556,
+      57736.36111111111,
+      57166.08333333333,
+      69667.62903225806,
+      53973.04285714286,
+      68818.51851851851,
+      72844.88888888889,
+      56514.45588235294,
+      57099.80882352941,
+      54920.92424242424
+     ]
+    },
+    "branch": {
+     "statistic_ns": 11721.663851351352,
+     "range_ns": 3389.0261264449164,
+     "process_medians_ns": [
+      11558.826666666668,
+      11626.375,
+      11299.35761589404,
+      11118.853503184713,
+      12157.276223776224,
+      11454.216216216217,
+      14507.87962962963,
+      11863.152597402597,
+      14025.861344537816,
+      11816.952702702703
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.from_dolfinx.medium@t4": {
+   "what": {
+    "main": "from_dolfinx, 1000 cells, 2 ranks",
+    "branch": "from_dolfinx, 1000 cells, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 74870.45999999999,
+     "range_ns": 23264.693518518514,
+     "process_medians_ns": [
+      73689.10714285714,
+      75185.92,
+      73932.51785714286,
+      96644.675,
+      74555.0,
+      95121.84090909091,
+      96084.30434782608,
+      74260.91071428571,
+      76661.75,
+      73379.98148148149
+     ]
+    },
+    "branch": {
+     "statistic_ns": 16093.003088803089,
+     "range_ns": 4120.612394274558,
+     "process_medians_ns": [
+      16536.545918367345,
+      15939.471698113208,
+      15829.65243902439,
+      15664.646226415094,
+      16003.074074074073,
+      16928.270114942527,
+      19785.258620689652,
+      16119.391891891892,
+      18899.89880952381,
+      16066.614285714286
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S8.from_dolfinx.large@t4": {
+   "what": {
+    "main": "from_dolfinx, 1000000 cells, 2 ranks",
+    "branch": "from_dolfinx, 1000000 cells, 2 ranks"
+   },
+   "sides": {
+    "main": {
+     "statistic_ns": 19632911.25,
+     "range_ns": 4070836.0,
+     "process_medians_ns": [
+      18729043.0,
+      19508231.0,
+      19583915.5,
+      22140422.0,
+      19332349.0,
+      22799879.0,
+      22715381.5,
+      18952516.0,
+      20235272.5,
+      19681907.0
+     ]
+    },
+    "branch": {
+     "statistic_ns": 18052078.75,
+     "range_ns": 2552588.5,
+     "process_medians_ns": [
+      17746801.5,
+      18357356.0,
+      17448985.5,
+      18361671.5,
+      17370584.0,
+      18632913.5,
+      19433071.5,
+      17502826.5,
+      19394071.5,
+      16880483.0
+     ],
+     "flagged": false
+    }
+   }
+  }
+ }
+}
