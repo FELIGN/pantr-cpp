@@ -53,9 +53,9 @@
 //     form for general knots and none was derived: it is admitted as 2, a heuristic, for the
 //     meshes used here (the knot spacings of every case below differ by factors of at most 4,
 //     and the product degrees are at most 6). One pass is `K -> 2 K + c` with
-//     `c = 2 (6 r + 1) + 1`. A multi-direction product passes every direction when any needs it,
-//     a converted direction passes once more, and the conversion of the operands to open form
-//     repeats stage 1.
+//     `c = 2 (6 r + 1) + 1`. A multi-direction product passes each direction that needs it, at
+//     most every direction, a converted direction passes once more, and the conversion of the
+//     operands to open form repeats stage 1.
 // The derived `K` is under the conservative tier of `pantr::tolerance` (`4096 eps(T) = 8192 u`)
 // for every case below. `derivative_bounds` adds the tier itself for the degree-keeping
 // derivatives, the bound the derivative tests assert for that quantity.
@@ -265,7 +265,7 @@ enum class Route : std::uint8_t {
 /// stages 1 and 2, then one pass of stage 3 per least-squares change of representation,
 /// `K -> 2 K + c` with `c = 12 r + 3` (`(6 r + 1)` roundings of a refinement-matrix entry times the
 /// admitted basis-condition constant 2, plus the final rounding to `T`; `r` the largest product
-/// degree). A multi-direction product projects every direction when any needs it (`dim` passes);
+/// degree). A multi-direction product projects each direction that needs it (at most `dim` passes);
 /// a converted direction costs one more, and its operands' conversion to open form doubles the
 /// refinement count of stage 1.
 double product_units(const std::vector<std::size_t>& p, const std::vector<std::size_t>& q,
@@ -533,7 +533,7 @@ const std::vector<CaseN>& surface_cases() {
 TEST_CASE_TEMPLATE("product: exact-rational values, two directions", T, double, float) {
   // Oracle: exact-rational evaluation of f, g and h on a tensor grid of exact points. The
   // multi-direction path of `multiply` is its own code (the tensor-product Bernstein formula, a
-  // projection in every direction when any needs it).
+  // projection in each direction that needs it).
   for (const CaseN& c : surface_cases()) {
     for (const Kind kind : kKinds) {
       CAPTURE(c.name);

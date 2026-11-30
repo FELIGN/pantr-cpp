@@ -1418,6 +1418,13 @@
   coefficient for its first element and shifted every later element by one, an error of order 1
   with no exception. It now starts each element after the leading functions of empty support, in
   every direction, rational or not.
+- **`Bspline.multiply` of two or more directions, one of them of degree 0 in both operands with a
+  repeated knot** (#76), returns `f g` and, rational, the product's weights. When another
+  direction needed the projection onto the product's minimal knots, every direction was projected,
+  and in the degree-0 one the refinement matrix gives the function of empty support over the
+  repeat the row of its live neighbour, so the least squares halved that neighbour's coefficient:
+  values off by order 1, or, rational, right values with wrong weights. Only the directions whose
+  minimal knots differ from their Bézier knots are now projected; the others were an identity.
 - **`Bspline.slice` and `Bspline.boundary` at the end of a domain only a few ulps wider than the
   space's tolerance** (a space built with `snap_knots=False`) return the curve's value at the end.
   The end was tested as `value <= start + tol`, and the rounded `start + tol` could reach the end,

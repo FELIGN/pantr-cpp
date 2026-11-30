@@ -30,10 +30,11 @@
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the
 /// system has certified full column rank). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept. Two departures from
+/// before a boundary conversion (`convert_product_boundary`); both are kept. Three departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
-/// of any direction), and a control point of the Bézier form no element writes is zero (it was
-/// left as `numpy.empty` left it).
+/// of any direction), a control point of the Bézier form no element writes is zero (it was left as
+/// `numpy.empty` left it), and only the directions whose minimal knots differ from their Bézier
+/// knots are projected (see `multiply_open_nonrational`).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -494,9 +495,12 @@ void copy_box(const T* src, std::span<const std::size_t> src_shape,
 /// Multiply two non-rational B-splines that are open in every direction, on the minimal product
 /// knot vectors.
 ///
-/// The Bézier-form product is projected onto the minimal knot vectors in **every** direction when
-/// any direction needs it (an exact change of representation by least squares, the minimal knot
-/// vector being a subsequence of the Bézier one), as the Python did.
+/// The Bézier-form product is projected onto the minimal knot vectors (an exact change of
+/// representation by least squares, the minimal knot vector being a subsequence of the Bézier
+/// one) in each direction where the two differ. The Python projected every direction when any
+/// needed it; where they are equal the projection is the identity, except at degree 0 with a
+/// repeated knot, whose refinement matrix gives the function of empty support its live
+/// neighbour's row, so that the least squares halved the neighbour's coefficient.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
@@ -668,7 +672,7 @@ template <StorageFloat T>
     return h_full;
   }
   return map_directions<T>(
-      h_full, [](std::size_t /*d*/) { return true; },
+      h_full, [&knots_opt, &knots_full](std::size_t d) { return knots_opt[d] != knots_full[d]; },
       [&](std::size_t d, const BsplineSpace1D<T>& /*space*/,
           mdview<const T, 2> flat) -> std::pair<BsplineSpace1D<T>, NdArray<T>> {
         using Mat = linalg::RowMatrix<T>;
