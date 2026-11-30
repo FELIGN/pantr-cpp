@@ -321,7 +321,9 @@ jobs:
       # every package-search shortcut off; the header tests compile each core header with a
       # poisoned mpi.h first on the include path; the METIS provider (PANTR_WITH_METIS, off by
       # default) is built and its tests run here, in the build tree, against the distribution's
-      # METIS (the consumer project does not ask for the metis component); and the C++ MPI tests
+      # METIS, and the consumer project asks for the metis component from the installed prefix and
+      # partitions a graph through it (the cpp job, without METIS, checks that the same request
+      # fails); and the C++ MPI tests
       # (mpi.communicator_np2 and _np3) run under this runner's mpiexec, beside the fake-communicator
       # suites.
       - name: Configure, build and run the install, header and METIS tests
