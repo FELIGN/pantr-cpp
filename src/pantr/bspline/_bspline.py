@@ -1295,6 +1295,12 @@ class Bspline:
             ValueError: If the operands have different dtypes.
             ValueError: If the operands have different ranks.
             ValueError: If the operands have different parametric domains.
+            ValueError: If knots of the two operands, distinct breakpoints of the
+                product, chain within the tolerance into one class of more than
+                ``degree + 1`` knots of the product's space, which refuses it,
+                naming the knot. A breakpoint that itself repeats past
+                ``degree + 1`` (a repeated knot of a degree-0 operand) instead loses
+                its extra copies, with their identically zero basis functions.
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
 

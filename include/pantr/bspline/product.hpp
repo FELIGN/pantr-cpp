@@ -539,8 +539,7 @@ template <StorageFloat T>
   }
   // Zero-initialized: a breakpoint class above `deg_h + 1` puts a gap between two elements that
   // no element writes. At degree 0, where a space does not limit a repeat, a product of operands
-  // with a double knot has one; at positive degree the space built from the result refuses such
-  // a class.
+  // with a double knot keeps it; at positive degree its rows are dropped below.
   NdArray<T> ctrl_h(shape_h);
   std::vector<std::size_t> pf(dim + 1, cp);
   std::vector<std::size_t> pg(dim + 1, cp);
@@ -599,6 +598,37 @@ template <StorageFloat T>
     knots_opt[d] =
         clamped_product_knots<T>(a, b, meshes[d].breakpoints, meshes[d].product, deg_h[d]);
     project = project || meshes[d].product != bez_h[d];
+  }
+  // A degree-0 operand may repeat a knot, which a space of degree 0 accepts, so a breakpoint can
+  // repeat `m > deg_h + 1` times (`m_f + q`), which the product's space refuses. The functions
+  // over the extra copies have all their knots at that one breakpoint, so they are identically
+  // zero, and their rows are those between two elements, which no element writes and `ctrl_h`
+  // holds as zero; they are dropped with their copies, as `derivative` drops its own
+  // (`excess_copies`). The minimal vector repeats such a breakpoint as often
+  // (`bezier_multiplicities` only raises a multiplicity to `deg_h`), so it loses the same copies.
+  // Runs are counted at the breakpoints, not at a tolerance: breakpoints that only chain within the
+  // space's tolerance are not one, and the space refuses them.
+  for (std::size_t d = 0; d < dim; ++d) {
+    const auto with_ends = [&](const std::vector<std::int64_t>& interior) {
+      std::vector<std::int64_t> out{deg_h[d] + 1};
+      out.insert(out.end(), interior.begin(), interior.end());
+      out.push_back(deg_h[d] + 1);
+      return out;
+    };
+    const int r = static_cast<int>(deg_h[d]);
+    const ExcessCopies drop = excess_copies(with_ends(bez_h[d]), r, knots_full[d].size());
+    if (!drop.any) {
+      continue;
+    }
+    knots_full[d] = kept_knots<T>(knots_full[d], drop.keep_knot);
+    knots_opt[d] = kept_knots<T>(
+        knots_opt[d],
+        excess_copies(with_ends(meshes[d].product), r, knots_opt[d].size()).keep_knot);
+    const NdArray<T> flat = bezier::detail::flatten_along_axis<T>(ctrl_h.flat(), ctrl_h.shape(), d);
+    const NdArray<T> kept = kept_rows<T>(
+        mdview<const T, 2>(flat.data(), flat.shape()[0], flat.shape()[1]), drop.keep_row);
+    ctrl_h = bezier::detail::unflatten_along_axis<T>(
+        mdview<const T, 2>(kept.data(), kept.shape()[0], kept.shape()[1]), ctrl_h.shape(), d);
   }
   std::vector<BsplineSpace1D<T>> full_spaces;
   for (std::size_t d = 0; d < dim; ++d) {
@@ -694,7 +724,12 @@ template <StorageFloat T>
 ///     value_error: The operands differ in parametric dimension or in rank, or their parametric
 ///         domains differ in some direction by more than the larger tolerance of their open forms
 ///         in that direction. The messages are the previous release's (its one-direction and
-///         multi-direction paths worded them differently).
+///         multi-direction paths worded them differently). Or knots of the two operands, distinct
+///         breakpoints of the product, lie within the tolerance of each other in a chain the
+///         product's space groups into one class of more than `degree + 1` knots; the space refuses
+///         it, naming the knot (a breakpoint that itself repeats past `degree + 1`, from a degree-0
+///         operand's repeated knot, instead loses its extra copies with their identically zero
+///         functions).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> multiply(const Bspline<T>& f, const Bspline<T>& g) {
   using detail::ProductBoundary;

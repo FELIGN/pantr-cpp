@@ -109,7 +109,14 @@
   holding such a class no longer loads. For a spline of degree 2 or more with a knot
   repeated `degree + 1` times (a `C^-1` knot, or an end class beside an external knot),
   `Bspline.derivative` now drops one copy of it with its identically zero basis function, so
-  the derivative has one control point fewer; its values are unchanged.
+  the derivative has one control point fewer; its values are unchanged. In a space built with
+  `snap_knots=False`, a class whose knots chain over more than the tolerance can split once that
+  copy is dropped, leaving an interval of a few tolerances that the original did not
+  have. `Bspline.multiply` of a degree-0 spline with a repeated knot (degree 0 is not limited)
+  by one of positive degree likewise drops the copies past `degree + 1` of that knot in the
+  product, with their identically zero basis functions, so it has fewer control points; its
+  values are unchanged. Knots of the two operands that only chain within the tolerance into one
+  class of more than `degree + 1` knots of the product are refused, naming the knot.
 - **`Bspline.elevate_degree` refuses a direction that is not clamped** (a run of
   `degree + 1` equal knots at each end) unless it is periodic, which is converted to open
   form first. It used to fail on a coefficient count or return a different function.

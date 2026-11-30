@@ -111,10 +111,10 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
 /// over more than the tolerance can split into two classes once a middle copy is dropped, and the
 /// result then has an interval of a few tolerances inside it that the class did not have.
 ///
-/// The copies dropped are taken after a class's first one and before its last, so the vector's
-/// first and last knots, and with them its tolerance (`knot_tolerance`), stay what the space built
-/// from it computes; the classes are grouped at that tolerance, as the space groups them. Degree 0
-/// is not limited, as the space does not limit it.
+/// The copies are marked by `excess_copies`, after a class's first one and before its last, so the
+/// vector's first and last knots, and with them its tolerance (`knot_tolerance`), stay what the
+/// space built from it computes; the classes are grouped at that tolerance, as the space groups
+/// them. Degree 0 is not limited, as the space does not limit it.
 ///
 /// Args:
 ///     knots (std::span<const T>): The hodograph's knot vector.
@@ -130,47 +130,14 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> drop_excess_copies(std::span<const T> knots, int degree,
                                                  NdArray<T> ctrl) {
-  std::vector<T> out_knots(knots.begin(), knots.end());
-  if (degree == 0) {
-    return {std::move(out_knots), std::move(ctrl)};
-  }
   const KnotClasses<T> classes = classify_knots<T>(knots, degree, knot_tolerance<T>(knots)).classes;
-  const auto limit = static_cast<std::int64_t>(degree) + 1;
-  std::vector<bool> keep_knot(knots.size(), true);
-  std::vector<bool> keep_row(ctrl.shape()[0], true);
-  std::size_t start = 0;
-  bool any = false;
-  for (const std::int64_t m : classes.multiplicities) {
-    if (m > limit) {
-      const auto excess = static_cast<std::size_t>(m - limit);
-      for (std::size_t j = 0; j < excess; ++j) {
-        keep_knot[start + 1 + j] = false;
-        keep_row[start + j] = false;
-      }
-      any = true;
-    }
-    start += static_cast<std::size_t>(m);
+  const ExcessCopies drop = excess_copies(classes.multiplicities, degree, knots.size());
+  if (!drop.any) {
+    return {std::vector<T>(knots.begin(), knots.end()), std::move(ctrl)};
   }
-  if (!any) {
-    return {std::move(out_knots), std::move(ctrl)};
-  }
-  out_knots.clear();
-  for (std::size_t i = 0; i < knots.size(); ++i) {
-    if (keep_knot[i]) {
-      out_knots.push_back(knots[i]);
-    }
-  }
-  const std::size_t cols = ctrl.shape()[1];
-  const auto kept = static_cast<std::size_t>(std::count(keep_row.begin(), keep_row.end(), true));
-  NdArray<T> out_ctrl({kept, cols}, for_overwrite);
-  std::size_t r = 0;
-  for (std::size_t i = 0; i < keep_row.size(); ++i) {
-    if (keep_row[i]) {
-      std::copy(ctrl.data() + i * cols, ctrl.data() + (i + 1) * cols, out_ctrl.data() + r * cols);
-      ++r;
-    }
-  }
-  return {std::move(out_knots), std::move(out_ctrl)};
+  return {kept_knots<T>(knots, drop.keep_knot),
+          kept_rows<T>(mdview<const T, 2>(ctrl.data(), ctrl.shape()[0], ctrl.shape()[1]),
+                       drop.keep_row)};
 }
 
 }  // namespace detail
