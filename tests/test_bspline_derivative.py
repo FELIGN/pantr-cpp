@@ -1096,7 +1096,8 @@ class TestEdgeCases:
 
         Direction 1 is quadratic with the interior knot 0.5 three times (``p + 1``) and direction
         0 a plain quadratic. Differentiated along direction 1, the knot loses one copy and its
-        identically zero function, so the net loses one row along that axis alone, and the values
+        identically zero function, so along that axis alone the net loses that row beside the one
+        every derivative loses (6 rows become 4), and the values
         are those of ``evaluate_derivatives`` with orders ``[0, 1]``, which shares no code with
         the hodograph, at the file's tolerance.
         """
