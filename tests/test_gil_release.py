@@ -1,17 +1,20 @@
 """Long compiled calls release the GIL, so other Python threads run meanwhile; short ones keep it.
 
-Each long case runs one call large enough to take a visible time while a second thread wakes every
+Each long case runs one call long enough to take a visible time while a second thread wakes every
 millisecond and records when it ran. A call that holds the GIL blocks that thread for its whole
 duration; one that releases it leaves gaps of about the wake period. The assertion compares the
 largest gap with half the call's duration, a margin of an order of magnitude over the wake period
-on any machine where the call takes tens of milliseconds, so it does not depend on the machine's
-speed. The cases cover the Bezier operations that reach the thread pool, the reductions and fits
-that run exact or dense solves, the grids' serial passes over their cells, and the B-spline
-refinements, modifications and CAD constructions; each is sized above the work at which the binding
-releases the GIL (``gil_release_min_ops`` in ``bindings/src/arrays.hpp``), or builds a high-degree
-exact reduction operator the process table does not hold yet. ``l2_project_bspline`` releases it
-too but is absent: its sum-factorised solves are short beside sampling the user's function, so the
-call does not tell a held GIL from a released one.
+wherever the call takes tens of milliseconds. How long a call takes depends on the machine, by far
+more for one bound by memory, whose speed follows the cache, so no fixed input is long enough on
+every machine: each case builds its input at a scale, starts at one where the call is already
+above the work at which the binding releases the GIL (``gil_release_min_ops`` in
+``bindings/src/arrays.hpp``), or builds a high-degree exact reduction operator the process table
+does not hold yet, and is grown on the machine that runs it until the call is long enough to tell.
+The cases cover the Bezier operations that reach the thread pool, the reductions and fits that run
+exact or dense solves, the grids' serial passes over their cells, and the B-spline refinements,
+modifications and CAD constructions. ``l2_project_bspline`` releases it too but is absent: its
+sum-factorised solves are short beside sampling the user's function, so the call does not tell a
+held GIL from a released one.
 
 A short call keeps the GIL: releasing it while another thread is CPU-bound costs the caller about
 one switch interval before it gets the GIL back, which is far more than the call itself.
@@ -26,6 +29,7 @@ import os
 import sys
 import threading
 import time
+import tracemalloc
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -57,6 +61,25 @@ from pantr.quad import gauss_legendre_quadrature
 
 _WAKE_PERIOD = 0.001
 _MIN_DURATION = 0.02  # below this the gap and the wake period are not an order of magnitude apart
+# A long case is grown until one try lasts three times the floor: a heuristic margin, not derived,
+# so that the later tries, which a drop in the machine's load can make faster, stay above the floor.
+_TARGET_DURATION = 3 * _MIN_DURATION
+# Growth doubles the scale at most this often: a heuristic bound, not derived, on how much faster
+# than the machine the cases were sized on another may run them. It catches a case whose call does
+# not lengthen with its scale, and bounds what the memory cap below cannot see.
+_MAX_DOUBLINGS = 6
+# The memory tracemalloc sees, NumPy's buffers and Python's objects, that a case may reach while its
+# input is built and its call runs: a heuristic cap, not derived, small beside a CI runner's memory
+# with a worker per CPU each at it. It does not see the library's own allocations: its copy of a
+# B-spline's or a Bezier's net, of the order of the traced array it was built from, nor an output it
+# allocates, which for the grids' passes is most of the memory. Those grow with the scale too, so
+# the doubling cap bounds them at ``2**_MAX_DOUBLINGS`` times their size at scale 1.
+_MAX_TRACED_BYTES = 1 << 29
+
+type _Setup = Callable[[], Callable[[], object]]
+"""Builds a call's arguments, outside the timed call, and returns the call."""
+type _Sized = Callable[[int], _Setup]
+"""The setup of a case at a scale, which multiplies its work and its input about in proportion."""
 
 
 def _largest_gap(call: Callable[[], object]) -> tuple[float, float]:
@@ -95,36 +118,87 @@ def _rng() -> np.random.Generator:
     return np.random.default_rng(20261109)
 
 
-def _scattered_fit() -> object:
+def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float, float]]:
+    """Double a case's scale from 1 until a try lasts ``_TARGET_DURATION``; return the call and try.
+
+    Each scale's input is built and its call tried (``_largest_gap``) under ``tracemalloc``. Growing
+    cannot hide a held GIL: it only lengthens the block, which the returned try already shows.
+
+    Args:
+        name (str): The case, for the failure message.
+        sized (_Sized): The case.
+
+    Returns:
+        tuple[Callable[[], object], tuple[float, float]]: The call at the first scale long enough,
+        its arguments built, and that try's duration and largest gap.
+
+    Raises:
+        pytest.fail.Exception: With the scales tried, their durations and traced memory, if the
+            next doubling would pass ``_MAX_TRACED_BYTES`` or ``_MAX_DOUBLINGS`` are spent.
+    """
+    tried: list[str] = []
+    scale = 1
+    for _ in range(_MAX_DOUBLINGS + 1):
+        tracemalloc.start()
+        try:
+            call = sized(scale)()
+            duration, gap = _largest_gap(call)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        tried.append(f"scale {scale}: {duration:.4f} s, {peak / 2**20:.1f} MiB")
+        if duration >= _TARGET_DURATION:
+            return call, (duration, gap)
+        del call  # the next scale's input is not built beside this one
+        if 2 * peak > _MAX_TRACED_BYTES:  # the input grows about in proportion to the scale
+            pytest.fail(
+                f"{name}: doubling again would pass the memory cap of {_MAX_TRACED_BYTES} bytes "
+                f"short of {_TARGET_DURATION} s; tried {tried}"
+            )
+        scale *= 2
+    pytest.fail(
+        f"{name}: shorter than {_TARGET_DURATION} s after {_MAX_DOUBLINGS} doublings: {tried}"
+    )
+
+
+def _untimed(call: Callable[[int], object]) -> _Sized:
+    """A case whose call builds its own arguments, timed with them."""
+    return lambda scale: lambda: lambda: call(scale)
+
+
+def _wider(shape: tuple[int, ...], scale: int) -> tuple[int, ...]:
+    """``shape`` with its last extent, a net's coordinates, multiplied by ``scale``."""
+    return (*shape[:-1], shape[-1] * scale)
+
+
+def _scattered_fit(scale: int) -> object:
     space = create_uniform_space(2, [7, 7, 7])
-    pts = _rng().random((8000, 3))
-    return fit_bspline(np.ones(8000), pts, space)
+    pts = _rng().random((8000 * scale, 3))
+    return fit_bspline(np.ones(8000 * scale), pts, space)
 
 
-def _tensor_fit() -> object:
+def _tensor_fit(scale: int) -> object:
     space = create_uniform_space(3, [600, 600])
-    nodes = [np.linspace(0.0, 1.0, 1500), np.linspace(0.0, 1.0, 1500)]
-    return fit_bspline(_rng().random((1500, 1500)), nodes, space)
+    nodes = [np.linspace(0.0, 1.0, 1500 * scale), np.linspace(0.0, 1.0, 1500)]
+    return fit_bspline(_rng().random((1500 * scale, 1500)), nodes, space)
 
 
-def _qi() -> object:
-    space = create_uniform_space(3, [800, 800])
+def _qi(scale: int) -> object:
+    space = create_uniform_space(3, [800 * scale, 800])
     return quasi_interpolate_bspline(lambda pts: np.ones(pts.shape[0]), space)
 
 
-def _bezier_scattered_fit() -> object:
-    pts = _rng().random((20000, 2))
-    return fit_bezier(np.ones(20000), pts, degree=[25, 25])
+def _bezier_scattered_fit(scale: int) -> object:
+    pts = _rng().random((20000 * scale, 2))
+    return fit_bezier(np.ones(20000 * scale), pts, degree=[25, 25])
 
 
-def _bezier_tensor_fit() -> object:
+def _bezier_tensor_fit(scale: int) -> object:
     nodes = [np.linspace(0.0, 1.0, 400), np.linspace(0.0, 1.0, 400)]
-    return fit_bezier(_rng().random((400, 400, 50)), nodes, degree=[60, 60])
+    return fit_bezier(_rng().random((400, 400, 50 * scale)), nodes, degree=[60, 60])
 
 
-def _on(
-    cp: Callable[[], npt.NDArray[np.float64]], op: Callable[[Bezier], object]
-) -> Callable[[], Callable[[], object]]:
+def _on(cp: Callable[[], npt.NDArray[np.float64]], op: Callable[[Bezier], object]) -> _Setup:
     """Build the Bezier outside the timed call (its constructor holds the GIL) and time ``op``."""
 
     def setup() -> Callable[[], object]:
@@ -132,10 +206,6 @@ def _on(
         return lambda: op(b)
 
     return setup
-
-
-def _untimed_setup(call: Callable[[], object]) -> Callable[[], Callable[[], object]]:
-    return lambda: call
 
 
 _NET = (31, 120000, 3)
@@ -147,32 +217,41 @@ def _net(shape: tuple[int, ...]) -> Callable[[], npt.NDArray[np.float64]]:
     return lambda: _rng().random(shape)
 
 
-def _reduction_error() -> object:
+def _reduction_error(scale: int) -> object:
     reduction_cache_clear()  # the exact operators are built in the call, not found in the table
-    return Bezier(_rng().random(_REDUCIBLE_SHAPE)[:62]).degree_reduction_error(1)
+    return Bezier(_rng().random(_wider(_REDUCIBLE_SHAPE, scale))[:62]).degree_reduction_error(1)
 
 
-def _minimize() -> object:
+def _minimize(scale: int) -> object:
     reduction_cache_clear()  # the first trial's exact operator is built in the call
-    return Bezier(_rng().random((61, 2))).minimize_degree()
+    return Bezier(_rng().random((61, 2 * scale))).minimize_degree()
 
 
-def _compose() -> Callable[[], object]:
-    # Its estimate, outer.size() * (sum(outer degrees) * inner degree + 1)^2 = 256 * 151^2, is
-    # above the threshold.
-    outer, inner = Bezier(_rng().random((16, 16, 1))), Bezier(_rng().random((6, 6, 2)))
-    return lambda: outer.compose(inner)
+def _compose(scale: int) -> _Setup:
+    """Compose a surface of ``scale`` coordinates with a surface."""
+
+    def setup() -> Callable[[], object]:
+        outer = Bezier(_rng().random((16, 16, scale)))
+        inner = Bezier(_rng().random((6, 6, 2)))
+        return lambda: outer.compose(inner)
+
+    return setup
 
 
-def _multiply() -> Callable[[], object]:
-    square = Bezier(_rng().random((80, 80, 1)))
-    return lambda: square.multiply(square)
+def _multiply(scale: int) -> _Setup:
+    """Multiply a surface of ``scale`` coordinates by itself."""
+
+    def setup() -> Callable[[], object]:
+        square = Bezier(_rng().random((80, 80, scale)))
+        return lambda: square.multiply(square)
+
+    return setup
 
 
 _UNIT_SQUARE = [[0.0, 1.0], [0.0, 1.0]]
 
 
-def _collect_cell_bounds(cells: int) -> Callable[[], Callable[[], object]]:
+def _collect_cell_bounds(cells: int | list[int]) -> _Setup:
     """Collect the corners of a tensor-product grid's cells (``2 * ndim`` stores per cell)."""
 
     def setup() -> Callable[[], object]:
@@ -182,7 +261,7 @@ def _collect_cell_bounds(cells: int) -> Callable[[], Callable[[], object]]:
     return setup
 
 
-def _selected_cell_quadrature(cells: int) -> Callable[[], Callable[[], object]]:
+def _selected_cell_quadrature(cells: int | list[int]) -> _Setup:
     """Map a one-point rule onto every cell of a tensor-product grid, given as a selection."""
 
     def setup() -> Callable[[], object]:
@@ -194,7 +273,7 @@ def _selected_cell_quadrature(cells: int) -> Callable[[], Callable[[], object]]:
     return setup
 
 
-def _cell_quadrature(cells: int) -> Callable[[], Callable[[], object]]:
+def _cell_quadrature(cells: int | list[int]) -> _Setup:
     """Map a one-point rule onto every cell of a tensor-product grid, without a selection."""
 
     def setup() -> Callable[[], object]:
@@ -205,7 +284,7 @@ def _cell_quadrature(cells: int) -> Callable[[], Callable[[], object]]:
     return setup
 
 
-def _block_partition(cells: int) -> Callable[[], Callable[[], object]]:
+def _block_partition(cells: int | list[int]) -> _Setup:
     """Partition a tensor-product grid into four blocks."""
 
     def setup() -> Callable[[], object]:
@@ -215,7 +294,7 @@ def _block_partition(cells: int) -> Callable[[], Callable[[], object]]:
     return setup
 
 
-def _first_query(cells: int) -> Callable[[], Callable[[], object]]:
+def _first_query(cells: int | list[int]) -> _Setup:
     """Query a new grid, so that the call builds its BVH."""
 
     def setup() -> Callable[[], object]:
@@ -244,7 +323,7 @@ def _on_spline(
     op: Callable[[Bspline], object],
     *,
     periodic: bool = False,
-) -> Callable[[], Callable[[], object]]:
+) -> _Setup:
     """Build the B-spline outside the timed call and time ``op`` on it."""
 
     def setup() -> Callable[[], object]:
@@ -254,9 +333,7 @@ def _on_spline(
     return setup
 
 
-def _to_periodic(
-    intervals: int, continuity: int | None = None
-) -> Callable[[], Callable[[], object]]:
+def _to_periodic(intervals: int, continuity: int | None = None) -> _Setup:
     """Convert the open form of a periodic cubic curve back to periodic form."""
 
     def setup() -> Callable[[], object]:
@@ -266,11 +343,11 @@ def _to_periodic(
     return setup
 
 
-def _remove_knots(intervals: int, values: int) -> Callable[[], Callable[[], object]]:
+def _remove_knots(intervals: int, values: int, *, rank: int = 3) -> _Setup:
     """Try to remove ``values`` interior knots of direction 0 of a random cubic surface."""
 
     def setup() -> Callable[[], object]:
-        b = _spline(3, [intervals, intervals], 3)
+        b = _spline(3, [intervals, intervals], rank)
         knots = np.arange(1, values + 1) / intervals
         return lambda: b.remove_knots([knots, None])
 
@@ -278,21 +355,19 @@ def _remove_knots(intervals: int, values: int) -> Callable[[], Callable[[], obje
 
 
 def _refine_to_common(
-    degree: int, intervals: int, intervals_b: int, other: int
-) -> Callable[[], Callable[[], object]]:
+    degree: int, intervals: int, intervals_b: int, other: int, *, rank: int = 3
+) -> _Setup:
     """Refine two surfaces to the union of their knots in direction 0."""
 
     def setup() -> Callable[[], object]:
-        a = _spline(degree, [intervals, other], 3)
-        b = _spline(degree, [intervals_b, other], 3)
+        a = _spline(degree, [intervals, other], rank)
+        b = _spline(degree, [intervals_b, other], rank)
         return lambda: ext.bspline.refine_to_common_space_1d(a._h, b._h, 0)
 
     return setup
 
 
-def _prepared[T](
-    build: Callable[[], T], op: Callable[[T], object]
-) -> Callable[[], Callable[[], object]]:
+def _prepared[T](build: Callable[[], T], op: Callable[[T], object]) -> _Setup:
     """Build the arguments outside the timed call and time ``op`` on them."""
 
     def setup() -> Callable[[], object]:
@@ -302,9 +377,7 @@ def _prepared[T](
     return setup
 
 
-def _refused(
-    setup: Callable[[], Callable[[], object]], match: str
-) -> Callable[[], Callable[[], object]]:
+def _refused(setup: _Setup, match: str) -> _Setup:
     """Time the call ``setup`` prepares, which refuses its arguments, and check that it does."""
 
     def refusing_setup() -> Callable[[], object]:
@@ -325,9 +398,7 @@ def _linear_space(intervals: int) -> BsplineSpace1D:
     return BsplineSpace1D(np.concatenate(([0.0], np.linspace(0.0, 1.0, intervals + 1), [1.0])), 1)
 
 
-def _inserted_knot_vector(
-    intervals: int, inserted: int, *, shuffled: bool
-) -> Callable[[], Callable[[], object]]:
+def _inserted_knot_vector(intervals: int, inserted: int, *, shuffled: bool) -> _Setup:
     """Merge ``inserted`` knots, shuffled or sorted, into a uniform degree-1 knot vector.
 
     The binding is called, not the wrapper, which then builds a space of the result with the GIL
@@ -345,7 +416,7 @@ def _inserted_knot_vector(
     return setup
 
 
-def _subdivision_knots(intervals: int, count: int = 2) -> Callable[[], Callable[[], object]]:
+def _subdivision_knots(intervals: int, count: int = 2) -> _Setup:
     """The knots that split every interval of a degree-1 knot vector in ``count`` (the binding)."""
 
     def setup() -> Callable[[], object]:
@@ -357,55 +428,59 @@ def _subdivision_knots(intervals: int, count: int = 2) -> Callable[[], Callable[
 
 
 def _make_compat(
-    first: tuple[int, list[int]], second: tuple[int, list[int]], axes: list[int] | None = None
-) -> Callable[[], Callable[[], object]]:
+    first: tuple[int, list[int]],
+    second: tuple[int, list[int]],
+    axes: list[int] | None = None,
+    *,
+    rank: int = 3,
+) -> _Setup:
     """Make two B-splines compatible, each given as its degree and its intervals per direction."""
 
     def setup() -> Callable[[], object]:
-        a = _spline(first[0], first[1], 3)
-        b = _spline(second[0], second[1], 3)
+        a = _spline(first[0], first[1], rank)
+        b = _spline(second[0], second[1], rank)
         return lambda: make_compat(a, b, axes=axes)
 
     return setup
 
 
-def _ruled(intervals: int, more: int) -> Callable[[], Callable[[], object]]:
+def _ruled(intervals: int, more: int, *, rank: int = 3) -> _Setup:
     """The ruled volume between cubic surfaces of ``intervals`` and ``intervals + more``."""
 
     def setup() -> Callable[[], object]:
-        a = _spline(3, [intervals, intervals], 3)
-        b = _spline(3, [intervals + more, intervals + more], 3)
+        a = _spline(3, [intervals, intervals], rank)
+        b = _spline(3, [intervals + more, intervals + more], rank)
         return lambda: create_ruled(a, b)
 
     return setup
 
 
-def _revolution(intervals: int) -> Callable[[], Callable[[], object]]:
-    """A cubic surface revolved a full turn about the z axis."""
+def _revolution(intervals: int, *, stretch: int = 1) -> _Setup:
+    """A cubic surface, of ``stretch`` times the intervals in direction 0, revolved about z."""
 
     def setup() -> Callable[[], object]:
-        b = _spline(3, [intervals, intervals], 3)
+        b = _spline(3, [intervals * stretch, intervals], 3)
         return lambda: create_revolution(b, [0.0, 0.0, 0.0])
 
     return setup
 
 
-def _coons_surface(intervals: int) -> Callable[[], Callable[[], object]]:
+def _coons_surface(intervals: int, *, rank: int = 3) -> _Setup:
     """The Coons patch of the four boundary curves of a random cubic surface."""
 
     def setup() -> Callable[[], object]:
-        s = _spline(3, [intervals, intervals], 3)
+        s = _spline(3, [intervals, intervals], rank)
         curves = ((s.boundary(0, 0), s.boundary(0, 1)), (s.boundary(1, 0), s.boundary(1, 1)))
         return lambda: create_coons_surface(curves)  # type: ignore[arg-type]
 
     return setup
 
 
-def _coons_volume(intervals: int) -> Callable[[], Callable[[], object]]:
+def _coons_volume(intervals: int, *, rank: int = 3) -> _Setup:
     """The Coons volume of the six boundary faces of a random cubic volume."""
 
     def setup() -> Callable[[], object]:
-        v = _spline(3, [intervals, intervals, intervals], 3)
+        v = _spline(3, [intervals, intervals, intervals], rank)
         faces = tuple((v.boundary(a, 0), v.boundary(a, 1)) for a in range(3))
         return lambda: create_coons_volume(faces)  # type: ignore[arg-type]
 
@@ -425,11 +500,11 @@ def _volume_and_faces(intervals: int) -> list[Any]:
     return [v._h, *(cast("Bspline", v.boundary(a, side))._h for a, side in sides)]
 
 
-def _join(intervals: list[int]) -> Callable[[], Callable[[], object]]:
-    """Join the two halves of a random cubic surface split along direction 0."""
+def _join(intervals: list[int], *, rank: int = 3) -> _Setup:
+    """Join the two halves of a random cubic B-spline split along direction 0."""
 
     def setup() -> Callable[[], object]:
-        left, right = _spline(3, intervals, 3).split(0, 0.5)
+        left, right = _spline(3, intervals, rank).split(0, 0.5)
         return lambda: join(left, right, 0)
 
     return setup
@@ -470,105 +545,115 @@ _WINDOWS_BLOCKED = pytest.mark.skipif(
     "decision to release depends only on the problem size, so the Linux and macOS legs exercise it",
 )
 
-SETUPS: dict[str, Callable[[], Callable[[], object]]] = {
-    "split": _on(_net(_NET), lambda b: b.split(0, 0.3)),
-    "slice": _on(_net(_NET), lambda b: b.slice(0, 0.3)),
-    "slice_point": _on(_net((1201, 3000)), lambda b: b.slice(0, 0.3)),
-    "restrict": _on(_net(_NET), lambda b: b.restrict([(0.2, 0.7), None])),
+# Each case takes its scale, ``s``, which multiplies one extent of its input, the one written with
+# it: most often the coordinates (a net's last extent, or a B-spline's rank), else the points, the
+# knots or one direction's cells or intervals. The work and the input then grow about in proportion
+# to it, and each estimate written beside a case is at ``s = 1``. The reductions' exact operators,
+# the bulk of their calls, do not grow with the coordinates, nor can they with the degree, which
+# ``bincoeff_max_n`` caps: for them the doubling cap is what would catch a machine too fast to tell.
+SETUPS: dict[str, _Sized] = {
+    "split": lambda s: _on(_net(_wider(_NET, s)), lambda b: b.split(0, 0.3)),
+    "slice": lambda s: _on(_net(_wider(_NET, s)), lambda b: b.slice(0, 0.3)),
+    "slice_point": lambda s: _on(_net(_wider((1201, 3000), s)), lambda b: b.slice(0, 0.3)),
+    "restrict": lambda s: _on(_net(_wider(_NET, s)), lambda b: b.restrict([(0.2, 0.7), None])),
     "multiply": _multiply,
+    # Its estimate, outer.size() * (sum(outer degrees) * inner degree + 1)^2 = 256 * 151^2, is
+    # above the threshold.
     "compose": _compose,
-    "reduce_degree": _on(_net(_REDUCIBLE_SHAPE), lambda b: b.reduce_degree(1)),
-    "degree_reduction_error": _untimed_setup(_reduction_error),
-    "minimize_degree": _untimed_setup(_minimize),
-    "fit_bezier scattered": _untimed_setup(_bezier_scattered_fit),
-    "fit_bezier tensor": _untimed_setup(_bezier_tensor_fit),
-    "fit_bspline scattered": _untimed_setup(_scattered_fit),
-    "fit_bspline tensor": _untimed_setup(_tensor_fit),
-    "quasi_interpolate_bspline": _untimed_setup(_qi),
+    "reduce_degree": lambda s: _on(_net(_wider(_REDUCIBLE_SHAPE, s)), lambda b: b.reduce_degree(1)),
+    "degree_reduction_error": _untimed(_reduction_error),
+    "minimize_degree": _untimed(_minimize),
+    "fit_bezier scattered": _untimed(_bezier_scattered_fit),
+    "fit_bezier tensor": _untimed(_bezier_tensor_fit),
+    "fit_bspline scattered": _untimed(_scattered_fit),
+    "fit_bspline tensor": _untimed(_tensor_fit),
+    "quasi_interpolate_bspline": _untimed(_qi),
     # 2500^2 cells of 4 stores each, 4500^2 of 4 operations each, and 1500^2 and 1000^2 cells of
     # 4 + 5 operations each: above the threshold.
-    "collect_cell_bounds": _collect_cell_bounds(2500),
-    "partition_grid": _block_partition(4500),
-    "cell_quadrature": _cell_quadrature(1500),
-    "cell_quadrature selection": _selected_cell_quadrature(1000),
+    "collect_cell_bounds": lambda s: _collect_cell_bounds([2500 * s, 2500]),
+    "partition_grid": lambda s: _block_partition([4500 * s, 4500]),
+    "cell_quadrature": lambda s: _cell_quadrature([1500 * s, 1500]),
+    "cell_quadrature selection": lambda s: _selected_cell_quadrature([1000 * s, 1000]),
     # A BVH of 600^2 cells: 4 operations per cell for its corners and each of its 19 full levels.
-    "query_aabb first": _first_query(600),
+    "query_aabb first": lambda s: _first_query([600 * s, 600]),
     # rest * ((n + inserted) * (degree + 1) - degree (degree + 1)) for the knots inserted into each
     # direction of a 600^2 degree-7 net of rank 3, rest read off the input:
     # 2 * 1800 * (1600 * 8 - 56).
-    "insert_knots": _on_spline(
-        7, [593, 593], 3, lambda b: b.insert_knots([np.linspace(0.0, 1.0, 1002)[1:-1]] * 2)
+    "insert_knots": lambda s: _on_spline(
+        7, [593, 593], 3 * s, lambda b: b.insert_knots([np.linspace(0.0, 1.0, 1002)[1:-1]] * 2)
     ),
     # refinement_ops with nothing inserted, for each of the two periodic directions of an 800^2
     # cubic net: 2 * 2400 * (800 * 4 - 12).
-    "to_open_bspline": _on_spline(3, [800, 800], 3, lambda b: b.to_open_bspline(), periodic=True),
-    # (2 / 3) (k^3 - k) for the QR of a curve of 1403 open points, k = 1403 - 3.
-    "to_periodic": _to_periodic(1400),
+    "to_open_bspline": lambda s: _on_spline(
+        3, [800, 800], 3 * s, lambda b: b.to_open_bspline(), periodic=True
+    ),
+    # (2 / 3) (k^3 - k) for the QR of a curve of 1403 open points, k = 1403 - 3. The points grow
+    # with the cube root of the scale, so that the QR's work grows with the scale.
+    "to_periodic": lambda s: _to_periodic(round(1400 * s ** (1 / 3))),
     # As insert_knots, for one knot halving each of the 840 intervals of each direction:
     # 2 * 2541 * (1687 * 8 - 56).
-    "subdivide": _on_spline(7, [840, 840], 3, lambda b: b.subdivide([2, 2])),
-    # The net's 1303^2 * 3 values, inserted at the bounds or copied, along direction 1, whose
-    # flattened copy keeps the call long enough to tell on a fast machine.
-    "Bspline.restrict": _on_spline(3, [1300, 1300], 3, lambda b: b.restrict([None, (0.2, 0.7)])),
+    "subdivide": lambda s: _on_spline(7, [840, 840], 3 * s, lambda b: b.subdivide([2, 2])),
+    # The net's 1303^2 * 3 values, inserted at the bounds or copied, along direction 1.
+    "Bspline.restrict": lambda s: _on_spline(
+        3, [1300, 1300], 3 * s, lambda b: b.restrict([None, (0.2, 0.7)])
+    ),
     # Three passes over the 1407^2 * 3 values of a degree-7 net.
-    "Bspline.split": _on_spline(7, [1400, 1400], 3, lambda b: b.split(0, 0.3)),
+    "Bspline.split": lambda s: _on_spline(7, [1400, 1400], 3 * s, lambda b: b.split(0, 0.3)),
     # 2 (n + m), n = 1.5e6 + 3 knots and m = 1e6 new ones, which the call also sorts.
-    "compute_inserted_knot_vector": _inserted_knot_vector(1_500_000, 1_000_000, shuffled=True),
+    "compute_inserted_knot_vector": lambda s: _inserted_knot_vector(
+        1_500_000 * s, 1_000_000 * s, shuffled=True
+    ),
     # The 4.5e6 + 3 knots, each read for the classes.
-    "compute_uniform_subdivision_knots": _subdivision_knots(4_500_000),
+    "compute_uniform_subdivision_knots": lambda s: _subdivision_knots(4_500_000 * s),
     # rest * (n + increment * intervals) = 3000 * (1000 + 997).
-    "elevate_degree": _on_spline(3, [997, 997], 3, lambda b: b.elevate_degree([1, 0])),
-    # The next two are copy-bound: each removal copies the whole net into its working rows and out
-    # into its result, a net of a few MB that a large cache holds across the removals. A core then
-    # copies far more than the work model's one value a nanosecond, up to about 20 (four a cycle at
-    # 5 GHz, an admitted ceiling), so each is sized at 4e8 value copies, 20 ms at that rate, well
-    # above its estimate. The estimate first, then the copies.
-    #
+    "elevate_degree": lambda s: _on_spline(
+        3, [997, 997], 3 * s, lambda b: b.elevate_degree([1, 0])
+    ),
     # rest * (intervals * (q + 1) (p + 1) + removals * (q + intervals)), one forced removal at each
-    # of the 359 interior knots: 1089 * (360 * 12 + 359 * 362). Each removal from the Bezier form's
-    # 721 rows is accepted, and copies the rows in and all but one out:
-    # 1089 * sum_{i < 359} (2 (721 - i) - 1).
-    "Bspline.reduce_degree": _on_spline(3, [360, 360], 3, lambda b: b.reduce_degree([1, 0])),
-    # rest * (n + sum_k (n - 3 k)) for the copy and the 190 removals' working copies:
-    # 1800 * (600 + 190 * 600 - 3 * 17955). Each removal, refused on a random net, copies the
-    # 600 * 1800 values in and out again: 190 * 2 * 600 * 1800.
-    "remove_knots": _remove_knots(597, 190),
+    # of the 214 interior knots: 654 * (215 * 12 + 214 * 217).
+    "Bspline.reduce_degree": lambda s: _on_spline(
+        3, [215, 215], 3 * s, lambda b: b.reduce_degree([1, 0])
+    ),
+    # rest * (n + sum_k (n - 3 k)) for the copy and the 36 removals' working copies:
+    # 1800 * (600 + 36 * 600 - 3 * 630).
+    "remove_knots": lambda s: _remove_knots(597, 36, rank=3 * s),
     # 2 * rest * (n - 1) = 2 * 3300 * 1099, along direction 1, which flattens the net (a
     # transposed copy) and restores it.
-    "derivative": _on_spline(3, [1097, 1097], 3, lambda b: b.derivative(1)),
+    "derivative": lambda s: _on_spline(3, [1097, 1097], 3 * s, lambda b: b.derivative(1)),
     # As derivative, plus rest * (n - 1 + intervals) for the elevation: 2700 * (2 * 899 + 1796).
-    "derivative keep_degree": _on_spline(
-        3, [897, 897], 3, lambda b: b.derivative(0, keep_degree=True)
+    "derivative keep_degree": lambda s: _on_spline(
+        3, [897, 897], 3 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
     # refinement_ops for the 800 in-domain knots the coarser degree-7 one lacks:
     # 9021 * (1607 * 8 - 56).
-    "refine_to_common_space_1d": _refine_to_common(7, 800, 1600, 3000),
+    "refine_to_common_space_1d": lambda s: _refine_to_common(7, 800, 1600, 3000, rank=3 * s),
     # Per direction, the coarser surface lacks one interior knot: 2 * 1509 * (504 * 4 - 12), with
     # the merge's searches beside it.
-    "make_compat": _make_compat((3, [500, 500]), (3, [501, 501])),
+    "make_compat": lambda s: _make_compat((3, [500, 500]), (3, [501, 501]), rank=3 * s),
     # Two equal curves lack no knot, so only the merge counts: each input's interior classes, each
     # searched for in the union of them all (``std::lower_bound``, at least floor(log2(M + 1))
     # comparisons over M >= 499999 entries): 2 * 499999 * 18.
-    "make_compat knots": _make_compat((1, [500_000]), (1, [500_000])),
+    "make_compat knots": lambda s: _make_compat((1, [500_000 * s]), (1, [500_000 * s])),
     # The quadratic surface is elevated, ``rest * (n + intervals)`` per direction, and the cubic
     # then receives a copy of each of its 799 interior knots: 2 * (2406 * 1602 + 2409 * (1602 * 4
     # - 12)), with the merge's searches beside them.
-    "make_compat elevated": _make_compat((3, [800, 800]), (2, [800, 800])),
+    "make_compat elevated": lambda s: _make_compat((3, [800, 800]), (2, [800, 800]), rank=3 * s),
     # make_compat's estimate (above) for surfaces of 500^2 and 501^2 intervals, plus twice their
     # two nets, stacked and copied.
-    "create_ruled": _ruled(500, 1),
-    # 16 * points * 9 for the full turn, 383^2 points.
-    "create_revolution": _revolution(380),
+    "create_ruled": lambda s: _ruled(500, 1, rank=3 * s),
+    # 16 * points * 9 for the full turn, 383^2 points. A revolution needs three coordinates, so
+    # the intervals of direction 0 grow instead.
+    "create_revolution": lambda s: _revolution(380, stretch=s),
     # 3 * 1203^2 * 3: three terms added into the patch.
-    "create_coons_surface": _coons_surface(1200),
+    "create_coons_surface": lambda s: _coons_surface(1200, rank=3 * s),
     # 7 * 73^3 * 3: seven terms added into the volume.
-    "create_coons_volume": _coons_volume(70),
+    "create_coons_volume": lambda s: _coons_volume(70, rank=3 * s),
     # Four times the larger half's net, 503 * 1703 * 3 values: the joined net written and copied,
     # then copied twice by the junction's knot removal.
-    "join": _join([1000, 1700]),
+    "join": lambda s: _join([1000, 1700], rank=3 * s),
     # As join, for the two halves of a curve of 1.2e6 intervals: 4 * 600003 * 3, where the joined
     # net alone, without the knot removal, is below the threshold.
-    "join curves": _join([1_200_000]),
+    "join curves": lambda s: _join([1_200_000], rank=3 * s),
 }
 
 
@@ -578,15 +663,46 @@ SETUPS: dict[str, Callable[[], Callable[[], object]]] = {
 def test_long_call_lets_other_threads_run(name: str) -> None:
     """Another Python thread is not blocked for more than half of the call, in one of three tries.
 
-    A held GIL blocks the ticker for the whole call on every try, so it cannot pass; a released
-    one can still show a long gap when an oversubscribed machine deschedules the ticker, which is
-    why one clean try of three suffices.
+    The case is grown until a try is long enough to tell (``_grown``), which is the first. A held
+    GIL blocks the ticker for the whole call on every try, so it cannot pass; a released one can
+    still show a long gap when an oversubscribed machine deschedules the ticker, which is why one
+    clean try of three suffices.
     """
-    call = SETUPS[name]()
-    tries = [_largest_gap(call) for _ in range(3)]
+    call, first = _grown(name, SETUPS[name])
+    tries = [first, *(_largest_gap(call) for _ in range(2))]
     telling = [(duration, gap) for duration, gap in tries if duration >= _MIN_DURATION]
     assert telling, f"{name} took {tries}: every try too short to tell"
     assert any(gap < 0.5 * duration for duration, gap in telling), f"{name}: blocked {tries}"
+
+
+def _instant(scale: int) -> _Setup:
+    """A case whose call does not lengthen with its scale."""
+    return lambda: lambda: scale
+
+
+def _swelling(scale: int) -> _Setup:
+    """An instant call whose input, a tenth of the memory cap per scale, would pass it at 16."""
+
+    def setup() -> Callable[[], object]:
+        buffer = np.empty(scale * (_MAX_TRACED_BYTES // 10), dtype=np.uint8)  # never touched
+        return lambda: buffer.size
+
+    return setup
+
+
+def test_growth_fails_at_the_doubling_cap() -> None:
+    """A case that stays short fails once the doublings are spent, naming each scale tried."""
+    with pytest.raises(pytest.fail.Exception, match=rf"after {_MAX_DOUBLINGS} doublings") as info:
+        _grown("instant", _instant)
+    assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
+
+
+def test_growth_fails_at_the_memory_cap() -> None:
+    """A case whose input would outgrow the memory cap fails before it is built."""
+    with pytest.raises(pytest.fail.Exception, match="memory cap") as info:
+        _grown("swelling", _swelling)
+    assert "scale 8:" in str(info.value)
+    assert "scale 16:" not in str(info.value)
 
 
 _SWITCH_INTERVAL = 0.02  # long beside a short call, so a release shows as a wait of about this
@@ -633,7 +749,7 @@ def _refused_minimization(b: Bezier) -> object:
     return None
 
 
-SHORT_CALLS: dict[str, Callable[[], Callable[[], object]]] = {
+SHORT_CALLS: dict[str, _Setup] = {
     "split": _on(_SMALL, lambda b: b.split(0, 0.3)),
     "multiply": _on(_SMALL, lambda b: b.multiply(b)),
     # 784 points of rank 3: 3 * 784^2 products, below the threshold, where counting every
