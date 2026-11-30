@@ -33,6 +33,22 @@ def eval_pts(a: float = 0.0, b: float = 1.0, n: int = 201) -> npt.NDArray[np.flo
     return np.linspace(a, b, n, dtype=np.float64)
 
 
+def chained_float32_knots() -> tuple[float, float, list[float]]:
+    """Return the domain ends and three interior knots that chain only at a product's tolerance.
+
+    The values are float32, held as the Python floats they are exactly. Under the tolerance of a
+    linear float32 space on that domain the three knots are separate classes; under a product's,
+    rounded to float32 a hair above it, they chain into one. They come from a search for gaps in
+    that window.
+
+    Returns:
+        tuple[float, float, list[float]]: The domain start, its end, and the three knots.
+    """
+    lo, hi = (float(np.float32(v)) for v in ("-0.082945026", "0.55987614"))
+    cluster = [float(np.float32(v)) for v in ("9.24729e-08", "7.0551494e-07", "1.318557e-06")]
+    return lo, hi, cluster
+
+
 # ---------------------------------------------------------------------------
 # Non-rational tests
 # ---------------------------------------------------------------------------
@@ -423,9 +439,7 @@ class TestEdgeCases:
         The knots come from a search for gaps in that window; the premise asserts the lower end
         (separate classes of the operand), and the refusal the upper.
         """
-        # float32 values, held as the Python floats they are exactly.
-        lo, hi = (float(np.float32(v)) for v in ("-0.082945026", "0.55987614"))
-        cluster = [float(np.float32(v)) for v in ("9.24729e-08", "7.0551494e-07", "1.318557e-06")]
+        lo, hi, cluster = chained_float32_knots()
         f = make_bspline(
             [lo, lo, *cluster, hi, hi], 1, [[1.0], [-1.0], [2.0], [0.5], [1.5]], dtype=np.float32
         )
@@ -439,6 +453,35 @@ class TestEdgeCases:
         c32 = np.array(cluster, dtype=np.float32)
         assert float(np.min(np.diff(c32))) > tol
         with pytest.raises(ValueError, match=r"repeats 4 times at degree 2"):
+            g.multiply(f) if swap else f.multiply(g)
+
+    @pytest.mark.parametrize("swap", [False, True])
+    def test_a_degree_0_repeat_beside_a_chained_class_is_refused_as_a_whole(
+        self, swap: bool
+    ) -> None:
+        """Issue #60: one direction holds a degree-0 repeat and a class chaining in the product.
+
+        ``f`` (degree 0) repeats ``0.3``; ``g`` is linear with the three knots of
+        ``chained_float32_knots``, one breakpoint of 3 copies at the product's tolerance. Times a
+        plain linear operand the repeat alone is dropped with its zero function (the premise). With
+        the chained class in the same direction nothing is dropped there, and the product's space
+        refuses, in either operand order. Both breakpoints repeat 3 times at degree 1, and either
+        may be named: the match is on the count, not on the knot.
+        """
+        lo, hi, cluster = chained_float32_knots()
+        f = make_bspline([lo, 0.3, 0.3, hi], 0, [[1.0], [2.0], [3.0]], dtype=np.float32)
+        g = make_bspline(
+            [lo, lo, *cluster, hi, hi], 1, [[1.0], [-1.0], [2.0], [0.5], [1.5]], dtype=np.float32
+        )
+        plain = make_bspline([lo, lo, hi, hi], 1, [[1.0], [2.0]], dtype=np.float32)
+        np.testing.assert_array_equal(
+            f.multiply(plain).space.spaces[0].knots,
+            np.array([lo, lo, 0.3, 0.3, hi, hi], dtype=np.float32),
+        )
+        with pytest.raises(
+            ValueError,
+            match=r"repeats 3 times at degree 1: a knot may repeat at most degree \+ 1 = 2 times",
+        ):
             g.multiply(f) if swap else f.multiply(g)
 
     def test_breakpoints_chaining_within_the_tolerance_are_still_refused(self) -> None:
