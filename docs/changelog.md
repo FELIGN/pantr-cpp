@@ -1412,6 +1412,12 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`Bspline.multiply` of a degree-0 spline whose first knot repeats** (#75) returns `f g`. Degree
+  0 may repeat its first knot, as in `[0, 0, 0.5, 1]`, whose first basis function has empty
+  support and is ignored by the space and by `evaluate`. The product read that function's
+  coefficient for its first element and shifted every later element by one, an error of order 1
+  with no exception. It now starts each element after the leading functions of empty support, in
+  every direction, rational or not.
 - **`Bspline.slice` and `Bspline.boundary` at the end of a domain only a few ulps wider than the
   space's tolerance** (a space built with `snap_knots=False`) return the curve's value at the end.
   The end was tested as `value <= start + tol`, and the rounded `start + tol` could reach the end,

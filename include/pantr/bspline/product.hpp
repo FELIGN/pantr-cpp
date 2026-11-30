@@ -15,7 +15,8 @@
 /// operand may repeat a knot past `p + 1`, giving `m_h > r + 1` there: at `r > 0` the functions
 /// over the extra copies are identically zero and are dropped with them, so `m_h` is capped at
 /// `r + 1` (see `multiply_open_nonrational`); a product of degree 0 keeps them, as a space of
-/// degree 0 does.
+/// degree 0 does. A repeat of its first knot puts identically zero functions before its first
+/// element, whose coefficients the product does not read (`Breakpoints::first_live`).
 ///
 /// Rational operands are multiplied in homogeneous form: numerators and weights separately, a
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
@@ -71,25 +72,32 @@ enum class ProductBoundary : std::uint8_t {
   nonopen,   ///< Otherwise: unclamped.
 };
 
-/// The interior breakpoints of a space and their multiplicities.
+/// The interior breakpoints of a clamped space, their multiplicities, and where its live functions
+/// start.
 ///
 /// Attributes:
 ///     knots (std::vector<T>): Interior breakpoints, ascending.
 ///     mults (std::vector<std::int64_t>): Their multiplicities.
+///     first_live (std::size_t): The copies of the start class beyond `degree + 1`, which only
+///         degree 0 allows: the functions over them have empty support and are identically zero,
+///         so the first element's control points start past them.
 template <StorageFloat T>
 struct Breakpoints {
   std::vector<T> knots;
   std::vector<std::int64_t> mults;
+  std::size_t first_live = 0;
 };
 
-/// Strip the two domain-end classes off the in-domain knot classes.
+/// Strip the two domain-end classes off the in-domain knot classes of a clamped knot vector.
 ///
 /// Note:
-///     Inputs are assumed to be correct (no validation performed).
+///     Inputs are assumed to be correct (no validation performed): the start class holds at least
+///     `degree + 1` knots.
 template <StorageFloat T>
 [[nodiscard]] Breakpoints<T> interior_classes(std::span<const T> knots, int degree, double tol) {
   KnotClasses<T> c = unique_knots_and_multiplicity<T>(knots, degree, tol, true);
   Breakpoints<T> out;
+  out.first_live = static_cast<std::size_t>(c.multiplicities.front() - degree - 1);
   if (c.knots.size() > 2) {
     out.knots.assign(c.knots.begin() + 1, c.knots.end() - 1);
     out.mults.assign(c.multiplicities.begin() + 1, c.multiplicities.end() - 1);
@@ -167,12 +175,16 @@ template <StorageFloat T>
 ///     mults_f (std::vector<std::int64_t>): Multiplicity in the first operand (0 if absent).
 ///     mults_g (std::vector<std::int64_t>): Multiplicity in the second operand.
 ///     product (std::vector<std::int64_t>): Minimal multiplicity in the product, in `[1, p+q+1]`.
+///     first_f (std::size_t): The first operand's first live function (`Breakpoints::first_live`).
+///     first_g (std::size_t): The second operand's.
 template <StorageFloat T>
 struct ProductMesh {
   std::vector<T> breakpoints;
   std::vector<std::int64_t> mults_f;
   std::vector<std::int64_t> mults_g;
   std::vector<std::int64_t> product;
+  std::size_t first_f = 0;
+  std::size_t first_g = 0;
 };
 
 /// Build the product mesh of two 1D spaces of degrees `p` and `q`.
@@ -192,6 +204,8 @@ template <StorageFloat T>
   m.breakpoints = merge_breakpoints<T>(bf.knots, bg.knots, tol);
   m.mults_f = lookup_multiplicities<T>(m.breakpoints, bf, tol);
   m.mults_g = lookup_multiplicities<T>(m.breakpoints, bg, tol);
+  m.first_f = bf.first_live;
+  m.first_g = bg.first_live;
   m.product.resize(m.breakpoints.size());
   const std::int64_t p = f.degree();
   const std::int64_t q = g.degree();
@@ -213,12 +227,12 @@ template <StorageFloat T>
   return out;
 }
 
-/// Index of each element's first control point in a Bézier-form direction: `0` then the running
-/// sum of the Bézier multiplicities (a `C^-1` breakpoint keeps `degree + 1` and its two elements
-/// share no control point).
+/// Index of each element's first control point in a Bézier-form direction: `first`, the first live
+/// function, then the running sum of the Bézier multiplicities (a `C^-1` breakpoint keeps
+/// `degree + 1` and its two elements share no control point).
 [[nodiscard]] inline std::vector<std::size_t> element_offsets(
-    std::span<const std::int64_t> bezier_mults) {
-  std::vector<std::size_t> out(bezier_mults.size() + 1, 0);
+    std::size_t first, std::span<const std::int64_t> bezier_mults) {
+  std::vector<std::size_t> out(bezier_mults.size() + 1, first);
   for (std::size_t k = 0; k < bezier_mults.size(); ++k) {
     out[k + 1] = out[k] + static_cast<std::size_t>(bezier_mults[k]);
   }
@@ -514,9 +528,9 @@ template <StorageFloat T>
     const std::int64_t q = sg[d].degree();
     deg_h[d] = p + q;
     bez_h[d] = bezier_multiplicities(deg_h[d], m.product);
-    off_f[d] = element_offsets(bezier_multiplicities(p, m.mults_f));
-    off_g[d] = element_offsets(bezier_multiplicities(q, m.mults_g));
-    off_h[d] = element_offsets(bez_h[d]);
+    off_f[d] = element_offsets(m.first_f, bezier_multiplicities(p, m.mults_f));
+    off_g[d] = element_offsets(m.first_g, bezier_multiplicities(q, m.mults_g));
+    off_h[d] = element_offsets(0, bez_h[d]);
     ins_f[d] = knots_for_bezier_form<T>(p, m.breakpoints, m.mults_f);
     ins_g[d] = knots_for_bezier_form<T>(q, m.breakpoints, m.mults_g);
     any_f = any_f || !ins_f[d].empty();
