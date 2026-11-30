@@ -130,6 +130,9 @@ The local suite passing is necessary but not sufficient. Known traps:
   the branch — seen as 21 phantom failures against code that was already fixed. Use
   `PYTHONPATH="$(pwd)/src"`. Plain `pytest` is unaffected, since `pytest.ini`'s
   `pythonpath = src` resolves against the rootdir.
+- **`python -I` ignores `PYTHONPATH`.** Isolated mode drops every `PYTHON*` variable, so a probe
+  run with it imports whatever `pantr` the environment resolves, not the worktree's, and gives
+  no error. Run probes without `-I`, and assert `pantr.__file__` points into your worktree.
 - **CI is the finish line, not the push.** After creating a PR, watch it (`gh pr checks <n> --watch`)
   and do not report the work as done until every required check passes. Avoid pushing twice in quick
   succession: `ci.yaml` sets `cancel-in-progress: true`, so a second push cancels the first run's
