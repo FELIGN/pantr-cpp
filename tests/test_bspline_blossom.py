@@ -545,6 +545,8 @@ class TestBlossomBelowAStartBesideAnEmptySpan:
             _testing.evaluate_blossom_1d_f32 if dtype == np.float32 else _evaluate_blossom_1d
         )
         _, rows = knot_insertion_exact.insert_knots(knots, degree, ctrl, [0.5] * degree)
+        # Row 0's function lives on [-1, 0]; rows 1 .. p + 1 are the Bezier points on [0, 0.5].
+        assert len(rows) == 2 * degree + 3
         piece = [row[0] for row in rows[1 : degree + 2]]
         bound = 8.0 * degree * float(np.finfo(dtype).eps) / 2 * float(np.max(np.abs(ctrl)))
         cases = [[u] * degree for u in (-1e-17, -band)]
