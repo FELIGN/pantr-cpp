@@ -6,6 +6,10 @@ outcome to a single :class:`Verdict`:
 
 ``OK``
     The call returned and every invariant the case declared held.
+``NOT_VERIFIABLE``
+    The call returned and no invariant failed, but one could not check its property
+    on this input (a tolerance too wide to tell the result from a wrong one). Neither
+    verified nor a finding; the runner lists these apart.
 ``DOCUMENTED_REJECTION``
     The call raised an exception type that the entry point's own docstring lists
     under ``Raises:``. Correct behavior, not a finding.
@@ -215,6 +219,7 @@ class Summary(NamedTuple):
             it never execute, so the run is incomplete and its counts mean nothing --
             which is why it gets its own exit code instead of being folded into the
             findings.
+        not_verifiable (tuple[Outcome, ...]): Every ``NOT_VERIFIABLE`` outcome, in order.
     """
 
     counts: dict[str, int]
@@ -222,6 +227,7 @@ class Summary(NamedTuple):
     suspected: tuple[Outcome, ...]
     warned: tuple[Outcome, ...] = ()
     aborted: str | None = None
+    not_verifiable: tuple[Outcome, ...] = ()
 
     @property
     def total(self) -> int:
@@ -665,6 +671,7 @@ def run_sweep(  # noqa: PLR0913 -- five keyword-only knobs, each one CLI flag
     findings: list[Outcome] = []
     suspected: list[Outcome] = []
     warned: list[Outcome] = []
+    unverifiable: list[Outcome] = []
     executed = 0
     aborted: str | None = None
 
@@ -693,13 +700,17 @@ def run_sweep(  # noqa: PLR0913 -- five keyword-only knobs, each one CLI flag
             findings.append(outcome)
         elif outcome.verdict is Verdict.UNDOCUMENTED_REJECTION:
             suspected.append(outcome)
-        if outcome.verdict is Verdict.OK and outcome.warnings:
+        elif outcome.verdict is Verdict.NOT_VERIFIABLE:
+            unverifiable.append(outcome)
+        if outcome.verdict in (Verdict.OK, Verdict.NOT_VERIFIABLE) and outcome.warnings:
             warned.append(outcome)
         print(json.dumps(outcome.as_record()), file=journal, flush=True)
         if dump_dir is not None and case.arrays:
             _dump_case(dump_dir, outcome)
 
-    return Summary(counts, tuple(findings), tuple(suspected), tuple(warned), aborted)
+    return Summary(
+        counts, tuple(findings), tuple(suspected), tuple(warned), aborted, tuple(unverifiable)
+    )
 
 
 def _dump_case(dump_dir: Path, outcome: Outcome) -> None:

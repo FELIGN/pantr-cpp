@@ -835,9 +835,10 @@ def _round_trip_case(
     cardinal/Legendre pair): a bare literal
     tolerance would be meaningless across that five-orders-of-magnitude range.
     An explicit factor of ``16 * (degree + 1)`` covers the round trip's own
-    matrix product on top of the conditioning bound. Where that tolerance reaches 1
-    the check cannot tell the identity from a result with no correct digit, and the
-    case grades ``NOT_VERIFIABLE``, its detail carrying the tolerance.
+    matrix product on top of the conditioning bound. A result outside it is a
+    finding; one inside it where the tolerance reaches 1 cannot be told from a result
+    with no correct digit, and grades ``NOT_VERIFIABLE``, its detail carrying the
+    tolerance.
 
     No builder is called here: both matrices, and the condition number, are computed
     when the case runs, so a builder's refusal is that case's outcome and cannot end
@@ -858,7 +859,7 @@ def _round_trip_case(
     supported = all(_supports(limit, degree, dtype) for limit in pair.limits)
     eps = get_machine_epsilon(dtype)
     identity = np.eye(degree + 1, dtype=np.float64)
-    conds: list[float] = []  # the forward matrix's, appended by `run` for `predicate`
+    conds: list[float] = []  # the forward matrix's, appended by `run` for `check`
 
     def run() -> npt.NDArray[Any]:
         matrix_a = pair.forward(degree, dtype)
@@ -871,16 +872,17 @@ def _round_trip_case(
         arr = np.asarray(result, dtype=np.float64)
         worst = float(np.max(np.abs(arr - identity)))
         measured = f"max|BA - I| = {worst:.3e}, tol = {tol:.3e} (cond={cond:.3e})"
+        # A result outside the bound is a finding at any tolerance.
+        if not np.isfinite(worst) or worst > tol:
+            return InvariantResult("round-trip-identity", f"max|BA - I| > tol: {measured}")
         # The identity's entries are 0 and 1, so a tolerance of 1 or more admits a result
-        # with no correct digit in any entry: the check stops meaning anything there, and the
-        # case is graded not verifiable rather than verified (or failed against a bound that
-        # says nothing). Below 1, max|BA - I| <= tol is the identity to that many digits.
+        # with no correct digit in any entry (BA = 0 among them): passing it verifies
+        # nothing, and the case grades not verifiable rather than verified. Below 1,
+        # max|BA - I| <= tol is the identity to that many digits.
         if tol >= 1.0:
             return InvariantResult(
                 "round-trip-identity", None, f"tol >= 1, nothing to verify: {measured}"
             )
-        if not np.isfinite(worst) or worst > tol:
-            return InvariantResult("round-trip-identity", f"max|BA - I| > tol: {measured}")
         return InvariantResult("round-trip-identity", None)
 
     return Case(

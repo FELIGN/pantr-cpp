@@ -11,7 +11,7 @@ it grades exceptions, non-finite results and declared invariants only.
 Main pieces:
 
 * :mod:`adversarial_sweep._axes` -- the parameter axes and the hostile input families.
-* :mod:`adversarial_sweep._core` -- the case model, the four-way verdict rule and the
+* :mod:`adversarial_sweep._core` -- the case model, the five-way verdict rule and the
   runner.
 * :mod:`adversarial_sweep._registry` -- group name to case generator.
 * ``adversarial_sweep._probes_*`` -- one module per area under test.
