@@ -1316,9 +1316,10 @@
   B-spline in its own precision, so a `float32` knot and a `float64` knot one `float32` rounding
   apart give both B-splines the same number of basis functions, where the previous release could
   give them different numbers. For the same reason a mixed-precision `make_compat` is built
-  where the previous release refused it with the multiplicity error, and is refused with that
-  error where two readings of one knot now exceed the degree's maximum multiplicity (the previous
-  release returned B-splines with different knot vectors there).
+  where the previous release refused it with the multiplicity error, and is refused where two
+  readings of one knot now exceed the degree's maximum multiplicity, with that error at degree 0
+  and by the `float32` space, naming the knot, at positive degree (the previous release returned
+  B-splines with different knot vectors there).
 - **A `float64` control point or weight above the largest `float32` (3.4028234663852886e+38),
   converted to `float32` by a mixed-precision `create_ruled` or Coons construction, raises
   `ValueError`** ("The value 1e+300 is outside the range of the target floating-point type.").
