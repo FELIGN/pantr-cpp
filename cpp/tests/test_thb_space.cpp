@@ -326,11 +326,11 @@ std::vector<double> level_knots_by_definition(const std::vector<double>& root, i
   return out;
 }
 
-/// Whether `v` is a multiple of 2^-20 below 2^10 in magnitude: then `v`, a binary subdivision of
-/// spans between such values to a few levels, and every intermediate of the construction above,
-/// are exact in float and in double.
+/// Whether `v` is a multiple of 2^-10 below 2^10 in magnitude: then `v` and its binary subdivision
+/// to a few levels, with every intermediate of the construction above, fit the 24-bit significand
+/// of a float, so they are exact in float and in double.
 bool is_coarse_dyadic(double v) {
-  const double scaled = std::ldexp(v, 20);
+  const double scaled = std::ldexp(v, 10);
   return std::abs(v) < 1024.0 && scaled == std::trunc(scaled);
 }
 
@@ -373,7 +373,7 @@ void check_level_knots_against_definition(const THBSplineSpace<T>& space, const 
 
 TEST_CASE("THBSplineSpace: level knots follow the definition for every golden case") {
   for (const GoldenCase& c : golden_cases()) {
-    CAPTURE(c.name);
+    CAPTURE(std::string(c.name));
     if (c.single_precision) {
       check_level_knots_against_definition(make_space<float>(c.setup), c.setup);
     } else {
@@ -2057,3 +2057,28 @@ TEST_CASE(
 }
 
 }  // namespace
+
+// ---- Level knots from the definition, beyond the golden setups ----------------------------------
+
+/// Everything differs per direction: the knots, the degree, the factor (3 and 2) and the regularity
+/// (-1 and 1), so a direction index used for the wrong direction changes a level knot.
+Setup anisotropic_setup() {
+  return Setup{{k2, k3}, {2, 3}, {3, 2}, {-1, 1}, {{0, {0, 0}, {2, 2}}, {1, {0, 0}, {3, 2}}}, true};
+}
+
+TEST_CASE("THBSplineSpace: level knots follow the definition for the non-golden setups") {
+  SUBCASE("factor 3, regularity -1") {
+    check_level_knots_against_definition(make_space<double>(factor_3_setup()), factor_3_setup());
+  }
+  SUBCASE("non-dyadic root, regularity -1, two refinements") {
+    check_level_knots_against_definition(make_space<double>(non_dyadic_twice_setup()),
+                                         non_dyadic_twice_setup());
+  }
+  SUBCASE("float root, regularity -1") {
+    check_level_knots_against_definition(make_space<float>(float_root_setup()), float_root_setup());
+  }
+  SUBCASE("per-direction knots, degree, factor and regularity") {
+    check_level_knots_against_definition(make_space<double>(anisotropic_setup()),
+                                         anisotropic_setup());
+  }
+}
