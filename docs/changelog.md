@@ -1412,6 +1412,13 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **The C++ `pantr::bspline::refine_to_common_space_1d`, and the private binding
+  `pantr._pantr.bspline.refine_to_common_space_1d` (and `_f32`) over it, refuse a direction at or
+  past the dimension and operands of different dimension** with `ValueError` ("direction must be in
+  [0, dim), got N." and "Operands must have the same dimension. Got A and B."), before reading any
+  space (issue #80). They indexed the per-direction spaces unchecked, so such a call read past the
+  end of a vector: a segfault, a `MemoryError`, or for a direction near `2**62` a silent run on a
+  wrapped index. No public Python route reached it: `Bspline.derivative` checks the direction first.
 - **`Bspline.slice` and `Bspline.boundary` at the end of a domain only a few ulps wider than the
   space's tolerance** (a space built with `snap_knots=False`) return the curve's value at the end.
   The end was tested as `value <= start + tol`, and the rounded `start + tol` could reach the end,
