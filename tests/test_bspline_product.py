@@ -320,6 +320,44 @@ class TestEdgeCases:
                 h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11
             )
 
+    @pytest.mark.parametrize("rational", [False, True])
+    @pytest.mark.parametrize("repeat", [[0.0, 0.5, 0.5, 1.0], [0.0, 0.0, 0.5, 1.0]])
+    def test_degree_0_repeat_beside_a_projecting_direction(
+        self, repeat: list[float], rational: bool
+    ) -> None:
+        """Issue #76: a degree-0 direction with a repeated knot keeps its values.
+
+        Direction 0 is of degree 0 in both operands, so the product keeps the function of empty
+        support over the repeat; direction 1 (a quadratic with the simple knot 0.3, times degree
+        0) is projected onto its minimal knots, and direction 0 must come through unchanged. The
+        rational twin checks the product's weights: its weight function is ``f``'s. Oracle: the
+        operands' own evaluations, multiplied, at the file's tolerance. The start repeat is #75's.
+        """
+        f_space = BsplineSpace(
+            [
+                BsplineSpace1D(np.array(repeat), 0),
+                BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0]), 2),
+            ]
+        )
+        values = [[0.4, -0.8, 0.9, 0.1], [-0.6, 0.3, -0.2, 0.7], [0.5, -0.9, 0.8, -0.3]]
+        weights = [[1.0, 1.5, 2.0, 1.25], [1.75, 1.0, 1.5, 2.0], [1.25, 2.0, 1.0, 1.5]]
+        ctrl = np.array(values)[..., None]
+        if rational:
+            ctrl = np.stack([np.array(values), np.array(weights)], axis=-1)
+        f = Bspline(f_space, ctrl, is_rational=rational)
+        constant = BsplineSpace1D(np.array([0.0, 1.0]), 0)
+        g = Bspline(BsplineSpace([constant, constant]), np.array([[[1.7]]]))
+
+        pts = np.random.default_rng(76).uniform(0.02, 0.98, (2000, 2))
+        for h in (f.multiply(g), g.multiply(f)):
+            np.testing.assert_allclose(
+                h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11
+            )
+            if rational:
+                h_w = Bspline(h.space, h.control_points[..., -1:])
+                f_w = Bspline(f.space, f.control_points[..., -1:])
+                np.testing.assert_allclose(h_w.evaluate(pts), f_w.evaluate(pts), atol=1e-11)
+
     @pytest.mark.parametrize("swap", [False, True])
     def test_a_positive_degree_class_that_chains_only_in_the_product_is_refused(
         self, swap: bool

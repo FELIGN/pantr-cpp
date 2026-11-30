@@ -1095,6 +1095,31 @@ TEST_CASE_TEMPLATE("product: a degree-0 start repeat reads the operand's live fu
   }
 }
 
+TEST_CASE_TEMPLATE("product: a degree-0 repeat beside a projecting direction keeps its values", T,
+                   double, float) {
+  // Issue #76. Direction 0 is of degree 0 in both operands, with the double knot 0.5 in f, so its
+  // product is of degree 0 and keeps the function of empty support over the double knot. Direction
+  // 1 times a degree-0 operand needs a projection (the simple knot 0.3 of the quadratic is raised
+  // to Bezier form and projected back), and a direction whose minimal knots are its Bezier knots
+  // must keep its values through it. Oracle: the exact values of the operands, multiplied exactly,
+  // against the exact value of the product, homogeneous coordinate by homogeneous coordinate, so
+  // the rational twin checks the product's weight function too, under the file's bound for the
+  // projected route. The double knot, and once #75's start repeat, in both operand orders.
+  const Dir quadratic{{0, 0, 0, 0.3, 1, 1, 1}, 2};
+  const Dir constant{{0.0, 1.0}, 0};
+  const bs::Bspline<T> g(bspline_test::space_of<T>({constant, constant}), sp(cast_all<T>({1.7})),
+                         false);
+  for (const Dir& repeat : {Dir{{0.0, 0.5, 0.5, 1.0}, 0}, Dir{{0.0, 0.0, 0.5, 1.0}, 0}}) {
+    for (const bool rational : {false, true}) {
+      CAPTURE(repeat.knots);
+      CAPTURE(rational);
+      const bs::Bspline<T> f = make_spline<T>({repeat, quadratic}, 1, rational, 61U);
+      expect_product_values<T>(f, g, bs::multiply<T>(f, g), Route::projected);
+      expect_product_values<T>(g, f, bs::multiply<T>(g, f), Route::projected);
+    }
+  }
+}
+
 TEST_CASE("product: a positive-degree class chained only at the product's tolerance is refused") {
   // Three knots of a linear float operand are separate classes under its own tolerance, but the
   // product groups breakpoints at its tolerance rounded to float, a hair above, where they chain
