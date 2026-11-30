@@ -55,8 +55,9 @@ def join(bspline1: Bspline, bspline2: Bspline, axis: int) -> Bspline:
             and the weights are graded against their own magnitudes separately, since they
             do not share a physical dimension.
         ValueError: If the joined knot vector holds a class of more than ``degree + 1``
-            knots, naming the knot: a knot of either input that is a class of its own under
-            that input's tolerance can lie within the joined vector's, larger with the longer
-            domain, of the junction's ``degree`` copies.
+            knots, naming the knot: knots of the inputs, at least two counting multiplicity,
+            each a class of its own under its input's tolerance, can fall within the joined
+            vector's tolerance (larger, being scaled by the longer domain) of the junction's
+            ``degree`` copies.
     """
     return Bspline._from_handle(ext.cad.join(bspline1._h, bspline2._h, _index(axis)))

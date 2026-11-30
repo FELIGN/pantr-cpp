@@ -541,9 +541,10 @@ template <StorageFloat T>
 ///         points differ in rank or, after making them compatible, in number; `make_compat`, the
 ///         conversion to open form, the degree elevation, the remapping or the knot removal
 ///         refuses (their messages); or the joined knot vector holds a class of more than
-///         `degree + 1` knots, which its space refuses, naming the knot: a knot of either input
-///         that is a class of its own under that input's tolerance can lie within the joined
-///         vector's, larger with the longer domain, of the junction's `degree` copies.
+///         `degree + 1` knots, which its space refuses, naming the knot: knots of the inputs, at
+///         least two counting multiplicity, each a class of its own under its input's tolerance,
+///         can fall within the joined vector's tolerance (larger, being scaled by the longer
+///         domain) of the junction's `degree` copies.
 template <StorageFloat T>
 [[nodiscard]] bspline::Bspline<T> join(const bspline::Bspline<T>& bspline1,
                                        const bspline::Bspline<T>& bspline2, long long axis) {

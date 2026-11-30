@@ -163,7 +163,7 @@
   remove, and by `elevate_degree`, `reduce_degree`, `derivative(keep_degree=True)` and the
   rational `derivative` for any such knot in a direction they work on. A space of positive degree
   now refuses such a knot at construction (above), so of these only `remove_knots` and
-  `elevate_degree` meet one in a space, of degree 0 (`reduce_degree` and `derivative` refuse
+  `elevate_degree` meet one, in a space of degree 0 (`reduce_degree` and `derivative` refuse
   degree 0 first); the C++ 1D entry points, which take a raw knot vector, meet one too, and a
   `C^-1` knot of the original still reaches `derivative(keep_degree=True)` and the rational
   `derivative` through the knot vector of its hodograph. The algorithms index their arrays
@@ -242,11 +242,11 @@
   raises `ValueError` naming both shapes ("ruled requires B-splines whose control nets have the
   same shape after making them compatible, got (3, 2) and (2, 3)."). `make_compat` matches
   interior knot classes only, so inputs whose end knot classes differ (an end function wholly
-  outside the domain, beside `degree + 1` copies of the domain end, or knots outside the
-  domain) can keep nets such as `(3, 2)` and `(2, 3)`; the previous release paired their points by
-  flat index and returned a B-spline whose second end face was not the second input, without an
-  error. Nets of different sizes are refused as before. Inputs whose end knot classes differ while
-  their nets keep one shape are refused too (next entry).
+  outside the domain, or knots outside the domain) can keep nets such as `(3, 2)` and `(2, 3)`;
+  the previous release paired their points by flat index and returned a B-spline whose second end
+  face was not the second input, without an error. Nets of different sizes are refused as before.
+  Inputs whose end knot classes differ while their nets keep one shape are refused too (next
+  entry).
 - **`create_ruled` with end knot classes that differ after `make_compat` while the control nets
   keep one shape** raises `ValueError` naming the direction and both classes ("ruled requires
   B-splines with the same end knot classes after making them compatible, got (3, 2) and (2, 3) in
@@ -706,7 +706,7 @@
 - **`tabulate_basis_derivatives` raises `ZeroDivisionError` at every batch size** when the
   derivative recurrence divides by zero, at order `n_deriv >= 1`. No divisor is zero inside the
   domain; it happens where the knot differences cancel, at a point far outside the domain with
-  `validate=False` (`-1e20` on `[0, 0, 0, 0, 1, 1, 1]` at degree 2), or at a point of the
+  `validate=False` (`-1e20` on `[-1, 0, 0, 0, 1, 1, 1]` at degree 2), or at a point of the
   tolerance band beside a span shorter than the rounding of its offset (`-1e-15` on
   `[0, 0, 0, 1e-32, 1, 1, 1]` at degree 2 with `snap_knots=False`). At degree 0 it never does.
   The previous release raised it below 4096 points and returned without an error for a larger
@@ -1479,8 +1479,7 @@
   interior knot `degree + 1` times and a distinct knot within the tolerance of it (one class of
   `degree + 2` knots, which a space now holds only at degree 0) is now restricted and split away
   from that knot; the previous release refused any restriction or split of it ("would exceed the
-  maximum multiplicity"). The C++ `pantr::bspline::restrict` and `split`
-  are the same.
+  maximum multiplicity"). The C++ `pantr::bspline::restrict` and `split` are the same.
 - **The spaces of `Bspline.restrict` and of both halves of `Bspline.split` keep the parent
   direction's `tolerance`**, as `BsplineSpace1D.restrict` does. They were built with a tolerance
   derived from their own knots, which can be smaller, so on a space built with
@@ -1657,12 +1656,12 @@
   with `knots[degree] == knots[degree + 1]`, or a first knot repeated more than `degree + 1` times,
   which a space now holds only at degree 0) gets correct Bézier, Lagrange and cardinal extraction
   operators, `to_beziers` pieces, cardinal-interval flags (`get_cardinal_intervals`), and `slice` at
-  the start of the domain. Each assumed the first interval started at
-  `knots[degree]` rather than at the last copy of that knot, so the first interval's operator and
-  Bézier piece were wrong (for the knots `[-0.5, -0.25, 0, 0, 0.5, 1, 1.25, 1.5]` at degree 2, a
-  constant piece where the spline varies), the cardinal flags of the interior intervals were
-  shifted, and `slice` at the domain start returned a control point the spline does not take
-  there. Inherited from the previous release.
+  the start of the domain. Each assumed the first interval started at `knots[degree]` rather than
+  at the last copy of that knot, so the first interval's operator and Bézier piece were wrong (for
+  the knots `[-0.5, -0.25, 0, 0, 0.5, 1, 1.25, 1.5]` at degree 2, a constant piece where the
+  spline varies), the cardinal flags of the interior intervals were shifted, and `slice` at the
+  domain start returned a control point the spline does not take there. Inherited from the
+  previous release.
 - **`quasi_interpolate_bspline_distributed` leaves a coefficient that no rank owns at `0`.** Such
   a DOF exists when `cell_active` excludes every cell of its support; the previous release
   assembled the global field with `numpy.empty` and left that coefficient uninitialized.
