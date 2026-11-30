@@ -31,9 +31,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pantr.bezier import Bezier
-from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D
-
 _ROOT = Path(__file__).resolve().parents[1]
 _CHANGELOG = _ROOT / "docs" / "changelog.md"
 _LIST = Path(__file__).resolve().parent / "data" / "removed_names.json"
@@ -54,18 +51,24 @@ def _load() -> tuple[dict[str, list[str]], dict[str, str]]:
     return data["removed"], data["not_removed"]
 
 
-def _unreleased() -> str:
+def _unreleased(changelog: Path = _CHANGELOG) -> str:
     """Return the Unreleased section of the changelog.
+
+    Args:
+        changelog (Path): The changelog to read. Defaults to ``docs/changelog.md``.
 
     Returns:
         str: From its heading to the next release's heading.
+
+    Raises:
+        LookupError: If the changelog has no ``## Unreleased`` section (renamed at a release).
     """
-    text = _CHANGELOG.read_text(encoding="utf-8")
+    text = changelog.read_text(encoding="utf-8")
     start = text.find("## Unreleased")
     if start < 0:
         # At a release the section is renamed: the list then describes that release, and a new
         # one (empty) starts for the next Unreleased section.
-        raise LookupError(f"{_CHANGELOG} has no '## Unreleased' section; roll {_LIST.name} over")
+        raise LookupError(f"{changelog} has no '## Unreleased' section; roll {_LIST.name} over")
     return text[start : text.index("\n## ", start + 1)]
 
 
@@ -85,11 +88,16 @@ def _sentences(section: str) -> list[str]:
     out: list[str] = []
     for block in re.split(r"\n\s*\n|\n(?=\s*[-*] )", section):
         current = ""
-        for piece in re.split(r"(`[^`]*`)", " ".join(block.split())):
+        pieces = re.split(r"(`[^`]*`)", " ".join(block.split()))
+        for i, piece in enumerate(pieces):
             if piece.startswith("`"):
                 current += piece
                 continue
-            parts = re.split(r"(?<=[.!?])\s+(?=[A-Z*(`])", piece)
+            # The next piece's first character (a backtick) decides a cut at this piece's end,
+            # so it is looked at here and taken off again.
+            after = pieces[i + 1][:1] if i + 1 < len(pieces) else ""
+            parts = re.split(r"(?<=[.!?])\s+(?=[A-Z*(`])", piece + after)
+            parts[-1] = parts[-1][: len(parts[-1]) - len(after)]
             current += parts[0]
             for part in parts[1:]:
                 out.append(current)
@@ -98,23 +106,27 @@ def _sentences(section: str) -> list[str]:
     return out
 
 
-def _census() -> set[str]:
+def _census(changelog: Path = _CHANGELOG) -> set[str]:
     """Return the names the Unreleased section's removal sentences mention.
 
+    Args:
+        changelog (Path): The changelog to read. Defaults to ``docs/changelog.md``.
+
     Returns:
-        set[str]: Every backticked name starting with ``pantr.`` or ``_`` in a sentence that
-        contains "gone", "removed" or "no longer" (in any case), or that stands under the
-        section's ``### Removed`` heading.
+        set[str]: Every backticked name starting with ``pantr.``, or with ``_`` in itself or in
+        a dotted part (``Bezier._control_points``), in a sentence that contains "gone",
+        "removed" or "no longer" (in any case), or that stands under the section's
+        ``### Removed`` heading.
     """
     names: set[str] = set()
-    for part in re.split(r"\n(?=### )", _unreleased()):
+    for part in re.split(r"\n(?=### )", _unreleased(changelog)):
         under_removed = part.startswith("### Removed")
         for sentence in _sentences(part):
             if under_removed or _REMOVAL.search(sentence):
                 names.update(
                     name
                     for name in re.findall(r"`([^`]+)`", sentence)
-                    if name.startswith(("pantr.", "_"))
+                    if name.startswith("pantr.") or re.search(r"(^|\.)_", name)
                 )
     return names
 
@@ -159,8 +171,9 @@ def test_listed_names_are_in_the_changelog() -> None:
 def test_census_is_covered() -> None:
     """Every name the census finds is in the list, as removed or as mentioned and kept."""
     removed, not_removed = _load()
+    on_instances = json.loads(_LIST.read_text(encoding="utf-8"))["removed_on_instances"]
     census = _census()
-    assert sorted(census - set(removed) - set(not_removed)) == []
+    assert sorted(census - set(removed) - set(not_removed) - set(on_instances)) == []
     # A kept name the census no longer finds is stale.
     assert sorted(set(not_removed) - census) == []
     assert set(removed).isdisjoint(not_removed)
@@ -191,6 +204,10 @@ def test_every_target_ends_in_a_name_the_changelog_spells() -> None:
 
 def test_removed_instance_attributes_are_absent() -> None:
     """The removed attributes are not set on an instance (a class-level check misses that)."""
+    # Imported here, so that the census command of the module docstring needs no built pantr.
+    from pantr.bezier import Bezier  # noqa: PLC0415
+    from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D  # noqa: PLC0415
+
     space = BsplineSpace1D(np.array([0, 0, 0, 1, 1, 1.0]), 2)
     instances = {
         "Bezier": Bezier(np.array([0.0, 1.0, 3.0])),
@@ -202,3 +219,21 @@ def test_removed_instance_attributes_are_absent() -> None:
     for target in on_instances.values():
         cls, _, attribute = target.partition(".")
         assert not hasattr(instances[cls], attribute), f"a {cls} instance has {attribute}"
+
+
+@pytest.mark.parametrize(
+    ("section", "found"),
+    [
+        pytest.param("### Changed\n\n- `pantr._a` is gone.\n", {"pantr._a"}, id="gone"),
+        pytest.param("### Changed\n\n- `_b` was Removed.\n", {"_b"}, id="removed-any-case"),
+        pytest.param("### Changed\n\n- `_c` is no longer exported.\n", {"_c"}, id="no-longer"),
+        pytest.param("### Removed\n\n- `Foo._d`.\n", {"Foo._d"}, id="removed-heading"),
+        pytest.param("### Changed\n\n- `_e` is faster. `pantr.f` is kept.\n", set(), id="none"),
+        pytest.param("### Changed\n\n- `_g` is new. `_h` is gone.\n", {"_h"}, id="per-sentence"),
+    ],
+)
+def test_census_finds_each_removal_wording(tmp_path: Path, section: str, found: set[str]) -> None:
+    """Each wording the census reads as a removal is found, and only in its own sentence."""
+    changelog = tmp_path / "changelog.md"
+    changelog.write_text(f"# Changelog\n\n## Unreleased\n\n{section}\n## 1.0\n", "utf-8")
+    assert _census(changelog) == found
