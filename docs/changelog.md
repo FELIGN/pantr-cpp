@@ -1417,9 +1417,12 @@
   support and is ignored by the space and by `evaluate`. The product read that function's
   coefficient for its first element and shifted every later element by one, an error of order 1
   with no exception. It now starts each element after the leading functions of empty support, in
-  every direction, rational or not.
-- **`Bspline.multiply` of two or more directions, one of them of degree 0 in both operands with a
-  repeated knot** (#76), returns `f g` and, rational, the product's weights. When another
+  every direction, rational or not. The same shift hit an operand of any degree with a knot closer
+  to the start than the other operand's tolerance (a space restored from its pickled state, or a
+  window from `restrict`, can carry a wider one than its partner's): the product takes that knot
+  into the start, and now reads the operand from past the function over it.
+- **`Bspline.multiply` of two or more directions, one of them of degree 0 in both operands, not
+  periodic, with a repeated knot** (#76), returns `f g` and, rational, the product's weights. When another
   direction needed the projection onto the product's minimal knots, every direction was projected,
   and in the degree-0 one the refinement matrix gives the function of empty support over the
   repeat the row of its live neighbour, so the least squares halved that neighbour's coefficient:

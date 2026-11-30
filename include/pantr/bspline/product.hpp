@@ -30,12 +30,14 @@
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the
 /// system has certified full column rank). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept. Four departures from
+/// before a boundary conversion (`convert_product_boundary`); both are kept. Five departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
 /// of any direction), a control point of the Bézier form no element writes is zero (it was left as
-/// `numpy.empty` left it), only the directions whose minimal knots differ from their Bézier knots
-/// are projected (see `multiply_open_nonrational`), and each operand's multiplicity at a merged
-/// breakpoint is that of the knot the merge paired into it (see `merge_breakpoints`).
+/// `numpy.empty` left it), each element reads an operand from past the copies of its start class
+/// beyond `degree + 1` (see `Breakpoints::first_live`; it read from the front), only the
+/// directions whose minimal knots differ from their Bézier knots are projected (see
+/// `multiply_open_nonrational`), and each operand's multiplicity at a merged breakpoint is that
+/// of the knot the merge paired into it (see `merge_breakpoints`).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
