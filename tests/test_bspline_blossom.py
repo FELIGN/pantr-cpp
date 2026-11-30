@@ -454,6 +454,8 @@ def _bezier_polar_form(points: Sequence[Fraction], args: Sequence[Fraction]) -> 
 
     De Casteljau's algorithm with one argument per level, ``b_i <- (1 - u) b_i + u b_{i+1}``: the
     blossom of the Bezier form, not the de Boor recurrence over the B-spline's knots.
+    :func:`tests.oracles.knot_insertion_exact.blossom` cannot serve below the start beside an empty
+    span: it takes the piece of the span of the largest argument, which is the empty one there.
 
     Args:
         points (Sequence[Fraction]): The ``p + 1`` Bezier control points.
@@ -506,9 +508,12 @@ class TestBlossomBelowAStartBesideAnEmptySpan:
         bound = 8.0 * degree * float(np.finfo(dtype).eps) / 2 * float(np.max(np.abs(ctrl)))
         cases = [[u] * degree for u in (-1e-17, -band / 2, -band, 0.0, 1e-17, 0.5)]
         cases.append([-band * (i + 1) / degree for i in range(degree)])
-        for args in cases:
+        # A wider band, chosen by the caller: the sum of the arguments is far above the bound, so
+        # the check sees the slope of the piece and not only which span the recurrence used.
+        wide = [-0.0625 * (i + 1) for i in range(degree)]
+        for args, tol in [*((c, band) for c in cases), (wide, 0.25)]:
             stored = np.array(args, dtype=dtype)
-            got = float(blossom_fn(knots, degree, ctrl, stored, band)[0])
+            got = float(blossom_fn(knots, degree, ctrl, stored, tol)[0])
             want = _bezier_polar_form(piece, [Fraction(float(a)) for a in stored])
             assert abs(bspline_exact.exact(got) - want) <= bound, (
                 f"args={stored.tolist()} got={got!r} want={float(want)!r}"

@@ -151,9 +151,9 @@ template <StorageFloat T>
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed): `u_values` has `degree`
 ///     entries in ascending order, and the knots and points agree in size. For a value below the
-///     domain start the span is `degree`, which is empty when an external knot precedes a start
-///     repeated `degree + 1` times; `blossom` takes the first non-empty span instead for a value
-///     within its tolerance.
+///     domain start the span is `degree`, which is empty where `knots[degree + 1]` equals the
+///     start `knots[degree]`; `blossom` starts a value within its tolerance below the start from
+///     the first non-empty span instead, so only unvalidated callers reach this rule there.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> blossom_core(std::span<const T> knots, int degree,
                                           mdview<const T, 2> control_points,
@@ -168,11 +168,11 @@ template <StorageFloat T>
                           control_points.data_handle() + static_cast<std::size_t>(n + 1) * rank);
   }
 
-  // The span of the largest value, at least `degree`: on a non-clamped knot vector a value within
-  // the tolerance below the domain start lands on a span left of the first one, whose window
-  // would reach before the first control point (the Numba kernel read the last one there, by
-  // negative indexing). Span `degree` is the first span of the domain, and the first non-empty one
-  // unless the start's knot class reaches past it.
+  // The span of the largest value, at least `degree`: on a non-clamped knot vector a value below
+  // the domain start lands on a span left of the first one, whose window would reach before the
+  // first control point (the Numba kernel read the last one there, by negative indexing). Span
+  // `degree` is the first span of the domain, and the first non-empty one unless the start's knot
+  // class reaches past it.
   const std::ptrdiff_t k =
       (std::max)(blossom_span<T>(knots, u_values[static_cast<std::size_t>(p - 1)], n), p);
   return blossom_from_span<T>(knots, degree, control_points, u_values, k);
@@ -184,8 +184,8 @@ template <StorageFloat T>
 ///
 /// Computes the symmetric multi-affine polar form `f[u_0, ..., u_{p-1}]` by the generalized de Boor
 /// algorithm. The diagonal property gives `f[t, ..., t] == f(t)`, and the blossom is symmetric in
-/// its arguments. Values within `tol` below the domain start, the largest included, give the
-/// polar form of the first non-empty span of the domain.
+/// its arguments. When even the largest value is below the domain start (by at most `tol`), the
+/// value is the polar form of the first non-empty span of the domain.
 ///
 /// Args:
 ///     knots (std::span<const T>): Knot vector, `n + degree + 2` entries.
@@ -236,13 +236,15 @@ template <StorageFloat T>
             [](T x, T y) { return std::isnan(y) ? !std::isnan(x) : x < y; });
   // A largest value below the domain start is within `tol` of it (checked above), so it belongs to
   // the first non-empty span of the domain, the span of the start itself. That is the span
-  // `blossom_core` takes, `degree`, unless an external knot precedes a start repeated `degree + 1`
-  // times: span `degree` is then empty, every weight there has a zero denominator, and the
-  // recurrence returns the first control point.
+  // `blossom_core` takes, `degree`, unless `knots[degree + 1]` equals the start: span `degree` is
+  // then empty (with an external knot before a start repeated `degree + 1` times the recurrence
+  // there returns the first control point). At least `degree`, as in `blossom_core`, keeps the
+  // window inside the control points for a knot vector the checks above do not order.
   if (sorted.back() < knots[d]) {
     const auto n = static_cast<std::ptrdiff_t>(control_points.extent(0)) - 1;
+    const auto p = static_cast<std::ptrdiff_t>(degree);
     return detail::blossom_from_span<T>(knots, degree, control_points, sorted,
-                                        detail::blossom_span<T>(knots, knots[d], n));
+                                        (std::max)(detail::blossom_span<T>(knots, knots[d], n), p));
   }
   return detail::blossom_core<T>(knots, degree, control_points, sorted);
 }
