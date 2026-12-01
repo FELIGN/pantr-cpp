@@ -51,9 +51,10 @@ inline constexpr long long convert_default_continuity = -1;
 ///
 /// `to_periodic` computes `degree - continuity` with a validated continuity, and knot insertion
 /// carries the multiplicity of an existing periodic space, which construction holds to
-/// `[1, degree]` at positive degree. Two callers reach outside the range, both from or to degree
-/// 0: degree reduction to degree 0 (its target is at least 1), and degree elevation of a degree-0
-/// space by `inc` (its target `1 + inc` is a discontinuous seam at degree `inc`).
+/// `[1, degree]` at positive degree. Three callers reach outside the range, all from or to degree
+/// 0: knot insertion into a degree-0 space and degree reduction to degree 0 (the range is empty),
+/// and degree elevation of a degree-0 space by `inc` (its target `1 + inc` is a discontinuous seam
+/// at degree `inc`).
 ///
 /// Args:
 ///     m_bdy (long long): Target boundary multiplicity of the periodic knot vector.

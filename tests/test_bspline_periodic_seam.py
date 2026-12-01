@@ -252,6 +252,29 @@ class TestSeamAboveDegree:
         assert "to_open_bspline" in str(info.value)
 
     @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_the_last_domain_knot_is_the_seam_too(self, degree: int) -> None:
+        """A vector whose first domain knot holds ``p`` copies and its last ``p + 1`` is refused."""
+        knots = _periodic_knots([0.0] * degree + [0.5], degree)
+        end = len(knots) - degree - 1
+        assert knots[end] == 1.0
+        knots = np.insert(knots, end, 1.0)
+        prefix = f"repeats its seam knot 1.0 {degree + 1} times, more than degree = {degree}"
+        with pytest.raises(ValueError, match=re.escape(prefix)):
+            BsplineSpace1D(knots, degree, True, False)
+
+    def test_copies_within_the_tolerance_count_as_one_seam_knot(self) -> None:
+        """Unsnapped copies of the seam within the tolerance are counted as one knot class."""
+        knots = np.array([-0.5, 0.0, 1e-15, 0.5, 1.0, 1.0 + 1e-15, 1.5])
+        with pytest.raises(ValueError, match=re.escape("repeats its seam knot 0.0 2 times")):
+            BsplineSpace1D(knots, 1, True, False)
+
+    def test_a_stored_state_is_refused_too(self) -> None:
+        """A pickled state of such a space no longer loads: ``_from_state`` is held to it too."""
+        knots = _periodic_knots([0.0, 0.0, 0.5], 1)
+        with pytest.raises(ValueError, match=re.escape("repeats its seam knot 0.0 2 times")):
+            BsplineSpace1D._from_state(knots, 1, True, 1e-15)
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
     def test_a_seam_of_degree_copies_constructs(self, degree: int) -> None:
         """Control: the same period with ``p`` copies of the seam is a periodic space."""
         space = BsplineSpace1D(_periodic_knots([0.0] * degree + [0.5], degree), degree, True)

@@ -668,6 +668,11 @@ class Bspline:
                 is periodic with a seam that is not C^1 (seam multiplicity at least
                 the degree). The derivative is discontinuous at the seam, so it has
                 no periodic form.
+            ValueError: If the B-spline is not rational, ``keep_degree=False``, and the
+                differentiated direction is periodic of degree 2 or more with a C^0
+                seam (seam multiplicity equal to the degree): the derivative's seam is
+                discontinuous, which no periodic space of positive degree holds, and
+                its space refuses it (see :class:`BsplineSpace1D`).
 
         Example:
             >>> import numpy as np
@@ -1320,6 +1325,10 @@ class Bspline:
                 the knot insertion that brings an operand to Bezier form
                 ("Inserting these knots would exceed the maximum multiplicity",
                 the operand's ``degree + 1``).
+            ValueError: If a direction is periodic in both operands, of degree 0 in
+                one and positive in the other: the product's seam is discontinuous,
+                which no periodic space of positive degree holds, and its space
+                refuses it (see :class:`BsplineSpace1D`).
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
 

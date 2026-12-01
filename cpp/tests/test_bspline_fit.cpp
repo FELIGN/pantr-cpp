@@ -2820,17 +2820,20 @@ TEST_CASE_TEMPLATE("QuasiInterpolation: periodic spaces are reproduced", T, floa
     }
     check_qi_reproduces<T>({Dir{knots, 4, true}}, 1, 125);
   }
-  SUBCASE("discontinuous (C-1) periodic spaces, degrees 1 to 3, are not spaces") {
-    // Every knot repeated degree + 1 times, the seam included, is a discontinuous seam, which no
-    // periodic space holds: the factory refuses the continuity, and the space the same knots.
-    for (const int p : {1, 2, 3}) {
-      INFO("degree " << p);
-      CHECK_THROWS_AS(static_cast<void>(bs::uniform_periodic_knots<double>(3, p, -1, 0.0, 1.0)),
-                      pantr::value_error);
-      const std::vector<double> knots = bs::uniform_open_knots<double>(3, p, -1, 0.0, 1.0);
-      CHECK_THROWS_AS(
-          static_cast<void>(bs::BsplineSpace1D<double>(std::span<const double>(knots), p, true)),
-          pantr::value_error);
+  SUBCASE("discontinuous (C-1) interior knots of a periodic space, and a C0 seam") {
+    // A periodic space holds its seam at most `degree` times, but an interior knot `degree + 1`
+    // times: there a function lives on one side of the knot only.
+    // Quadratic, the cycle 0, 0.3 (thrice), 0.7 on [0, 1].
+    const std::vector<double> quadratic = {-0.7, -0.3, 0.0, 0.3, 0.3, 0.3, 0.7, 1.0, 1.3, 1.3};
+    check_qi_reproduces<T>({Dir{quadratic, 2, true}}, 1, 301);
+    // Cubic, 3 intervals, C0, on [0.7, 1.7] and [0.9, 1.9]: the abscissa of function 0, the mean of
+    // three copies of the start, rounds below it (0.7 in `double`, 0.9 in `float`) and wraps to the
+    // last interval, so only the cyclic right neighbour holds the function. Bug caught: the right
+    // neighbour not wrapped past the last interval (a refusal of a valid space).
+    for (const double start : {0.7, 0.9}) {
+      INFO("cubic on [" << start << ", " << start + 1.0 << "]");
+      check_qi_reproduces<T>(
+          {Dir{bs::uniform_periodic_knots<double>(3, 3, 0, start, start + 1.0), 3, true}}, 1, 127);
     }
   }
   SUBCASE("quadratic whose knots past the domain are not the images of its own") {

@@ -42,6 +42,10 @@
   knot, nothing changes. A pickle of such a space no longer loads. The refusal of a periodic knot
   vector's boundary multiplicity explains degree 0 only at degree 0, and calls a multiplicity
   above a positive degree a discontinuous seam (as when elevating a periodic spline of degree 0).
+  Two operations whose periodic result would carry such a seam are refused by its space now,
+  where the previous release returned it: the non-rational `derivative()` of a periodic
+  direction of degree 2 or more with a C^0 seam, and `multiply` of two periodic directions one
+  of which has degree 0 and the other a positive degree.
 - **`quasi_interpolate_bspline` on a space with a function that has no knot interval of the
   domain in its support** (an interior knot repeated more than `degree + 1` times, which only a
   space of degree 0 now holds, or a function lying wholly before or after the domain) raises

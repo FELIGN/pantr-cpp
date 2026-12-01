@@ -87,7 +87,7 @@ void check_knots_and_degree(std::span<const T> knots, int degree) {
 /// At `degree + 1` copies the basis is discontinuous (C^-1) there, which no periodic knot vector
 /// carries: `to_periodic_1d` holds the seam multiplicity to `[1, degree]`
 /// (`check_boundary_multiplicity`), so every operation that closes the vector again would refuse
-/// the space. Degree 0, whose seam is one copy, above the degree, is not limited.
+/// the space. Degree 0 is not limited: there one copy of the seam already exceeds the degree.
 ///
 /// Args:
 ///     classes (const KnotClasses<T>&): The vector's knot classes, all of them.

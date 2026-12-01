@@ -289,6 +289,14 @@ TEST_CASE("space1d: a periodic seam may repeat degree times, not more, at positi
        tail)
           .c_str(),
       pantr::value_error);
+  // A float knot is spelled as float32 spells it.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<float>(
+          sp(std::vector<float>{-0.4F, 0.1F, 0.1F, 0.6F, 1.1F, 1.1F, 1.6F}), 1, true)),
+      ("a periodic space of degree 1 repeats its seam knot 0.1 2 times, more than degree = 1" +
+       tail)
+          .c_str(),
+      pantr::value_error);
   // The open vector of the same knots is a space; so is the periodic one with the seam twice.
   CHECK_NOTHROW(static_cast<void>(
       bs::BsplineSpace1D<double>(sp(std::vector<double>{-0.5, 0, 0, 0.5, 1, 1, 1.5}), 1)));
