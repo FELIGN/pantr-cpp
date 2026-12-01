@@ -2828,8 +2828,9 @@ TEST_CASE_TEMPLATE("QuasiInterpolation: periodic spaces are reproduced", T, floa
     check_qi_reproduces<T>({Dir{quadratic, 2, true}}, 1, 301);
     // Cubic, 3 intervals, C0, on [0.7, 1.7] and [0.9, 1.9]: the abscissa of function 0, the mean of
     // three copies of the start, rounds below it (0.7 in `double`, 0.9 in `float`) and wraps to the
-    // last interval, so only the cyclic right neighbour holds the function. Bug caught: the right
-    // neighbour not wrapped past the last interval (a refusal of a valid space).
+    // last interval, which holds the function, since at C0 it straddles the seam. With the seam
+    // repeated `degree + 1` times, which a periodic space no longer holds, only the cyclic right
+    // neighbour held it; this case does not reach that search.
     for (const double start : {0.7, 0.9}) {
       INFO("cubic on [" << start << ", " << start + 1.0 << "]");
       check_qi_reproduces<T>(
