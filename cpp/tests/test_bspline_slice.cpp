@@ -578,13 +578,13 @@ TEST_CASE_TEMPLATE("boundary: the start of an unsnapped space beside a sub-toler
   }
 }
 
-TEST_CASE(
-    "slice: inside a sub-tolerance knot cluster of an unsnapped space, as evaluate reads it") {
+TEST_CASE("slice: inside a sub-tolerance knot cluster of an unsnapped space as evaluate reads it") {
   // Built without snapping, knots `4e-16` apart stay apart, closer than the space's tolerance:
   // `evaluate` reads them as stored, so the function moves from one control point to the next
   // across the cluster. The slice must do the same at every double of the cluster's window.
   // Counted with the tolerance, the knots of the cluster at or left of the span are copies of the
-  // parameter, which at `m >= degree + 1` knots makes the slice a control point, off by order 1.
+  // parameter, which at `m >= degree + 1` knots puts the slice off by order 1 (a control point
+  // once the value is at or past the cluster's `degree`-th knot).
   // Oracles: the exact-rational Cox-de Boor value on the stored knots, within the file's derived
   // bound, and `evaluate`, within `8 (degree + 1) u max|P|`. That second bound is #58's acceptance
   // figure, not derived here: the derived check is the first, and this one only says the two
@@ -668,13 +668,15 @@ TEST_CASE(
   }
 }
 
-TEST_CASE_TEMPLATE("slice: in a snapped space a value within the tolerance of a knot is that knot",
-                   T, double, float) {
+TEST_CASE_TEMPLATE(
+    "slice: in a snapped space a value up to the tolerance above a knot is that knot", T, double,
+    float) {
   // Where every knot class is one value, as snapping makes it, the slice still counts the copies
-  // of a knot within the tolerance of the value (the rule #58 keeps): at a knot of multiplicity
-  // `degree`, a value `0.4 tol` past it is that knot, and the slice is the control point of the
-  // one function non-zero there, copied bit for bit. Counted exactly, the corner cutting would run
-  // at the value and move the result off the copy.
+  // of a knot within the tolerance of the value (the rule #58 keeps). They are counted from the
+  // value's span leftwards, so only a value at or above the knot takes it: at a knot of
+  // multiplicity `degree`, a value `0.4 tol` past it is that knot, and the slice is the control
+  // point of the one function non-zero there, copied bit for bit. Counted exactly, the corner
+  // cutting would run at the value and move the result off the copy.
   for (int degree = 1; degree <= 3; ++degree) {
     CAPTURE(degree);
     const std::vector<double> interior(static_cast<std::size_t>(degree), 0.5);
@@ -693,14 +695,42 @@ TEST_CASE_TEMPLATE("slice: in a snapped space a value within the tolerance of a 
     const double knot = static_cast<double>(knots[static_cast<std::size_t>(degree) + 1]);
     const double u = knot + 0.4 * space.tolerance();
     REQUIRE(u > knot);
-    // The function non-zero at the knot is the one after the first `degree + 1` functions'
-    // window: index `degree`, whose control point is row `degree`.
+    // At a knot of multiplicity `degree` the one function non-zero there is index `degree` (the
+    // last of the first `degree + 1`), whose control point is row `degree`.
     const pantr::NdArray<T> got = bs::slice_point<T>(crv, 0, u);
     const pantr::NdArray<T> at_knot = bs::slice_point<T>(crv, 0, knot);
     for (std::size_t c = 0; c < 2; ++c) {
       CHECK(got.data()[c] == cp[static_cast<std::size_t>(degree) * 2 + c]);
       CHECK(at_knot.data()[c] == cp[static_cast<std::size_t>(degree) * 2 + c]);
     }
+  }
+}
+
+TEST_CASE("slice: an unsnapped knot pair at the class boundary reads as classify_knots cuts it") {
+  // `class_has_other_values` restates the step test of `classify_knots` (a step at most `tol`
+  // joins a class), so a pair exactly `tol` apart is one class read as stored, and a pair
+  // `1.5 tol` apart is two classes, each one value, where the kept rule takes a value up to `tol`
+  // above a knot as that knot. Degree 1, control points `[0, 1, 2, 3]`, and every value dyadic, so
+  // each result is exact and compared for equality.
+  static constexpr double tol = 0x1p-49;
+  const auto curve = [](double second) {
+    const bs::BsplineSpace1D<double> space(sp(std::vector<double>{0, 0, 0.5, second, 1, 1}), 1,
+                                           false, false);
+    REQUIRE(space.tolerance() == tol);
+    REQUIRE(space.knots()[3] == second);
+    return bs::Bspline<double>(
+        bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
+        sp(std::vector<double>{0, 1, 2, 3}), false);
+  };
+  {
+    // One class: at `0.5 + tol / 4` the stored function is a quarter of the way from 1 to 2.
+    const bs::Bspline<double> crv = curve(0.5 + tol);
+    CHECK(bs::slice_point<double>(crv, 0, 0.5 + tol / 4).data()[0] == 1.25);
+  }
+  {
+    // Two classes: `0.5 + tol / 4` is taken as the knot `0.5`, whose control point is 1.
+    const bs::Bspline<double> crv = curve(0.5 + 1.5 * tol);
+    CHECK(bs::slice_point<double>(crv, 0, 0.5 + tol / 4).data()[0] == 1.0);
   }
 }
 
