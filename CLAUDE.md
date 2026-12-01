@@ -139,6 +139,14 @@ The local suite passing is necessary but not sufficient. Known traps:
 - **`python -I` ignores `PYTHONPATH`.** Isolated mode drops every `PYTHON*` variable, so a probe
   run with it imports whatever `pantr` the environment resolves, not the worktree's, and gives
   no error. Run probes without `-I`, and assert `pantr.__file__` points into your worktree.
+- **Launch ad-hoc MPI scripts as `mpiexec -n N python -m mpi4py script.py`.** With a plain
+  `python script.py`, an exception on one rank ends that rank only, and the others wait in their
+  next collective for good; seen with Intel MPI. `-m mpi4py` aborts every rank on an unhandled
+  exception. `benchmarks/compare.py` launches this way.
+- **The GIL timing tests (`tests/test_gil_release.py`) can fail on a loaded host.** They measure
+  how long a ticker thread is blocked, so a busy machine can starve the ticker or the call. Before
+  reading a failure there as a regression, wait for the host to quiet down and rerun the file
+  alone.
 - **CI is the finish line, not the push.** After creating a PR, watch it (`gh pr checks <n> --watch`)
   and do not report the work as done until every required check passes. Avoid pushing twice in quick
   succession: `ci.yaml` sets `cancel-in-progress: true`, so a second push cancels the first run's
