@@ -258,13 +258,6 @@ void def_thb_space(nb::module_& m, const char* name) {
           },
           nb::arg("cid"), "A fresh array of the global dofs whose support meets a cell.")
       .def(
-          "num_active_on",
-          [](const S& s, std::int64_t cid) {
-            const ReleaseGil release(table_on_pool(s));
-            return static_cast<std::int64_t>(s.num_active_on(cid));
-          },
-          nb::arg("cid"), "The number of functions whose support meets a cell.")
-      .def(
           "max_active_per_cell",
           [](const S& s) {
             const ReleaseGil release(table_on_pool(s));

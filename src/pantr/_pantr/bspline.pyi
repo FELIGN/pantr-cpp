@@ -1716,28 +1716,6 @@ def coupling_graph(
 ]:
     """The coupling graph of a tensor-product space: (n, xadj, adjncy, edge_weights, vertex_weights), read-only."""
 
-def coupling_graph_from_incidence(
-    n_cells: int,
-    n_dofs: int,
-    cell_ptr: Annotated[
-        NDArray[numpy.int64], dict(shape=(None,), order="C", device="cpu", writable=False)
-    ],
-    dofs: Annotated[
-        NDArray[numpy.int64], dict(shape=(None,), order="C", device="cpu", writable=False)
-    ],
-    cell_weights: Annotated[
-        NDArray[numpy.float64], dict(shape=(None,), order="C", device="cpu", writable=False)
-    ]
-    | None,
-) -> tuple[
-    int,
-    Annotated[NDArray[numpy.int64], dict(writable=False)],
-    Annotated[NDArray[numpy.int64], dict(writable=False)],
-    Annotated[NDArray[numpy.int64], dict(writable=False)],
-    Annotated[NDArray[numpy.float64], dict(writable=False)],
-]:
-    """The coupling graph of a cell -> DOF incidence in CSR form, as coupling_graph returns it."""
-
 def partition_graph_spectral(
     num_vertices: int,
     xadj: Annotated[
@@ -1823,9 +1801,6 @@ class THBSplineSpaceF64:
     def active_basis(self, cid: int) -> NDArray[numpy.int64]:
         """A fresh array of the global dofs whose support meets a cell."""
 
-    def num_active_on(self, cid: int) -> int:
-        """The number of functions whose support meets a cell."""
-
     def max_active_per_cell(self) -> int:
         """The largest number of active functions on a cell."""
 
@@ -1910,9 +1885,6 @@ class THBSplineSpaceF32:
 
     def active_basis(self, cid: int) -> NDArray[numpy.int64]:
         """A fresh array of the global dofs whose support meets a cell."""
-
-    def num_active_on(self, cid: int) -> int:
-        """The number of functions whose support meets a cell."""
 
     def max_active_per_cell(self) -> int:
         """The largest number of active functions on a cell."""
