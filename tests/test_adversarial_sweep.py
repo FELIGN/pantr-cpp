@@ -382,7 +382,7 @@ def test_in_domain_round_trips_grade_by_their_tolerance() -> None:
     # inverted by LU against the identity, which bounds the right residual `A B - I` at the
     # `cond(A) eps` tier the check's tolerance is built on; the left residual `B A - I` is bounded
     # only at a `cond(A)^2 eps` tier, and grading it reported BUG for bernstein_lagrange in
-    # float64 at degrees 27 to 37.
+    # float64 at high degree.
     unit = 0
     for pair, degree, dtype in _in_domain_round_trips():
         tol = _round_trip_tolerance(pair, degree, dtype)
@@ -397,8 +397,8 @@ def test_in_domain_round_trips_grade_by_their_tolerance() -> None:
 
 
 def test_bernstein_lagrange_round_trip_at_degree_27_grades_ok() -> None:
-    # Issue #90's reproduction: the first degree at which grading `B A - I` reported BUG. Its
-    # tolerance is below 1, so the grade is OK.
+    # Issue #90's reproduction, a degree at which grading `B A - I` reported BUG. Its tolerance is
+    # below 1, so the grade is OK.
     pair = next(p for p in _probes_basis._ROUND_TRIPS if p.label == "bernstein_lagrange")
     dtype = np.dtype(np.float64)
     assert _round_trip_tolerance(pair, 27, dtype) < 1.0
@@ -406,36 +406,61 @@ def test_bernstein_lagrange_round_trip_at_degree_27_grades_ok() -> None:
     assert outcome.verdict is Verdict.OK, (outcome.verdict.name, outcome.detail)
 
 
-def _scaled(backward: npt.NDArray[Any]) -> npt.NDArray[Any]:
-    """Return ``backward`` scaled by ``1 + 1e-6``, which moves only the diagonal of ``A B``."""
-    return backward * (1.0 + 1e-6)
+def _scaled(backward: npt.NDArray[Any], step: float) -> npt.NDArray[Any]:
+    """Return ``backward`` scaled by ``1 + step``: ``A B`` becomes ``(1 + step) A B``.
+
+    Its diagonal moves by about ``step``, every other entry by ``step`` times the residual.
+    """
+    return backward * (1.0 + step)
 
 
-def _off_diagonal(backward: npt.NDArray[Any]) -> npt.NDArray[Any]:
-    """Return ``backward`` with ``1e-6`` added to entry ``(0, 1)``, off the diagonal of ``A B``."""
+def _off_diagonal(backward: npt.NDArray[Any], step: float) -> npt.NDArray[Any]:
+    """Return ``backward`` plus ``step`` times its column 0 in column 1.
+
+    That is ``B (I + step E01)``, so ``A B`` becomes ``A B (I + step E01)``: its off-diagonal
+    entry ``(0, 1)`` moves by about ``step``, every other entry by ``step`` times the residual.
+    """
     out = np.array(backward, copy=True)
-    out[0, 1] += 1e-6
+    out[:, 1] += step * out[:, 0]
     return out
 
 
+@pytest.mark.parametrize("step", [1e-6, -1e-6], ids=["up", "down"])
 @pytest.mark.parametrize("perturb", [_scaled, _off_diagonal], ids=["scaled", "off_diagonal"])
 @pytest.mark.parametrize("pair", _probes_basis._ROUND_TRIPS, ids=lambda p: p.label)
 def test_round_trip_catches_a_wrong_inverse(
-    pair: Any, perturb: Callable[[npt.NDArray[Any]], npt.NDArray[Any]]
+    pair: Any, perturb: Callable[[npt.NDArray[Any], float], npt.NDArray[Any]], step: float
 ) -> None:
-    # A backward builder off by `1e-6` (scaled by `1 + 1e-6`, or one entry shifted) moves an
-    # entry of `A B - I` by about `1e-6`, plus `1e-6` times the true residual, so the check must
-    # grade it BUG wherever its tolerance is well below that (asserted at degree 3 in float64).
+    # A backward builder off by `step` (scaled by `1 + step`, or one column sheared) moves an
+    # entry of `A B - I` by about `|step|`, of either sign, plus `|step|` times the true residual,
+    # so the check must grade it BUG wherever its tolerance is well below that (asserted at
+    # degree 3 in float64).
     dtype = np.dtype(np.float64)
-    assert _round_trip_tolerance(pair, 3, dtype) < 1e-9
+    assert _round_trip_tolerance(pair, 3, dtype) < 1e-3 * abs(step)
 
     def wrong_backward(degree: int, dt: Any) -> Any:
-        return perturb(np.asarray(pair.backward(degree, dt)))
+        return perturb(np.asarray(pair.backward(degree, dt)), step)
 
     wrong = pair._replace(backward=wrong_backward)
     outcome = run_case(0, _probes_basis._round_trip_case(wrong, 3, dtype))
     assert outcome.verdict is Verdict.BUG, (outcome.verdict.name, outcome.detail)
     assert outcome.kind == "invariant:round-trip-identity"
+
+
+def test_round_trip_grades_the_right_residual_not_the_left() -> None:
+    # Which product is graded, pinned on exact data rather than on a builder's rounding. With
+    # `A = [[1, s], [0, 1]]`, `s = 2**20`, and `B = A^-1 (I + R)`, `R = 2**-20 E10`, every entry
+    # is a power of two, so `A B = I + R` and `B A = I + A^-1 R A` are exact: the right residual
+    # is `2**-20`, far below the tolerance (`cond(A)` is about `2**40`), and the left one is
+    # `2**20`, far above it. Grading `B A` would report this `B` as a BUG.
+    s = 2.0**20
+    forward = np.array([[1.0, s], [0.0, 1.0]])
+    back = np.array([[0.0, -s], [1.0 / s, 1.0]])
+    pair = _probes_basis._RoundTrip(
+        "shear", lambda _d, _t: forward, lambda _d, _t: back, lambda _d, _t: back, ()
+    )
+    outcome = run_case(0, _probes_basis._round_trip_case(pair, 1, np.dtype(np.float64)))
+    assert outcome.verdict is Verdict.OK, (outcome.verdict.name, outcome.detail)
 
 
 def _diagonal_round_trip(scale: float, backward: npt.NDArray[np.float64] | None = None) -> Any:
