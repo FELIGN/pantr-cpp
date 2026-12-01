@@ -1412,6 +1412,31 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`Bspline.multiply` of a degree-0 spline whose first knot repeats** (#75) returns `f g`. Degree
+  0 may repeat its first knot, as in `[0, 0, 0.5, 1]`, whose first basis function has empty
+  support and is ignored by the space and by `evaluate`. The product read that function's
+  coefficient for its first element and shifted every later element by one, an error of order 1
+  with no exception. It now starts each element after the leading functions of empty support, in
+  every direction, rational or not. The same shift hit an operand of any degree with a knot closer
+  to the start than the other operand's tolerance (a space restored from its pickled state, or a
+  window from `restrict`, can carry a wider one than its partner's): the product takes that knot
+  into the start, and now reads the operand from past the function over it.
+- **`Bspline.multiply` of two or more directions, one of them not periodic, of degree 0 in both
+  operands, with a repeated knot** (#76), returns `f g` and, rational, the product's weights. When
+  another direction needed the projection onto the product's minimal knots, every direction was
+  projected, and in the degree-0 one the refinement matrix gives the function of empty support over
+  the repeat the row of its live neighbor, so the least squares halved that neighbor's coefficient:
+  values off by order 1, or, rational, right values with wrong weights. Only the directions whose
+  minimal knots differ from their Bézier knots are now projected.
+- **`Bspline.multiply` of operands with knots closer than the tolerance but a few units in the
+  last place apart** (#77) returns `f g`. The two knots become one breakpoint at their midpoint,
+  and each operand's multiplicity there was looked up among its knots at or above the midpoint,
+  which misses the lower knot of the pair once the rounded midpoint lies above it (from about 2
+  units in the last place apart up to the tolerance, 16 units at 0.5 in either precision). The
+  operand then took the midpoint as a new knot: at a simple knot the product was wrong by order 1
+  with no exception, at a repeated one it was refused ("Inserting these knots would exceed the
+  maximum multiplicity"). Each operand now keeps the multiplicity of the knot the merge paired
+  into the breakpoint. Inherited from the previous release.
 - **`Bspline.slice` and `Bspline.boundary` at the end of a domain only a few ulps wider than the
   space's tolerance** (a space built with `snap_knots=False`) return the curve's value at the end.
   The end was tested as `value <= start + tol`, and the rounded `start + tol` could reach the end,

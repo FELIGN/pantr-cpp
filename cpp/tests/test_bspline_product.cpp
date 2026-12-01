@@ -53,9 +53,9 @@
 //     form for general knots and none was derived: it is admitted as 2, a heuristic, for the
 //     meshes used here (the knot spacings of every case below differ by factors of at most 4,
 //     and the product degrees are at most 6). One pass is `K -> 2 K + c` with
-//     `c = 2 (6 r + 1) + 1`. A multi-direction product passes every direction when any needs it,
-//     a converted direction passes once more, and the conversion of the operands to open form
-//     repeats stage 1.
+//     `c = 2 (6 r + 1) + 1`. A multi-direction product passes each direction that needs it, at
+//     most every direction, a converted direction passes once more, and the conversion of the
+//     operands to open form repeats stage 1.
 // The derived `K` is under the conservative tier of `pantr::tolerance` (`4096 eps(T) = 8192 u`)
 // for every case below. `derivative_bounds` adds the tier itself for the degree-keeping
 // derivatives, the bound the derivative tests assert for that quantity.
@@ -265,7 +265,7 @@ enum class Route : std::uint8_t {
 /// stages 1 and 2, then one pass of stage 3 per least-squares change of representation,
 /// `K -> 2 K + c` with `c = 12 r + 3` (`(6 r + 1)` roundings of a refinement-matrix entry times the
 /// admitted basis-condition constant 2, plus the final rounding to `T`; `r` the largest product
-/// degree). A multi-direction product projects every direction when any needs it (`dim` passes);
+/// degree). A multi-direction product projects each direction that needs it (at most `dim` passes);
 /// a converted direction costs one more, and its operands' conversion to open form doubles the
 /// refinement count of stage 1.
 double product_units(const std::vector<std::size_t>& p, const std::vector<std::size_t>& q,
@@ -533,7 +533,7 @@ const std::vector<CaseN>& surface_cases() {
 TEST_CASE_TEMPLATE("product: exact-rational values, two directions", T, double, float) {
   // Oracle: exact-rational evaluation of f, g and h on a tensor grid of exact points. The
   // multi-direction path of `multiply` is its own code (the tensor-product Bernstein formula, a
-  // projection in every direction when any needs it).
+  // projection in each direction that needs it).
   for (const CaseN& c : surface_cases()) {
     for (const Kind kind : kKinds) {
       CAPTURE(c.name);
@@ -1057,6 +1057,168 @@ TEST_CASE_TEMPLATE("product: a dropped copy leaves the projected product too", T
   const bs::Bspline<T> h = bs::multiply<T>(f, g);
   CHECK(knots_of<T>(h, 0) == cast_all<T>({0, 0, 0, 0.25, 0.5, 0.5, 0.5, 1, 1, 1}));
   expect_product_values<T>(f, g, h, Route::projected);
+}
+
+TEST_CASE_TEMPLATE("product: a degree-0 start repeat reads the operand's live functions", T, double,
+                   float) {
+  // Issue #75. A degree-0 space may repeat its first knot: on [0, 0, 0.5, 1] the first function
+  // has the empty support [0, 0), so it is identically zero and the space ignores its
+  // coefficient. Each element of the product must read the functions after the dead ones. The
+  // dead coefficients (5, -4) differ from the live ones, so reading one is an error of order 1.
+  // Oracle: the exact values of the operands, multiplied exactly, against the exact value of the
+  // product, under the file's bound for the Bezier route: a simple degree-0 knot times degree q
+  // gives m_f + q = 1 + q = r + 1 in the Bezier and the minimal form alike, and a product of
+  // degree 0 keeps each operand's multiplicity. Both operand orders, rational and not, and the
+  // repeat in either direction of a 2D product. A start repeat beside an end repeat, whose
+  // function of empty support is past the last element, checks that only the start is skipped.
+  const Dir one_dead{{0.0, 0.0, 0.5, 1.0}, 0};
+  const Dir two_dead{{0.0, 0.0, 0.0, 0.5, 1.0}, 0};
+  const Dir both_ends{{0.0, 0.0, 0.5, 1.0, 1.0}, 0};
+  const Dir linear{clamped(1, {}), 1};
+  const Dir quadratic{clamped(2, {}), 2};
+  for (const bool rational : {false, true}) {
+    CAPTURE(rational);
+    const bs::Bspline<T> g = rational ? curve<T>(linear, {0.3, 1.0, 1.7, 2.0}, true)
+                                      : curve<T>(linear, {0.3, 1.7}, false);
+    const bs::Bspline<T> f1 = curve<T>(one_dead, {5.0, 2.0, 3.0}, false);
+    const bs::Bspline<T> f2 = curve<T>(two_dead, {5.0, -4.0, 2.0, 3.0}, false);
+    const bs::Bspline<T> f3 = curve<T>(both_ends, {5.0, 2.0, 3.0, -1.0}, false);
+    for (const bs::Bspline<T>* f : {&f1, &f2, &f3}) {
+      expect_product_values<T>(*f, g, bs::multiply<T>(*f, g), Route::bezier);
+      expect_product_values<T>(g, *f, bs::multiply<T>(g, *f), Route::bezier);
+    }
+    const bs::Bspline<T> f1r =
+        rational ? curve<T>(one_dead, {5.0, 1.5, 2.0, 1.0, 3.0, 2.0}, true) : f1;
+    expect_product_values<T>(f1r, f2, bs::multiply<T>(f1r, f2), Route::bezier);
+
+    const bs::Bspline<T> a = make_spline<T>({linear, one_dead}, 1, rational, 51U);
+    const bs::Bspline<T> b = make_spline<T>({two_dead, quadratic}, 1, false, 52U);
+    expect_product_values<T>(a, b, bs::multiply<T>(a, b), Route::bezier);
+    expect_product_values<T>(b, a, bs::multiply<T>(b, a), Route::bezier);
+  }
+}
+
+TEST_CASE_TEMPLATE("product: a degree-0 repeat beside a projecting direction keeps its values", T,
+                   double, float) {
+  // Issue #76. Direction 0 is of degree 0 in both operands, with the double knot 0.5 in f, so its
+  // product is of degree 0 and keeps the function of empty support over the double knot. Direction
+  // 1 times a degree-0 operand needs a projection (the simple knot 0.3 of the quadratic is raised
+  // to Bezier form and projected back), and a direction whose minimal knots are its Bezier knots
+  // must keep its values through it. Oracle: the exact values of the operands, multiplied exactly,
+  // against the exact value of the product, homogeneous coordinate by homogeneous coordinate, so
+  // the rational twin checks the product's weight function too, under the file's bound for the
+  // projected route. The double knot, and once #75's start repeat, in both operand orders.
+  const Dir quadratic{{0, 0, 0, 0.3, 1, 1, 1}, 2};
+  const Dir constant{{0.0, 1.0}, 0};
+  const bs::Bspline<T> g(bspline_test::space_of<T>({constant, constant}), sp(cast_all<T>({1.7})),
+                         false);
+  for (const Dir& repeat : {Dir{{0.0, 0.5, 0.5, 1.0}, 0}, Dir{{0.0, 0.0, 0.5, 1.0}, 0}}) {
+    for (const bool rational : {false, true}) {
+      CAPTURE(repeat.knots);
+      CAPTURE(rational);
+      const bs::Bspline<T> f = make_spline<T>({repeat, quadratic}, 1, rational, 61U);
+      for (const bool swap : {false, true}) {
+        CAPTURE(swap);
+        const bs::Bspline<T> h = swap ? bs::multiply<T>(g, f) : bs::multiply<T>(f, g);
+        // The premise: direction 1 is projected back to the simple knot 0.3.
+        const bs::BsplineSpace1D<T>& s1 = dir_space<T>(h, 1);
+        expect_structure(interior_structure<T>(s1), {{0.3, 1}}, s1.tolerance());
+        expect_product_values<T>(swap ? g : f, swap ? f : g, h, Route::projected);
+      }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands' multiplicity", T,
+                   double, float) {
+  // Issue #77. Two operand knots within the tolerance become one breakpoint at their midpoint,
+  // and each operand keeps its own multiplicity there. The midpoint lies above the lower knot as
+  // soon as the two are about 2 units in the last place apart, which a lookup of the midpoint
+  // among the knots at or above it misses. A simple knot 0.5 of two linear operands (the
+  // multiplicity max(1 + 1, 1 + 1) = 2 = r) and a double knot 0.3 of two quadratic ones
+  // (max(2 + 2, 2 + 2) = 4 = r), n units in the last place apart, from 2 to the most the
+  // tolerance merges. Oracle: tabulated structure, one breakpoint of that multiplicity above the
+  // lower knot (the case the lookup missed), and the exact values of the operands, multiplied
+  // exactly, against the exact value of the product under the file's bound for the Bezier route.
+  // That bound derives the rounding alone, not the merge's move of the knot by n / 2 units, which
+  // the product's values also carry: at the double knot's widest pair the move reaches the
+  // bound's size, so there only the structure is checked (the old failure was a refusal).
+  // Both operand orders.
+  struct Merged {
+    double knot;
+    int degree;
+    std::int64_t mult;
+    bool values_at_widest;
+  };
+  for (const Merged c : {Merged{0.5, 1, 2, true}, Merged{0.3, 2, 4, false}}) {
+    const auto x = static_cast<T>(c.knot);
+    const auto ulp = static_cast<double>(std::nextafter(x, T{1}) - x);
+    const std::vector<double> repeat(static_cast<std::size_t>(c.degree), static_cast<double>(x));
+    const bs::Bspline<T> f =
+        make_spline<T>({Dir{clamped(c.degree, repeat), c.degree}}, 1, false, 71U);
+    const double tol = dir_space<T>(f, 0).tolerance();
+    const auto widest = static_cast<int>(tol / ulp);
+    REQUIRE(widest >= 2);
+    for (const int n : {2, widest}) {
+      CAPTURE(c.knot);
+      CAPTURE(n);
+      T y = x;
+      for (int i = 0; i < n; ++i) {
+        y = std::nextafter(y, T{1});
+      }
+      const std::vector<double> upper(static_cast<std::size_t>(c.degree), static_cast<double>(y));
+      const bs::Bspline<T> g =
+          make_spline<T>({Dir{clamped(c.degree, upper), c.degree}}, 1, false, 72U);
+      for (const bool swap : {false, true}) {
+        CAPTURE(swap);
+        const bs::Bspline<T>& a = swap ? g : f;
+        const bs::Bspline<T>& b = swap ? f : g;
+        const bs::Bspline<T> h = bs::multiply<T>(a, b);
+        const std::vector<Break> got = interior_structure<T>(dir_space<T>(h, 0));
+        expect_structure(got, {{c.knot, c.mult}}, tol);
+        CHECK(got.at(0).knot > static_cast<double>(x));
+        if (n == 2 || c.values_at_widest) {
+          expect_product_values<T>(a, b, h, Route::bezier);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("product: the function over a knot absorbed into the start class is skipped", T,
+                   double, float) {
+  // The product groups a direction's knots at the larger of its operands' tolerances. `g` is
+  // restored with a stored tolerance wider than the distance from the start to `f`'s knot
+  // `delta`, so there `delta` joins `f`'s start class, which the product takes as one point: the
+  // function over `[0, delta)` is treated as zero and each element must read `f` from past it.
+  // The first element then reads `f`'s live coefficients over `[delta, 0.5]` as a polynomial
+  // over `[0, 0.5]`, which moves the values by the knot's move times `f`'s slope there, a term the
+  // file's bound does not derive; `f` is constant there (its live coefficients are 2 and 2), so
+  // that term is zero and the bound applies. Nothing is evaluated below `delta`. Oracle: the
+  // exact values of the operands, multiplied exactly, against the exact value of the product
+  // under the file's bound for the Bezier route (both operands linear with no shared interior
+  // knot: `m_h = 1 + 1 = r` at 0.5), and the premise that `delta` was absorbed: the product
+  // keeps no breakpoint but 0.5. Reading `f` from its front takes the coefficient 5 for the
+  // first element, an error of order 1. Both operand orders.
+  const double delta = 0x1p-12;
+  const double wide = 0x1p-8;
+  const bs::Bspline<T> f =
+      curve<T>(Dir{{0.0, 0.0, delta, 0.5, 1.0, 1.0}, 1}, {5.0, 2.0, 2.0, 3.0}, false);
+  const std::vector<T> kg = cast_all<T>({0.0, 0.0, 1.0, 1.0});
+  const bs::Bspline<T> g(
+      bs::BsplineSpace<T>({bs::BsplineSpace1D<T>::from_state(sp(kg), 1, false, wide)}),
+      sp(cast_all<T>({0.3, 1.7})), false);
+  REQUIRE(dir_space<T>(f, 0).tolerance() < delta);
+  REQUIRE(dir_space<T>(g, 0).tolerance() > delta);
+  for (const bool swap : {false, true}) {
+    CAPTURE(swap);
+    const bs::Bspline<T>& a = swap ? g : f;
+    const bs::Bspline<T>& b = swap ? f : g;
+    const bs::Bspline<T> h = bs::multiply<T>(a, b);
+    const bs::BsplineSpace1D<T> s0 = dir_space<T>(h, 0);
+    expect_structure(interior_structure<T>(s0), {{0.5, 2}}, s0.tolerance());
+    expect_product_values<T>(a, b, h, Route::bezier);
+  }
 }
 
 TEST_CASE("product: a positive-degree class chained only at the product's tolerance is refused") {

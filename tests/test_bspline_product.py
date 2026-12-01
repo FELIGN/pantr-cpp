@@ -259,6 +259,157 @@ class TestEdgeCases:
         pts = eval_pts()
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
 
+    @pytest.mark.parametrize("rational", [False, True])
+    @pytest.mark.parametrize("swap", [False, True])
+    @pytest.mark.parametrize(
+        ("knots", "ctrl"),
+        [
+            ([0.0, 0.0, 0.5, 1.0], [5.0, 2.0, 3.0]),
+            ([0.0, 0.0, 0.0, 0.5, 1.0], [5.0, -4.0, 2.0, 3.0]),
+            ([0.0, 0.0, 1.0], [5.0, 2.0]),
+            ([0.0, 0.0, 0.5, 1.0, 1.0], [5.0, 2.0, 3.0, -1.0]),
+        ],
+    )
+    def test_degree_0_start_repeat_reads_the_live_functions(
+        self, knots: list[float], ctrl: list[float], swap: bool, rational: bool
+    ) -> None:
+        """Issue #75: a degree-0 operand with a repeated first knot times a linear spline.
+
+        The first function of ``[0, 0, 0.5, 1]`` has the empty support ``[0, 0)``, so it is
+        identically zero and the space ignores its coefficient (5 here); the product must read the
+        functions after it (also with no interior knot, and beside a repeated last knot, whose
+        function of empty support is past the elements). Oracle: the operands' own evaluations,
+        multiplied, at the file's tolerance.
+        """
+        f = make_bspline(knots, 0, [[c] for c in ctrl])
+        g_ctrl = [[0.3, 1.0], [1.7, 2.0]] if rational else [[0.3], [1.7]]
+        g = make_bspline([0.0, 0.0, 1.0, 1.0], 1, g_ctrl, is_rational=rational)
+
+        h = g.multiply(f) if swap else f.multiply(g)
+
+        pts = eval_pts()
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
+
+    @pytest.mark.parametrize("rational", [False, True])
+    def test_degree_0_start_repeat_in_either_direction_of_a_2d_product(
+        self, rational: bool
+    ) -> None:
+        """Issue #75: the start repeat read along each axis of a 2D control net.
+
+        ``f`` repeats its first knot in direction 1 and ``g`` in direction 0, both at degree 0,
+        beside a linear and a quadratic direction. Oracle: the operands' own evaluations,
+        multiplied, at the file's tolerance.
+        """
+        one_dead = BsplineSpace1D(np.array([0.0, 0.0, 0.5, 1.0]), 0)
+        two_dead = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.5, 1.0]), 0)
+        linear = BsplineSpace1D(np.array([0.0, 0.0, 1.0, 1.0]), 1)
+        quadratic = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]), 2)
+        if rational:
+            f_ctrl = [[[5.0, 1.0], [1.0, 1.5], [-2.0, 2.0]], [[-3.0, 2.0], [0.5, 1.0], [2.5, 1.5]]]
+        else:
+            f_ctrl = [[[5.0], [1.0], [-2.0]], [[-3.0], [0.5], [2.5]]]
+        f = Bspline(BsplineSpace([linear, one_dead]), np.array(f_ctrl), is_rational=rational)
+        g_ctrl = [
+            [[4.0], [-4.0], [3.0]],
+            [[1.0], [2.0], [-1.0]],
+            [[0.5], [1.5], [-2.0]],
+            [[-1.0], [0.25], [1.0]],
+        ]
+        g = Bspline(BsplineSpace([two_dead, quadratic]), np.array(g_ctrl))
+
+        pts = np.random.default_rng(75).uniform(0.0, 1.0, (400, 2))
+        for h in (f.multiply(g), g.multiply(f)):
+            np.testing.assert_allclose(
+                h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11
+            )
+
+    @pytest.mark.parametrize("rational", [False, True])
+    @pytest.mark.parametrize("repeat", [[0.0, 0.5, 0.5, 1.0], [0.0, 0.0, 0.5, 1.0]])
+    def test_degree_0_repeat_beside_a_projecting_direction(
+        self, repeat: list[float], rational: bool
+    ) -> None:
+        """Issue #76: a degree-0 direction with a repeated knot keeps its values.
+
+        Direction 0 is of degree 0 in both operands, so the product keeps the function of empty
+        support over the repeat; direction 1 (a quadratic with the simple knot 0.3, times degree
+        0) is projected onto its minimal knots, and direction 0 must come through unchanged. The
+        rational twin checks the product's weights: its weight function is ``f``'s. Oracle: the
+        operands' own evaluations, multiplied, at the file's tolerance. The start repeat is #75's.
+        """
+        f_space = BsplineSpace(
+            [
+                BsplineSpace1D(np.array(repeat), 0),
+                BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0]), 2),
+            ]
+        )
+        values = [[0.4, -0.8, 0.9, 0.1], [-0.6, 0.3, -0.2, 0.7], [0.5, -0.9, 0.8, -0.3]]
+        weights = [[1.0, 1.5, 2.0, 1.25], [1.75, 1.0, 1.5, 2.0], [1.25, 2.0, 1.0, 1.5]]
+        ctrl = np.array(values)[..., None]
+        if rational:
+            ctrl = np.stack([np.array(values), np.array(weights)], axis=-1)
+        f = Bspline(f_space, ctrl, is_rational=rational)
+        constant = BsplineSpace1D(np.array([0.0, 1.0]), 0)
+        g = Bspline(BsplineSpace([constant, constant]), np.array([[[1.7]]]))
+
+        pts = np.random.default_rng(76).uniform(0.02, 0.98, (2000, 2))
+        for h in (f.multiply(g), g.multiply(f)):
+            np.testing.assert_allclose(
+                h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11
+            )
+            if rational:
+                h_w = Bspline(h.space, h.control_points[..., -1:])
+                f_w = Bspline(f.space, f.control_points[..., -1:])
+                np.testing.assert_allclose(h_w.evaluate(pts), f_w.evaluate(pts), atol=1e-11)
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("swap", [False, True])
+    @pytest.mark.parametrize("n", [2, 16])
+    def test_knots_merged_into_one_breakpoint_keep_both_multiplicities(
+        self, n: int, swap: bool, dtype: type
+    ) -> None:
+        """Issue #77: knots ``n`` units in the last place apart at 0.5, merged at their midpoint.
+
+        From about 2 units apart the midpoint lies above the lower knot, and the operand holding
+        that knot must still count it there; 16 units is the most the tolerance merges at 0.5.
+        Oracle: the operands' own evaluations, multiplied, away from the breakpoint (where the
+        product and ``f g`` agree), at the file's tolerance, or float32's.
+        """
+        x = dtype(0.5)
+        y = x
+        for _ in range(n):
+            y = np.nextafter(y, dtype(1))
+        f = make_bspline([0.0, 0.0, float(x), 1.0, 1.0], 1, [[0.2], [-0.7], [0.9]], dtype=dtype)
+        g = make_bspline([0.0, 0.0, float(y), 1.0, 1.0], 1, [[0.5], [0.1], [-0.4]], dtype=dtype)
+        assert float(y - x) <= float(f.space.spaces[0].tolerance)
+
+        h = g.multiply(f) if swap else f.multiply(g)
+
+        assert h.space.spaces[0].num_basis == 5
+        assert float(h.space.spaces[0].get_unique_knots_and_multiplicity()[0][1]) > float(x)
+        pts = np.linspace(0.05, 0.95, 91)
+        pts = pts[np.abs(pts - 0.5) > 1e-3].astype(dtype)
+        atol = 1e-11 if dtype == np.float64 else 1e-5
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=atol)
+
+    def test_double_knots_merged_into_one_breakpoint(self) -> None:
+        """Issue #77 at a double knot: ``[0.3, 0.3]`` and its copy 2 units in the last place up.
+
+        The operand holding the lower knot lost it, so the product inserted two more copies
+        beside it and refused the class. Oracle: the operands' own evaluations, multiplied, at
+        the file's tolerance.
+        """
+        x = 0.3
+        y = float(np.nextafter(np.nextafter(x, 1.0), 1.0))
+        f = make_bspline([0.0] * 3 + [x, x] + [1.0] * 3, 2, [[0.2], [-0.7], [0.9], [0.4], [-0.1]])
+        g = make_bspline([0.0] * 3 + [y, y] + [1.0] * 3, 2, [[0.5], [0.1], [-0.4], [0.3], [0.8]])
+
+        h = f.multiply(g)
+
+        assert h.space.spaces[0].num_basis == 9
+        pts = np.linspace(0.05, 0.95, 91)
+        pts = pts[np.abs(pts - x) > 1e-3]
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11)
+
     @pytest.mark.parametrize("swap", [False, True])
     def test_a_positive_degree_class_that_chains_only_in_the_product_is_refused(
         self, swap: bool
