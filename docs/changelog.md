@@ -1625,6 +1625,19 @@
   The previous release got a knot after the start right; with a knot before the start as well
   (`[-1, -1e-15, 0, 1e-15, 1, 2, 2, 2]` at degree 2) it too counted the earlier knot as a copy of
   the start, so that case is inherited from it.
+- **`Bspline.slice` at an interior value agrees with `Bspline.evaluate` inside a cluster of knots
+  closer than the tolerance, in a space built with `snap_knots=False`** (#58). Such knots stay
+  apart, and evaluation reads them as stored: across the cluster the function moves from one
+  control point to the next. The slice counted every knot of the cluster within the tolerance of
+  the value as a copy of it, so with `degree + 1` knots in the cluster it returned a control
+  point, an error of order 1 with no exception (`[0, 0, 0.5, 0.5 + 4e-16, 1, 1]` at degree 1 and
+  `0.5 + 2**-52` gave `1.0` for `1.5`), and with fewer it erred by more than rounding. The slice
+  now reads such a cluster's knots as stored, as #34 did at the start: where the knot class of the
+  value's span holds more than one value, only knots equal to the value count as copies. Where
+  every class is one value, as snapping makes it, a value within the tolerance of a knot is still
+  taken as that knot, and snapped spaces, double and float, keep their slices bit for bit.
+  `to_beziers`, the extraction operators and `get_cardinal_intervals` still read a cluster as one
+  knot, so inside the cluster they disagree with `evaluate` as before.
 - **`make_compat` gives B-splines whose interior knots differ by less than the tolerance the same
   number of knots** (#13). It matched each breakpoint of the union of the inputs only against the
   first knot of an input not below it, so for knots `0.5` and `0.5 + tol / 4` it inserted a knot
