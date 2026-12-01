@@ -6,6 +6,10 @@ outcome to a single :class:`Verdict`:
 
 ``OK``
     The call returned and every invariant the case declared held.
+``NOT_VERIFIABLE``
+    The call returned and no invariant failed, but one could not check its property
+    on this input (a tolerance too wide to tell the result from a wrong one). Neither
+    verified nor a finding; the runner lists these apart.
 ``DOCUMENTED_REJECTION``
     The call raised an exception type that the entry point's own docstring lists
     under ``Raises:``. Correct behavior, not a finding.
@@ -57,13 +61,18 @@ class Verdict(enum.IntEnum):
     OK = 0
     """Returned, and every declared invariant held."""
 
-    DOCUMENTED_REJECTION = 1
+    NOT_VERIFIABLE = 1
+    """Returned, but an invariant could not check its property on this input (say, a
+    tolerance too wide to distinguish the result from a wrong one). Not a finding, and not a
+    verified case either."""
+
+    DOCUMENTED_REJECTION = 2
     """Raised an exception type listed in the entry point's ``Raises:`` section."""
 
-    UNDOCUMENTED_REJECTION = 2
+    UNDOCUMENTED_REJECTION = 3
     """Raised ``ValueError``/``TypeError`` that the ``Raises:`` section omits."""
 
-    BUG = 3
+    BUG = 4
     """A finding: unexpected exception, non-finite result, or broken invariant."""
 
 
@@ -82,10 +91,14 @@ class InvariantResult(NamedTuple):
         name (str): Invariant identifier, reported verbatim on failure.
         failure (str | None): ``None`` when the invariant held, otherwise a short
             message describing the violation.
+        unverifiable (str | None): ``None`` when the invariant could check its property,
+            otherwise why it could not; set only where ``failure`` is ``None``. The case then
+            grades :attr:`Verdict.NOT_VERIFIABLE` unless another check finds a violation.
     """
 
     name: str
     failure: str | None
+    unverifiable: str | None = None
 
 
 Invariant = Callable[[Any], InvariantResult]
@@ -199,13 +212,14 @@ class Summary(NamedTuple):
         suspected (tuple[Outcome, ...]): Every ``UNDOCUMENTED_REJECTION`` outcome.
         warned (tuple[Outcome, ...]): Every outcome that emitted a warning while
             *returning* normally. NumPy reports int64 overflow, division by zero and
-            invalid operations as ``RuntimeWarning``, so an ``OK`` case that warned is
-            the cheapest available lead on a silent numerical fault.
+            invalid operations as ``RuntimeWarning``, so an ``OK`` or ``NOT_VERIFIABLE``
+            case that warned is the cheapest available lead on a silent numerical fault.
         aborted (str | None): Set when *enumeration* failed, i.e. a probe generator
             raised while building a case rather than while running one. The cases after
             it never execute, so the run is incomplete and its counts mean nothing --
             which is why it gets its own exit code instead of being folded into the
             findings.
+        not_verifiable (tuple[Outcome, ...]): Every ``NOT_VERIFIABLE`` outcome, in order.
     """
 
     counts: dict[str, int]
@@ -213,6 +227,7 @@ class Summary(NamedTuple):
     suspected: tuple[Outcome, ...]
     warned: tuple[Outcome, ...] = ()
     aborted: str | None = None
+    not_verifiable: tuple[Outcome, ...] = ()
 
     @property
     def total(self) -> int:
@@ -582,6 +597,7 @@ def run_case(index: int, case: Case) -> Outcome:
         checks = [*case.invariants]
         if case.finite_inputs:
             checks.append(finite_result())
+        unverified: InvariantResult | None = None
         for check in checks:
             try:
                 outcome = check(result)
@@ -604,7 +620,15 @@ def run_case(index: int, case: Case) -> Outcome:
                     outcome.failure,
                     _warning_names(caught),
                 )
-        return Outcome(index, case, Verdict.OK, "ok", "", _warning_names(caught))
+            if outcome.unverifiable is not None and unverified is None:
+                unverified = outcome
+        if unverified is None:
+            verdict, kind, detail = Verdict.OK, "ok", ""
+        else:
+            verdict = Verdict.NOT_VERIFIABLE
+            kind = f"not-verifiable:{unverified.name}"
+            detail = unverified.unverifiable or ""
+        return Outcome(index, case, verdict, kind, detail, _warning_names(caught))
 
 
 def run_sweep(  # noqa: PLR0913 -- five keyword-only knobs, each one CLI flag
@@ -640,13 +664,14 @@ def run_sweep(  # noqa: PLR0913 -- five keyword-only knobs, each one CLI flag
             plus its float outputs as ``.npz`` for reuse as parity fixtures.
 
     Returns:
-        Summary: Per-verdict counts, the findings, and the abort reason if enumeration
-            failed.
+        Summary: Per-verdict counts, the findings, the suspected, warned and
+            ``NOT_VERIFIABLE`` outcomes, and the abort reason if enumeration failed.
     """
     counts: dict[str, int] = {verdict.name: 0 for verdict in Verdict}
     findings: list[Outcome] = []
     suspected: list[Outcome] = []
     warned: list[Outcome] = []
+    unverifiable: list[Outcome] = []
     executed = 0
     aborted: str | None = None
 
@@ -675,13 +700,17 @@ def run_sweep(  # noqa: PLR0913 -- five keyword-only knobs, each one CLI flag
             findings.append(outcome)
         elif outcome.verdict is Verdict.UNDOCUMENTED_REJECTION:
             suspected.append(outcome)
-        if outcome.verdict is Verdict.OK and outcome.warnings:
+        elif outcome.verdict is Verdict.NOT_VERIFIABLE:
+            unverifiable.append(outcome)
+        if outcome.verdict in (Verdict.OK, Verdict.NOT_VERIFIABLE) and outcome.warnings:
             warned.append(outcome)
         print(json.dumps(outcome.as_record()), file=journal, flush=True)
         if dump_dir is not None and case.arrays:
             _dump_case(dump_dir, outcome)
 
-    return Summary(counts, tuple(findings), tuple(suspected), tuple(warned), aborted)
+    return Summary(
+        counts, tuple(findings), tuple(suspected), tuple(warned), aborted, tuple(unverifiable)
+    )
 
 
 def _dump_case(dump_dir: Path, outcome: Outcome) -> None:
