@@ -806,10 +806,8 @@ class Bspline:
                 control weight to zero or below.
             ValueError: If a direction to be reduced is not periodic and its knot
                 vector is not clamped.
-            ValueError: If a direction to be reduced is periodic and converting it to
-                its open form refuses it, as :meth:`to_open_bspline` does (a space
-                built with ``snap_knots=False`` holding a knot distinct from the seam
-                within ``tolerance`` of it).
+            ValueError: As :meth:`to_open_bspline`, for a periodic direction to be
+                reduced, which is converted to open form first.
             ValueError: If a direction to be reduced is periodic and the reduction
                 reaches degree 0, where a periodic knot vector has no ghost knots and
                 the periodic form is the open one; reduce :meth:`to_open_bspline`
@@ -863,14 +861,13 @@ class Bspline:
             ValueError: If the sequence length does not match ``dim`` (multi-dim case).
             ValueError: If all directions have empty or ``None`` knot arrays.
             ValueError: If any knot lies outside its direction's domain.
-            ValueError: If any insertion would exceed maximum multiplicity. A knot at
-                a domain end of a periodic direction (its seam) always does, whatever
-                the seam's multiplicity: the direction is refined in its open form,
-                which holds ``degree + 1`` copies of each end.
-            ValueError: If a direction with knots to insert is periodic and converting
-                it to its open form refuses it, as :meth:`to_open_bspline` does (a space
-                built with ``snap_knots=False`` holding a knot distinct from the seam
-                within ``tolerance`` of it).
+            ValueError: If any insertion would exceed maximum multiplicity. Inserting
+                a knot at a domain end (the seam) of a periodic direction of positive
+                degree always exceeds it, whatever the seam's multiplicity: the
+                direction is refined in its open form, which holds ``degree + 1``
+                copies of each end.
+            ValueError: As :meth:`to_open_bspline`, for a periodic direction with knots
+                to insert, which is converted to open form first.
             ValueError: If a direction with knots to insert is periodic of degree 0,
                 where a periodic knot vector has no ghost knots, so the refined
                 direction cannot be closed again; insert into
