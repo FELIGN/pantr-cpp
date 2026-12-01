@@ -81,6 +81,12 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 
 The local suite passing is necessary but not sufficient. Known traps:
 
+- **`make pre-pull-request` does not run the clang-format check; CI's lint job does.** Run it
+  yourself on C++ changes, as `ci.yaml` does: `git ls-files -- 'include/*.hpp' 'cpp/*.cpp' ... |
+  xargs clang-format --dry-run --Werror` (the full pattern list is in the "clang-format check"
+  step). It must be the `clang-format==18.1.8` the `dev` extra pins (`pyproject.toml`): an env
+  built before that pin resolves `clang-format` to whatever system one is on `PATH`, whose output
+  differs by major version, so the local check passes and CI fails. `clang-format --version` first.
 - **mypy runs on a Python matrix (3.12, 3.13, 3.14)** while the installed *numpy stub* version is
   whatever is local. Be defensive with numpy typing: never a bare `np.ndarray`, and wrap the result
   of `np.einsum` / `np.tensordot` with `np.asarray(..., dtype=np.float64)` where the dtype matters —
@@ -217,7 +223,12 @@ own CI cannot see breakage there.
 - **MPI imports are lazy.** `import pantr.mpi` succeeds even without `mpi4py`; only `pantr.mpi.require_mpi()` imports it (raising a clear error if absent).
 - **`mpi4py` is an opt-in dependency**, declared in the `mpi` extra. A plain `pip install pantr` is serial-only and MPI-free; `pip install "pantr[mpi]"` adds `mpi4py` (and needs an MPI library). The `dev` extra includes `pantr[mpi]`, so contributor installs always get it.
 
-Other private modules: `_ext.py` (loads the extension's ISA rung and refuses a stale one), `_parallel.py` (thread control), `_basis_utils.py` (`out` validators), `_testing.py` (the one private surface tests import).
+Other private modules: `_ext.py` (loads the extension's ISA rung and refuses one built for another interface version), `_parallel.py` (thread control), `_basis_utils.py` (`out` validators), `_testing.py` (test helpers).
+
+> **Only pytest refuses an extension older than its sources.** The import guard in `_ext.py`
+> checks the interface version alone; the source-age check (`stale_sources`) runs in
+> `tests/conftest.py`. A plain script or a `python -c` probe loads a stale extension without a
+> word, so after pulling or switching branches, run `make ext` before probing.
 
 ### Input validation policy
 
