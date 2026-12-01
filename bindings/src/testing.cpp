@@ -7,6 +7,8 @@
 #include "pantr/basis/lagrange_variant.hpp"
 #include "pantr/basis/tabulate.hpp"
 #include "pantr/change_basis.hpp"
+#include "pantr/core/bernstein_kernels.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/grid/detail/hier_blocks.hpp"
 #include "pantr/grid/partition.hpp"
 #include "pantr/parallel/shared.hpp"
@@ -36,7 +38,7 @@ namespace {
 // The Bernstein row kernels at one point, for the tests that pin which recurrence runs where.
 template <class T, void (*Row)(int, T, T*)>
 NumpyArray<T> bernstein_row(int n, T u) {
-  pantr::basis::detail::check_degree(n);
+  pantr::detail::check_degree(n);
   NdArray<T> row({static_cast<std::size_t>(n) + 1});
   if (n == 0) {
     row.data()[0] = static_cast<T>(1);
@@ -48,14 +50,13 @@ NumpyArray<T> bernstein_row(int n, T u) {
 
 template <class T>
 NumpyArray<T> bernstein_derivatives_point(int n, T s, int n_deriv) {
-  pantr::basis::detail::check_degree(n);
+  pantr::detail::check_degree(n);
   const auto ord = static_cast<std::size_t>(n) + 1;
   const auto nd1 = static_cast<std::size_t>(n_deriv) + 1;
   NdArray<T> out({nd1, ord});
   std::vector<T> ndu(ord * ord);
   std::vector<T> a(2 * nd1);
-  pantr::basis::detail::bernstein_derivatives_point<T>(n, s, n_deriv, out.data(), ndu.data(),
-                                                       a.data());
+  pantr::detail::bernstein_derivatives_point<T>(n, s, n_deriv, out.data(), ndu.data(), a.data());
   return to_numpy(std::move(out));
 }
 
@@ -63,7 +64,7 @@ template <class T>
 NumpyArray<T> bernstein_derivatives(
     int n, const nb::ndarray<const T, nb::ndim<1>, nb::c_contig, nb::device::cpu>& pts,
     int n_deriv) {
-  pantr::basis::detail::check_degree(n);
+  pantr::detail::check_degree(n);
   if (n_deriv < 0) {
     throw pantr::value_error("n_deriv must be non-negative");
   }
@@ -100,7 +101,7 @@ NumpyArray<T> gram_projection(int new_family, int old_family, int degree, long l
   const auto fold = pantr::basis::to_family(old_family);
   const auto eval = [](pantr::basis::Family f) {
     return [f](int d, std::span<const T> p) {
-      pantr::basis::detail::check_degree(d);
+      pantr::detail::check_degree(d);
       NdArray<T> out({p.size(), static_cast<std::size_t>(d) + 1});
       pantr::basis::tabulate_1d<T>(f, d, pantr::basis::LagrangeVariant::equispaces, p,
                                    out.template view<2>());

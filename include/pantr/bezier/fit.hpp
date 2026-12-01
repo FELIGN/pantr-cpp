@@ -15,10 +15,10 @@
 #pragma once
 
 #include "pantr/basis/bernstein.hpp"
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/bezier/bezier.hpp"
 #include "pantr/bezier/detail/along_axis.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/ndarray.hpp"
@@ -350,7 +350,7 @@ template <StorageFloat T>
   std::vector<std::size_t> orders(dim);
   std::size_t n_coeffs = 1;
   for (std::size_t d = 0; d < dim; ++d) {
-    basis::detail::check_degree(degrees[d]);  // the tabulation's message, as before
+    pantr::detail::check_degree(degrees[d]);  // the tabulation's message, as before
     if (degrees[d] >= static_cast<long long>((std::numeric_limits<int>::max)())) {
       throw capacity_error("fit_scattered: degree " + std::to_string(degrees[d]) +
                            " exceeds the largest supported degree");

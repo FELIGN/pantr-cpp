@@ -14,13 +14,13 @@
 /// batch takes `(n_cells, dim)` indices and runs the cells in parallel, each into its own output.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/basis/lagrange_variant.hpp"
 #include "pantr/bspline/detail/kron_apply.hpp"
 #include "pantr/bspline/extraction.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
@@ -391,7 +391,7 @@ class SpanwiseElementExtraction {
     check_cell(cell);
     const std::size_t n_rows = rep_->plans[0].result_size;
     const std::size_t n_cols = rep_->plans[0].operand_size;  // the plan of `M v`: N_in -> N_out
-    basis::detail::check_out<T, 2>(out, {n_rows, n_cols});
+    pantr::detail::check_out<T, 2>(out, {n_rows, n_cols});
     // Built direction by direction as `np.kron` does: `acc` is the product of the first `k`
     // factors, `a_rows x a_cols`, and the next one multiplies each of its entries.
     std::vector<T> acc(1, static_cast<T>(1));
@@ -572,7 +572,7 @@ class SpanwiseElementExtraction {
       throw value_error("Operand has shape " + py_repr(std::span<const std::size_t>(g)) +
                         ", but expected shape " + py_repr(std::span<const std::size_t>(w)));
     }
-    basis::detail::check_out<T, 2>(out, {n_out, n_out});
+    pantr::detail::check_out<T, 2>(out, {n_out, n_out});
     run_cell(op, std::span<const T>(k.data_handle(), plan.operand_size), cell,
              std::span<T>(out.data_handle(), plan.result_size), scratch);
   }

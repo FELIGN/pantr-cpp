@@ -10,6 +10,7 @@
 #include "pantr/basis/lagrange_variant.hpp"
 #include "pantr/basis/legendre.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/ndarray.hpp"
@@ -157,7 +158,7 @@ void tabulate_tensor(Family family, std::span<const int> degrees, LagrangeVarian
   std::vector<std::size_t> n_pts(dim), n_fun(dim);
   tables.reserve(dim);
   for (std::size_t d = 0; d < dim; ++d) {
-    detail::check_degree(degrees[d]);
+    pantr::detail::check_degree(degrees[d]);
     const std::span<const T> pts = lattice.pts(d);
     n_pts[d] = pts.size();
     n_fun[d] = static_cast<std::size_t>(degrees[d]) + 1;
@@ -166,7 +167,7 @@ void tabulate_tensor(Family family, std::span<const int> degrees, LagrangeVarian
   }
   const std::size_t total_pts = checked_product(n_pts);
   const std::size_t total_fun = checked_product(n_fun);
-  detail::check_out<T, 2>(out, {total_pts, total_fun});
+  pantr::detail::check_out<T, 2>(out, {total_pts, total_fun});
   T* data = out.data_handle();
   detail::for_each_chunk(total_pts, 2.0 * static_cast<double>(total_fun), sizeof(T) * total_fun,
                          [&](std::size_t begin, std::size_t end) {
@@ -218,7 +219,7 @@ void tabulate_tensor(Family family, std::span<const int> degrees, LagrangeVarian
   tables.reserve(dim);
   std::vector<T> column(n);
   for (std::size_t d = 0; d < dim; ++d) {
-    detail::check_degree(degrees[d]);
+    pantr::detail::check_degree(degrees[d]);
     for (std::size_t p = 0; p < n; ++p) {
       column[p] = pts(p, d);
     }
@@ -228,7 +229,7 @@ void tabulate_tensor(Family family, std::span<const int> degrees, LagrangeVarian
                    tables.back().template view<2>());
   }
   const std::size_t total_fun = checked_product(n_fun);
-  detail::check_out<T, 2>(out, {n, total_fun});
+  pantr::detail::check_out<T, 2>(out, {n, total_fun});
   T* data = out.data_handle();
   detail::for_each_chunk(n, 2.0 * static_cast<double>(total_fun), sizeof(T) * total_fun,
                          [&](std::size_t begin, std::size_t end) {

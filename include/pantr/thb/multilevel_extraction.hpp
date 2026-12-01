@@ -11,10 +11,10 @@
 /// local truncation of the 2017 paper.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/spanwise_extraction.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/lazy.hpp"
 #include "pantr/core/mdspan.hpp"
@@ -179,7 +179,7 @@ class MultiLevelExtraction {
       n_single *= n_per[a];
       first_basis[a] = space_.support(level, a).first_basis[static_cast<std::size_t>(midx[a])];
     }
-    basis::detail::check_out<double, 2>(out, {k, n_single});
+    pantr::detail::check_out<double, 2>(out, {k, n_single});
     std::fill(out.data_handle(), out.data_handle() + k * n_single, 0.0);
     const FunctionBoxes& boxes = boxes_->get([this] { return build_boxes(); });
 
@@ -274,7 +274,7 @@ class MultiLevelExtraction {
       n_out *= r;
     }
     const std::size_t k = space_.num_active_on(cid);
-    basis::detail::check_out<double, 2>(out, {k, n_in});
+    pantr::detail::check_out<double, 2>(out, {k, n_in});
     // `E` has `n_out = prod(p_k + 1)` rows, the width of `M`, for every target (each direction's
     // operator is `(p + 1) x (p + 1)`). The two come from different objects (the level's
     // extraction and the space's degrees) and `multiply_rows` reads `n_out` entries of each row of

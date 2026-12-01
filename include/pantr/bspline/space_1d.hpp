@@ -3,11 +3,11 @@
 #pragma once
 
 #include "pantr/basis/bernstein.hpp"
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/bspline/detail/basis_kernels.hpp"
 #include "pantr/bspline/knot_factories.hpp"
 #include "pantr/bspline/knots.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
@@ -300,7 +300,7 @@ class BsplineSpace1D {
   template <StorageFloat P>
   void tabulate_basis(std::span<const P> pts, mdview<P, 2> out, std::span<std::int64_t> first,
                       bool validate = true) const {
-    basis::detail::check_out<P, 2>(out, {pts.size(), static_cast<std::size_t>(degree()) + 1});
+    pantr::detail::check_out<P, 2>(out, {pts.size(), static_cast<std::size_t>(degree()) + 1});
     check_first(first, pts.size());
     if (validate) {
       check_in_domain<P>(pts);
@@ -354,7 +354,7 @@ class BsplineSpace1D {
                                                 mdview<P, 3> out, std::span<std::int64_t> first,
                                                 bool validate = true) const {
     check_n_deriv(n_deriv);
-    basis::detail::check_out<P, 3>(out, {pts.size(), static_cast<std::size_t>(n_deriv) + 1,
+    pantr::detail::check_out<P, 3>(out, {pts.size(), static_cast<std::size_t>(n_deriv) + 1,
                                          static_cast<std::size_t>(degree()) + 1});
     check_first(first, pts.size());
     if (validate) {

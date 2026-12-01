@@ -3,11 +3,11 @@
 #pragma once
 
 #include "pantr/basis/bernstein.hpp"
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/bezier/bezier.hpp"
 #include "pantr/bezier/detail/kernels_1d.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/binomial.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
@@ -787,7 +787,7 @@ template <StorageFloat T>
 template <StorageFloat T>
 void evaluate(const Bezier<T>& b, mdview<const T, 2> pts, mdview<T, 2> out) {
   detail::check_points(b, pts);
-  basis::detail::check_out<T, 2>(out, {pts.extent(0), b.rank()});
+  pantr::detail::check_out<T, 2>(out, {pts.extent(0), b.rank()});
   detail::evaluate_points_into<T>(b, pts, out.data_handle());
 }
 
@@ -824,7 +824,7 @@ template <StorageFloat T>
 template <StorageFloat T>
 void evaluate(const Bezier<T>& b, const quad::PointsLattice<T>& lattice, mdview<T, 2> out) {
   detail::check_lattice(b, lattice);
-  basis::detail::check_out<T, 2>(out, {lattice.num_points(), b.rank()});
+  pantr::detail::check_out<T, 2>(out, {lattice.num_points(), b.rank()});
   detail::evaluate_lattice_into<T>(b, lattice, out.data_handle());
 }
 
@@ -876,7 +876,7 @@ void evaluate_derivatives(const Bezier<T>& b, mdview<const T, 2> pts,
                           std::span<const long long> orders, mdview<T, 2> out) {
   detail::check_orders(b.dim(), orders);
   detail::check_points(b, pts);
-  basis::detail::check_out<T, 2>(out, {pts.extent(0), b.rank()});
+  pantr::detail::check_out<T, 2>(out, {pts.extent(0), b.rank()});
   detail::derivatives_into<T>(b, detail::make_points<T>(pts), orders, out.data_handle());
 }
 
@@ -922,7 +922,7 @@ void evaluate_derivatives(const Bezier<T>& b, const quad::PointsLattice<T>& latt
                           std::span<const long long> orders, mdview<T, 2> out) {
   detail::check_orders(b.dim(), orders);
   detail::check_lattice(b, lattice);
-  basis::detail::check_out<T, 2>(out, {lattice.num_points(), b.rank()});
+  pantr::detail::check_out<T, 2>(out, {lattice.num_points(), b.rank()});
   detail::derivatives_into<T>(b, detail::make_points<T>(lattice), orders, out.data_handle());
 }
 
