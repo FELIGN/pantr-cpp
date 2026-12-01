@@ -127,6 +127,34 @@ template <StorageFloat T>
   return s;
 }
 
+/// Whether the knot class of `knots[k]` holds a value other than `knots[k]`: whether the step
+/// from its copies to the knot before them, or to `knots[k + 1]`, is one `classify_knots` takes
+/// within a class (formed in `T` and compared in double, as it forms it). Snapping writes one
+/// value over each class, so only a space built without snapping holds such a class.
+///
+/// Args:
+///     knots (std::span<const T>): The knot vector.
+///     k (std::size_t): The span, `knots[k] < knots[k + 1]`.
+///     tol (double): Absolute parametric tolerance, the one the space was classified with.
+///
+/// Returns:
+///     bool: Whether the class holds a value other than `knots[k]`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): `knots[k] < knots[k + 1]`, a
+///     span of non-zero length.
+template <StorageFloat T>
+[[nodiscard]] bool class_has_other_values(std::span<const T> knots, std::size_t k, double tol) {
+  const auto within = [&](std::size_t i) {
+    return !(static_cast<double>(static_cast<T>(knots[i + 1] - knots[i])) > tol);
+  };
+  std::size_t first = k;
+  while (first > 0 && knots[first - 1] == knots[k]) {
+    --first;
+  }
+  return within(k) || (first > 0 && within(first - 1));
+}
+
 /// One corner-cutting step over `w` contiguous columns: `a[c] = alpha b[c] + beta a[c]`, in `T`.
 ///
 /// A `noexcept` function of its own so that GCC vectorises it (a contracted multiply-add in a body
@@ -176,11 +204,20 @@ template <StorageFloat T>
   // built without snapping can hold, for a copy, and skip corner cutting it needs. The weights
   // below stay in [0, 1] and no denominator is zero: `left <= u < knots[k + 1] <= right` at the
   // start and inside, `left <= knots[k] < u <= right` at the end.
+  // Inside the domain the copies are counted with `tol`, so a value up to `tol` above a knot (such
+  // as a double parameter a rounding above a float knot) takes the knot, unless the class of
+  // `knots[k]` holds other values (`class_has_other_values`). Only a space built without snapping
+  // holds such a class, its consecutive knots at most `tol` apart; across it the function moves
+  // between control points (by order 1 once it holds `degree + 1` knots), as evaluation reads the
+  // knots, so the copies are counted exactly there. Two knots whose step, formed in `T`, exceeds
+  // `tol` are two classes even where their exact distance is within `tol`, so the `tol` count
+  // still applies between them.
   std::size_t s = 0;
   if (span.at_start) {
     s = count_slice_multiplicity<T>(knots, k, degree, span.u, 0.0);
   } else if (!span.at_end) {
-    s = count_slice_multiplicity<T>(knots, k, degree, span.u, tol);
+    const bool spread = class_has_other_values<T>(knots, k, tol);
+    s = count_slice_multiplicity<T>(knots, k, degree, span.u, spread ? 0.0 : tol);
   }
 
   const bezier::detail::AxisSplit around = bezier::detail::split_around(shape, axis);
