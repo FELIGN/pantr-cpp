@@ -1630,8 +1630,9 @@
   apart, and evaluation reads them as stored: across the cluster the function moves from one
   control point to the next. The slice counted every knot of the cluster within the tolerance of
   the value as a copy of it, so with `degree + 1` knots in the cluster it returned a control
-  point, an error of order 1 with no exception (`[0, 0, 0.5, 0.5 + 4e-16, 1, 1]` at degree 1 and
-  `0.5 + 2**-52` gave `1.0` for `1.5`), and with fewer it erred by more than rounding. The slice
+  point, an error of order 1 with no exception (knots `[0, 0, 0.5, 0.5 + 4e-16, 1, 1]` at degree
+  1, control points `[0, 1, 2, 3]`, at `0.5 + 2**-52` gave `1.0` for `1.5`), and with fewer it
+  could err by more than rounding. The slice
   now reads such a cluster's knots as stored, as #34 did at the start: where the knot class of the
   value's span holds more than one value, only knots equal to the value count as copies. Where
   every class is one value, as snapping makes it, a value within the tolerance of a knot is still

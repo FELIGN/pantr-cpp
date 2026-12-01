@@ -132,6 +132,14 @@ template <StorageFloat T>
 /// within a class (formed in `T` and compared in double, as it forms it). Snapping writes one
 /// value over each class, so only a space built without snapping holds such a class.
 ///
+/// Args:
+///     knots (std::span<const T>): The knot vector.
+///     k (std::size_t): The span, `knots[k] < knots[k + 1]`.
+///     tol (double): Absolute parametric tolerance, the one the space was classified with.
+///
+/// Returns:
+///     bool: Whether the class holds a value other than `knots[k]`.
+///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed): `knots[k] < knots[k + 1]`, a
 ///     span of non-zero length.
@@ -199,8 +207,9 @@ template <StorageFloat T>
   // Inside the domain the copies are counted with `tol`, so a value a rounding away from a knot (a
   // double parameter on a float knot) takes the knot, unless the class of `knots[k]` holds other
   // values (`class_has_other_values`). Only a space built without snapping holds such a class;
-  // across it the function moves by order 1 between control points, as evaluation reads the
-  // knots, so the copies are counted exactly there.
+  // across it the function moves between control points over less than `tol` (by order 1 once it
+  // holds `degree + 1` knots), as evaluation reads the knots, so the copies are counted exactly
+  // there.
   std::size_t s = 0;
   if (span.at_start) {
     s = count_slice_multiplicity<T>(knots, k, degree, span.u, 0.0);

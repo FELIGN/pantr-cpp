@@ -586,13 +586,19 @@ TEST_CASE(
   // Counted with the tolerance, the knots of the cluster at or left of the span are copies of the
   // parameter, which at `m >= degree + 1` knots makes the slice a control point, off by order 1.
   // Oracles: the exact-rational Cox-de Boor value on the stored knots, within the file's derived
-  // bound, and `evaluate`, within `8 (degree + 1) u max|P|` (the agreement #58 asks for).
+  // bound, and `evaluate`, within `8 (degree + 1) u max|P|`. That second bound is #58's acceptance
+  // figure, not derived here: the derived check is the first, and this one only says the two
+  // readings agree to rounding.
   constexpr double gap = 4e-16;
   {
     // #58, case 1, verbatim: degree 1, knots `0.5` and `0.5 + 4e-16`, `u = 0.5 + 2^-52`. The
-    // stored function is halfway between control points 1 and 2 there.
+    // stored function is halfway between control points 1 and 2 there: the one weight is
+    // `2^-52 / 2^-51`, exactly 1/2, and the control points are small integers, so both results
+    // are exact and compared for equality.
     const bs::BsplineSpace1D<double> space(sp(std::vector<double>{0, 0, 0.5, 0.5 + gap, 1, 1}), 1,
                                            false, false);
+    REQUIRE(space.knots()[2] == 0.5);
+    REQUIRE(space.knots()[3] == 0.5 + gap);
     REQUIRE(space.knots()[3] - space.knots()[2] < space.tolerance());
     const bs::Bspline<double> crv(
         bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
@@ -606,46 +612,94 @@ TEST_CASE(
   for (int degree = 1; degree <= 4; ++degree) {
     const auto p = static_cast<std::size_t>(degree);
     // `m = degree + 2` knots within the tolerance are one knot repeated past `degree + 1`, which
-    // the space refuses, snapped or not.
+    // the space refuses, snapped or not. With `doubled`, the cluster's first value is stored
+    // twice, so the class holds a repeated knot beside a distinct one.
     for (std::size_t m = 1; m <= p + 2; ++m) {
-      std::vector<double> interior = {0.25};
-      for (std::size_t i = 0; i < m; ++i) {
-        interior.push_back(0.5 + static_cast<double>(i) * gap);
-      }
-      interior.push_back(0.75);
-      const std::vector<double> knots = clamped(degree, interior);
-      if (m == p + 2) {
-        CHECK_THROWS_AS((void)bs::BsplineSpace1D<double>(sp(knots), degree, false, false),
-                        pantr::value_error);
-        continue;
-      }
-      const bs::BsplineSpace1D<double> space(sp(knots), degree, false, false);
-      const double first = 0.5;
-      const double last = 0.5 + static_cast<double>(m - 1) * gap;
-      REQUIRE(last - first < space.tolerance());
-      CAPTURE(degree);
-      CAPTURE(m);
-      const std::size_t n = static_cast<std::size_t>(space.num_basis());
-      const bs::Bspline<double> crv(
-          bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
-          sp(values(n * 2, 41U)), false);
-      const double bound = slice_tolerance<double>(crv, 0);
-      const double agree = 8.0 * static_cast<double>(degree + 1) * unit_roundoff<double>() *
-                           oracle::max_abs_control_point<double>(crv);
-      // Every double from one below the cluster to one above it.
-      for (double u = std::nextafter(first, 0.0); u <= std::nextafter(last, 1.0);
-           u = std::nextafter(u, 1.0)) {
-        CAPTURE(u);
-        const pantr::NdArray<double> by_slice = bs::slice_point<double>(crv, 0, u);
-        const pantr::NdArray<double> by_evaluate =
-            bs::evaluate<double, double>(crv, pantr::mdview<const double, 2>(&u, 1, 1));
-        const std::vector<Rational> x = {oracle::exact(u)};
-        const std::vector<Rational> want = oracle::exact_value<double>(crv, x);
-        for (std::size_t c = 0; c < 2; ++c) {
-          CHECK(std::abs(by_slice.data()[c] - static_cast<double>(want[c])) <= bound);
-          CHECK(std::abs(by_slice.data()[c] - by_evaluate.data()[c]) <= agree);
+      for (const bool doubled : {false, true}) {
+        const std::size_t size = m + (doubled ? 1 : 0);
+        if (size > p + 2 || (doubled && m == 1)) {
+          continue;
+        }
+        std::vector<double> interior = {0.25};
+        if (doubled) {
+          interior.push_back(0.5);
+        }
+        for (std::size_t i = 0; i < m; ++i) {
+          interior.push_back(0.5 + static_cast<double>(i) * gap);
+        }
+        interior.push_back(0.75);
+        const std::vector<double> knots = clamped(degree, interior);
+        if (size == p + 2) {
+          CHECK_THROWS_AS((void)bs::BsplineSpace1D<double>(sp(knots), degree, false, false),
+                          pantr::value_error);
+          continue;
+        }
+        const bs::BsplineSpace1D<double> space(sp(knots), degree, false, false);
+        REQUIRE(std::equal(space.knots().begin(), space.knots().end(), knots.begin(), knots.end()));
+        const double first = 0.5;
+        const double last = 0.5 + static_cast<double>(m - 1) * gap;
+        REQUIRE(last - first < space.tolerance());
+        CAPTURE(degree);
+        CAPTURE(m);
+        CAPTURE(doubled);
+        const std::size_t n = static_cast<std::size_t>(space.num_basis());
+        const bs::Bspline<double> crv(
+            bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
+            sp(values(n * 2, 41U)), false);
+        const double bound = slice_tolerance<double>(crv, 0);
+        const double agree = 8.0 * static_cast<double>(degree + 1) * unit_roundoff<double>() *
+                             oracle::max_abs_control_point<double>(crv);
+        // Every double from one below the cluster to one above it.
+        for (double u = std::nextafter(first, 0.0); u <= std::nextafter(last, 1.0);
+             u = std::nextafter(u, 1.0)) {
+          CAPTURE(u);
+          const pantr::NdArray<double> by_slice = bs::slice_point<double>(crv, 0, u);
+          const pantr::NdArray<double> by_evaluate =
+              bs::evaluate<double, double>(crv, pantr::mdview<const double, 2>(&u, 1, 1));
+          const std::vector<Rational> x = {oracle::exact(u)};
+          const std::vector<Rational> want = oracle::exact_value<double>(crv, x);
+          for (std::size_t c = 0; c < 2; ++c) {
+            CHECK(std::abs(by_slice.data()[c] - static_cast<double>(want[c])) <= bound);
+            CHECK(std::abs(by_slice.data()[c] - by_evaluate.data()[c]) <= agree);
+          }
         }
       }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("slice: in a snapped space a value within the tolerance of a knot is that knot",
+                   T, double, float) {
+  // Where every knot class is one value, as snapping makes it, the slice still counts the copies
+  // of a knot within the tolerance of the value (the rule #58 keeps): at a knot of multiplicity
+  // `degree`, a value `0.4 tol` past it is that knot, and the slice is the control point of the
+  // one function non-zero there, copied bit for bit. Counted exactly, the corner cutting would run
+  // at the value and move the result off the copy.
+  for (int degree = 1; degree <= 3; ++degree) {
+    CAPTURE(degree);
+    const std::vector<double> interior(static_cast<std::size_t>(degree), 0.5);
+    const std::vector<T> knots = cast_all<T>(clamped(degree, interior));
+    const bs::BsplineSpace1D<T> space(sp(knots), degree);
+    const std::size_t n = static_cast<std::size_t>(space.num_basis());
+    // The knot's row is zero and the next row one, so any corner-cutting weight left at the value
+    // shows in the result rather than rounding away against the row's magnitude.
+    std::vector<T> cp = cast_all<T>(values(n * 2, 43U));
+    for (std::size_t c = 0; c < 2; ++c) {
+      cp[static_cast<std::size_t>(degree) * 2 + c] = T{0};
+      cp[(static_cast<std::size_t>(degree) + 1) * 2 + c] = T{1};
+    }
+    const bs::Bspline<T> crv(bs::BsplineSpace<T>(std::vector<bs::BsplineSpace1D<T>>{space}), sp(cp),
+                             false);
+    const double knot = static_cast<double>(knots[static_cast<std::size_t>(degree) + 1]);
+    const double u = knot + 0.4 * space.tolerance();
+    REQUIRE(u > knot);
+    // The function non-zero at the knot is the one after the first `degree + 1` functions'
+    // window: index `degree`, whose control point is row `degree`.
+    const pantr::NdArray<T> got = bs::slice_point<T>(crv, 0, u);
+    const pantr::NdArray<T> at_knot = bs::slice_point<T>(crv, 0, knot);
+    for (std::size_t c = 0; c < 2; ++c) {
+      CHECK(got.data()[c] == cp[static_cast<std::size_t>(degree) * 2 + c]);
+      CHECK(at_knot.data()[c] == cp[static_cast<std::size_t>(degree) * 2 + c]);
     }
   }
 }

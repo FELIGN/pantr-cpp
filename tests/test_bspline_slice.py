@@ -419,8 +419,8 @@ class TestSliceInsideAnUnsnappedSubToleranceCluster:
     moves from one control point to the next. The slice must read them the same way. Counted with
     the tolerance, the knots of the cluster at or left of the span are copies of the parameter, and
     at ``degree + 1`` knots or more the slice is a control point off by order 1. Oracle:
-    ``evaluate`` at the same parameter, within ``8 (degree + 1) u max|P|`` (the agreement #58 asks
-    for).
+    ``evaluate`` at the same parameter, within ``8 (degree + 1) u max|P|``, #58's acceptance figure
+    (the C++ test also holds the slice to the exact value within the derived slice bound).
     """
 
     def test_issue_case(self) -> None:
@@ -443,6 +443,7 @@ class TestSliceInsideAnUnsnappedSubToleranceCluster:
             cluster = [0.5 + i * gap for i in range(m)]
             knots = [0.0] * (degree + 1) + [0.25, *cluster, 0.75] + [1.0] * (degree + 1)
             sp0 = BsplineSpace1D(np.array(knots), degree, snap_knots=False)
+            np.testing.assert_array_equal(sp0.knots, np.array(knots))
             assert cluster[-1] - cluster[0] < sp0.tolerance
             cps = np.random.default_rng(degree * 10 + m).standard_normal((sp0.num_basis, 2))
             crv = Bspline(BsplineSpace([sp0]), cps)
