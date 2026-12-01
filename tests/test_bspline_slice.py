@@ -412,6 +412,47 @@ class TestSliceStartBesideSubToleranceGap:
         np.testing.assert_allclose(pt_boundary, ref_pt, rtol=0, atol=1e-14)
 
 
+class TestSliceInsideAnUnsnappedSubToleranceCluster:
+    """Slice inside a cluster of knots closer than the tolerance, in a space built unsnapped.
+
+    The knots stay apart, and ``evaluate`` reads them as stored: across the cluster the function
+    moves from one control point to the next. The slice must read them the same way. Counted with
+    the tolerance, the knots of the cluster at or left of the span are copies of the parameter, and
+    at ``degree + 1`` knots or more the slice is a control point off by order 1. Oracle:
+    ``evaluate`` at the same parameter, within ``8 (degree + 1) u max|P|`` (the agreement #58 asks
+    for).
+    """
+
+    def test_issue_case(self) -> None:
+        """#58, case 1: degree 1, knots 0.5 and 0.5 + 4e-16, halfway between two control points."""
+        sp0 = BsplineSpace1D(np.array([0, 0, 0.5, 0.5 + 4e-16, 1, 1], float), 1, snap_knots=False)
+        assert 0.0 < sp0.knots[3] - sp0.knots[2] < sp0.tolerance
+        crv = Bspline(BsplineSpace([sp0]), np.array([0, 1, 2, 3], float).reshape(-1, 1))
+        u = 0.5 + 2**-52
+        assert float(np.ravel(crv.evaluate(np.array([u])))[0]) == 1.5
+        assert float(np.ravel(crv.slice(0, u))[0]) == 1.5
+
+    @pytest.mark.parametrize("degree", [1, 2, 3, 4])
+    def test_every_double_of_the_cluster(self, degree: int) -> None:
+        """Slice and evaluate agree at every double of clusters of 1 to ``degree + 1`` knots."""
+        u_round = float(np.finfo(np.float64).eps) / 2
+        gap = 4e-16
+        for m in range(1, degree + 2):
+            cluster = [0.5 + i * gap for i in range(m)]
+            knots = [0.0] * (degree + 1) + [0.25, *cluster, 0.75] + [1.0] * (degree + 1)
+            sp0 = BsplineSpace1D(np.array(knots), degree, snap_knots=False)
+            assert cluster[-1] - cluster[0] < sp0.tolerance
+            cps = np.random.default_rng(degree * 10 + m).standard_normal((sp0.num_basis, 2))
+            crv = Bspline(BsplineSpace([sp0]), cps)
+            bound = 8 * (degree + 1) * u_round * float(np.max(np.abs(cps)))
+            u = float(np.nextafter(cluster[0], 0.0))
+            while u <= np.nextafter(cluster[-1], 1.0):
+                ref = np.ravel(crv.evaluate(np.array([u])))
+                got = np.ravel(crv.slice(0, u))
+                np.testing.assert_allclose(got, ref, rtol=0, atol=bound, err_msg=f"m={m} u={u!r}")
+                u = float(np.nextafter(u, 1.0))
+
+
 class TestSliceEndOfADomainBarelyWiderThanTolerance:
     """Slice and boundary at the end of a domain only a few ulps wider than the tolerance.
 

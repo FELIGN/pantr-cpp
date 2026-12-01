@@ -578,6 +578,78 @@ TEST_CASE_TEMPLATE("boundary: the start of an unsnapped space beside a sub-toler
   }
 }
 
+TEST_CASE(
+    "slice: inside a sub-tolerance knot cluster of an unsnapped space, as evaluate reads it") {
+  // Built without snapping, knots `4e-16` apart stay apart, closer than the space's tolerance:
+  // `evaluate` reads them as stored, so the function moves from one control point to the next
+  // across the cluster. The slice must do the same at every double of the cluster's window.
+  // Counted with the tolerance, the knots of the cluster at or left of the span are copies of the
+  // parameter, which at `m >= degree + 1` knots makes the slice a control point, off by order 1.
+  // Oracles: the exact-rational Cox-de Boor value on the stored knots, within the file's derived
+  // bound, and `evaluate`, within `8 (degree + 1) u max|P|` (the agreement #58 asks for).
+  constexpr double gap = 4e-16;
+  {
+    // #58, case 1, verbatim: degree 1, knots `0.5` and `0.5 + 4e-16`, `u = 0.5 + 2^-52`. The
+    // stored function is halfway between control points 1 and 2 there.
+    const bs::BsplineSpace1D<double> space(sp(std::vector<double>{0, 0, 0.5, 0.5 + gap, 1, 1}), 1,
+                                           false, false);
+    REQUIRE(space.knots()[3] - space.knots()[2] < space.tolerance());
+    const bs::Bspline<double> crv(
+        bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
+        sp(std::vector<double>{0, 1, 2, 3}), false);
+    const double u = 0.5 + 0x1p-52;
+    const pantr::NdArray<double> by_evaluate =
+        bs::evaluate<double, double>(crv, pantr::mdview<const double, 2>(&u, 1, 1));
+    CHECK(by_evaluate.data()[0] == 1.5);
+    CHECK(bs::slice_point<double>(crv, 0, u).data()[0] == 1.5);
+  }
+  for (int degree = 1; degree <= 4; ++degree) {
+    const auto p = static_cast<std::size_t>(degree);
+    // `m = degree + 2` knots within the tolerance are one knot repeated past `degree + 1`, which
+    // the space refuses, snapped or not.
+    for (std::size_t m = 1; m <= p + 2; ++m) {
+      std::vector<double> interior = {0.25};
+      for (std::size_t i = 0; i < m; ++i) {
+        interior.push_back(0.5 + static_cast<double>(i) * gap);
+      }
+      interior.push_back(0.75);
+      const std::vector<double> knots = clamped(degree, interior);
+      if (m == p + 2) {
+        CHECK_THROWS_AS((void)bs::BsplineSpace1D<double>(sp(knots), degree, false, false),
+                        pantr::value_error);
+        continue;
+      }
+      const bs::BsplineSpace1D<double> space(sp(knots), degree, false, false);
+      const double first = 0.5;
+      const double last = 0.5 + static_cast<double>(m - 1) * gap;
+      REQUIRE(last - first < space.tolerance());
+      CAPTURE(degree);
+      CAPTURE(m);
+      const std::size_t n = static_cast<std::size_t>(space.num_basis());
+      const bs::Bspline<double> crv(
+          bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
+          sp(values(n * 2, 41U)), false);
+      const double bound = slice_tolerance<double>(crv, 0);
+      const double agree = 8.0 * static_cast<double>(degree + 1) * unit_roundoff<double>() *
+                           oracle::max_abs_control_point<double>(crv);
+      // Every double from one below the cluster to one above it.
+      for (double u = std::nextafter(first, 0.0); u <= std::nextafter(last, 1.0);
+           u = std::nextafter(u, 1.0)) {
+        CAPTURE(u);
+        const pantr::NdArray<double> by_slice = bs::slice_point<double>(crv, 0, u);
+        const pantr::NdArray<double> by_evaluate =
+            bs::evaluate<double, double>(crv, pantr::mdview<const double, 2>(&u, 1, 1));
+        const std::vector<Rational> x = {oracle::exact(u)};
+        const std::vector<Rational> want = oracle::exact_value<double>(crv, x);
+        for (std::size_t c = 0; c < 2; ++c) {
+          CHECK(std::abs(by_slice.data()[c] - static_cast<double>(want[c])) <= bound);
+          CHECK(std::abs(by_slice.data()[c] - by_evaluate.data()[c]) <= agree);
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE_TEMPLATE("slice: a value inside the tolerance band beyond an end is that end", T, double,
                    float) {
   const bs::Bspline<T> b =
