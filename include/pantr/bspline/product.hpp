@@ -431,6 +431,17 @@ template <StorageFloat T>
   const auto tol_typed = static_cast<double>(static_cast<T>(tol));
   const double class_tol = one_direction ? open_space.tolerance() : tol_typed;
   auto [ghost, chain] = ghost_to_open<T>(open_space.knots(), r, m_bdy, class_tol);
+  // An open function of empty support (knots `i` and `i + r + 1` coincide, which only a degree-0
+  // repeat allows) does not enter the spline, so its coefficient must not constrain the fit. The
+  // Oslo matrix gives it the row of the live function its knot falls in, so the least squares
+  // would average the two coefficients; its row is zeroed, and the fit reads only live rows.
+  const std::span<const T> open_knots = open_space.knots();
+  for (Eigen::Index i = 0; i < chain.rows(); ++i) {
+    const auto k = static_cast<std::size_t>(i);
+    if (!(open_knots[k] < open_knots[k + static_cast<std::size_t>(r) + 1])) {
+      chain.row(i).setZero();
+    }
+  }
 
   const Mat rhs =
       Eigen::Map<const Mat>(flat.data_handle(), static_cast<Eigen::Index>(flat.extent(0)),

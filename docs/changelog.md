@@ -1451,6 +1451,13 @@
   the repeat the row of its live neighbor, so the least squares halved that neighbor's coefficient:
   values off by order 1, or, rational, right values with wrong weights. Only the directions whose
   minimal knots differ from their Bézier knots are now projected.
+- **`Bspline.multiply` of two periodic degree-0 splines, one with a repeated interior knot**
+  (#82), returns `f g` and, rational, the product's weights. The periodic product is fitted from
+  its open form by least squares, and the refinement matrix of that fit gives the function of
+  empty support over the repeat the row of its live neighbor, so the fit halved that neighbor's
+  coefficient: values off by order 1 after the repeat, or, rational, right values with wrong
+  weights. The fit now ignores the rows of functions of empty support. The Oslo matrix, and with
+  it the coefficients `insert_knots` returns for such a function at degree 0, is unchanged.
 - **`Bspline.multiply` of operands with knots closer than the tolerance but a few units in the
   last place apart** (#77) returns `f g`. The two knots become one breakpoint at their midpoint,
   and each operand's multiplicity there was looked up among its knots at or above the midpoint,
