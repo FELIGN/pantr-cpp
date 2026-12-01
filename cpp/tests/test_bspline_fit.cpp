@@ -2820,25 +2820,17 @@ TEST_CASE_TEMPLATE("QuasiInterpolation: periodic spaces are reproduced", T, floa
     }
     check_qi_reproduces<T>({Dir{knots, 4, true}}, 1, 125);
   }
-  SUBCASE("discontinuous (C-1) periodic spaces, degrees 1 to 3") {
-    // Every knot repeated degree + 1 times: each function lives on one interval, and the abscissa
-    // of the one ending at the domain's end wraps to the domain's start.
+  SUBCASE("discontinuous (C-1) periodic spaces, degrees 1 to 3, are not spaces") {
+    // Every knot repeated degree + 1 times, the seam included, is a discontinuous seam, which no
+    // periodic space holds: the factory refuses the continuity, and the space the same knots.
     for (const int p : {1, 2, 3}) {
-      for (const int n : {2, 3, 7, 11}) {
-        INFO("degree " << p << ", " << n << " intervals");
-        check_qi_reproduces<T>(
-            {Dir{bs::uniform_periodic_knots<double>(n, p, -1, 0.0, 1.0), p, true}}, 1,
-            static_cast<unsigned>(300 + 20 * p + n));
-      }
-    }
-    // Cubic, 3 intervals, on [0.7, 1.7] and [0.9, 1.9]: the abscissa of function 0, the mean of
-    // three copies of the start, rounds below it (0.7 in `double`, 0.9 in `float`) and wraps to the
-    // last interval, so only the cyclic right neighbour holds the function. Bug caught: the right
-    // neighbour not wrapped past the last interval (a refusal of a valid space).
-    for (const double start : {0.7, 0.9}) {
-      INFO("cubic on [" << start << ", " << start + 1.0 << "]");
-      check_qi_reproduces<T>(
-          {Dir{bs::uniform_periodic_knots<double>(3, 3, -1, start, start + 1.0), 3, true}}, 1, 127);
+      INFO("degree " << p);
+      CHECK_THROWS_AS(static_cast<void>(bs::uniform_periodic_knots<double>(3, p, -1, 0.0, 1.0)),
+                      pantr::value_error);
+      const std::vector<double> knots = bs::uniform_open_knots<double>(3, p, -1, 0.0, 1.0);
+      CHECK_THROWS_AS(
+          static_cast<void>(bs::BsplineSpace1D<double>(std::span<const double>(knots), p, true)),
+          pantr::value_error);
     }
   }
   SUBCASE("quadratic whose knots past the domain are not the images of its own") {

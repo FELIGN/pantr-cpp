@@ -15,6 +15,7 @@
 #include "pantr/core/scalar.hpp"
 
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -80,6 +81,46 @@ void check_knots_and_degree(std::span<const T> knots, int degree) {
   }
 }
 
+/// Refuse a periodic space of positive degree whose seam knot repeats more than `degree` times.
+///
+/// The seam is the class of the first domain knot and, its periodic image, the class of the last.
+/// At `degree + 1` copies the basis is discontinuous (C^-1) there, which no periodic knot vector
+/// carries: `to_periodic_1d` holds the seam multiplicity to `[1, degree]`
+/// (`check_boundary_multiplicity`), so every operation that closes the vector again would refuse
+/// the space. Degree 0, whose seam is one copy, above the degree, is not limited.
+///
+/// Args:
+///     classes (const KnotClasses<T>&): The vector's knot classes, all of them.
+///     seam_classes (std::pair<std::size_t, std::size_t>): The indices of the classes of the
+///         first and of the last domain knot.
+///     degree (int): The degree, `>= 0`.
+///
+/// Raises:
+///     value_error: `degree > 0` and either seam class holds more than `degree` knots; the
+///         message names the knot and its count, and points to the open form.
+template <StorageFloat T>
+void check_periodic_seam(const KnotClasses<T>& classes,
+                         std::pair<std::size_t, std::size_t> seam_classes, int degree) {
+  if (degree == 0) {
+    return;
+  }
+  for (const std::size_t c : {seam_classes.first, seam_classes.second}) {
+    const std::int64_t m = classes.multiplicities[c];
+    if (m <= degree) {
+      continue;
+    }
+    const std::string knot = std::same_as<T, float>
+                                 ? py_repr_f32(static_cast<float>(classes.knots[c]))
+                                 : py_repr(static_cast<double>(classes.knots[c]));
+    const std::string d = std::to_string(degree);
+    throw value_error("a periodic space of degree " + d + " repeats its seam knot " + knot + " " +
+                      std::to_string(m) + " times, more than degree = " + d +
+                      ": the basis is discontinuous (C^-1) at the seam, which a periodic space "
+                      "cannot represent. Use the open form instead: a non-periodic space, as "
+                      "to_open_bspline returns.");
+  }
+}
+
 }  // namespace detail
 
 /// The basis derivatives at points, and whether they are complete.
@@ -134,7 +175,8 @@ class BsplineSpace1D {
   ///         point; the domain spans no interval; or, at positive degree, a knot repeats more
   ///         than `degree + 1` times anywhere in the vector, external knots included (at the last
   ///         knot its basis would not sum to one at the right end, elsewhere it adds an
-  ///         identically zero basis function).
+  ///         identically zero basis function); or, periodic at positive degree, the seam knot
+  ///         repeats more than `degree` times (`detail::check_periodic_seam`).
   BsplineSpace1D(std::span<const T> knots, int degree, bool periodic = false,
                  bool snap_knots = true)
       : rep_(build(knots, degree, periodic, snap_knots, nullptr)) {}
@@ -562,6 +604,9 @@ class BsplineSpace1D {
     check_space_has_an_interval<T>(k, degree, static_cast<long long>(rep->hi_class - rep->lo_class),
                                    rep->tol);
     check_no_class_exceeds_degree_plus_one<T>(rep->classes, degree);
+    if (periodic) {
+      detail::check_periodic_seam<T>(rep->classes, {rep->lo_class, rep->hi_class}, degree);
+    }
     rep->num_basis = bspline::num_basis<T>(k, degree, periodic, rep->tol);
     // The functions non-zero on the span starting at knot index p are p - degree .. p, p the last
     // position of the span's starting knot; the classes whose last position lies in

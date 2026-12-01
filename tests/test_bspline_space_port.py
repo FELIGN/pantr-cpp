@@ -296,6 +296,11 @@ def test_uniform_periodic_knots_match_the_numpy_definition(
     """
     a, b = dtype(domain[0]), dtype(domain[1])
     for n, p, c in _GRID:
+        if c == -1 and p > 0:
+            # A seam repeated p + 1 times is discontinuous: no periodic vector (issue #95).
+            with pytest.raises(ValueError, match="for a periodic knot vector of degree"):
+                create_uniform_periodic_knots(n, p, c, domain=(a, b), dtype=dtype)
+            continue
         got = create_uniform_periodic_knots(n, p, c, domain=(a, b), dtype=dtype)
         want = _periodic_by_definition(n, p, c, a, b, dtype)
         tol = _knot_tolerance(float(a), float(b), n, p, dtype)
@@ -435,9 +440,10 @@ def test_greville_hand_values() -> None:
     # Cardinal quadratic on [0, 4]: the means -0.5, 0.5, 1.5, 2.5; -0.5 wraps to 3.5 and sorts last.
     cardinal = BsplineSpace1D(create_cardinal_knots(4, 2), 2, periodic=True)
     np.testing.assert_array_equal(get_greville_abscissae(cardinal), [0.5, 1.5, 2.5, 3.5])
-    # A mean exactly on the end belongs to [a, b) at a: knots [0, 0, 1, 2, 2], degree 1.
-    on_the_end = BsplineSpace1D([0, 0, 1, 2, 2], 1, periodic=True)
-    np.testing.assert_array_equal(get_greville_abscissae(on_the_end), [0.0, 0.0, 1.0])
+    # Knots [0, 0, 1, 2, 2] at degree 1 put a mean exactly on the end, but repeat the seam twice,
+    # a discontinuous seam no periodic space holds (issue #95).
+    with pytest.raises(ValueError, match="repeats its seam knot 0.0 2 times"):
+        BsplineSpace1D([0, 0, 1, 2, 2], 1, periodic=True)
 
 
 def test_greville_of_negative_zero_knots_equals_zero() -> None:

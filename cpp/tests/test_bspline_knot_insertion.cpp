@@ -674,6 +674,26 @@ TEST_CASE("to_periodic: refusals and their messages") {
   CHECK_THROWS_AS((bs::check_boundary_multiplicity(3, 2)), pantr::value_error);
   CHECK_NOTHROW(bs::check_boundary_multiplicity(2, 2));
   CHECK_THROWS_AS((bs::check_boundary_multiplicity(1, 0)), pantr::value_error);
+  // The degree-0 explanation only at degree 0; a multiplicity above a positive degree is a
+  // discontinuous seam, pointed to the open form; below 1, the range alone.
+  CHECK_THROWS_WITH_AS(
+      (bs::check_boundary_multiplicity(1, 0)),
+      "A periodic knot vector needs a boundary multiplicity in [1, degree] = [1, 0], got 1. At "
+      "degree 0 that range is empty: with no ghost knots there is nothing to wrap, and the "
+      "periodic "
+      "form of a piecewise constant is its open form. Work in the open representation instead.",
+      pantr::value_error);
+  CHECK_THROWS_WITH_AS(
+      (bs::check_boundary_multiplicity(3, 2)),
+      "A periodic knot vector needs a boundary multiplicity in [1, degree] = [1, 2], got 3. A "
+      "boundary multiplicity above the degree makes the seam discontinuous (C^-1), which a "
+      "periodic space cannot represent. Use the open form instead: a non-periodic space, as "
+      "to_open_bspline returns.",
+      pantr::value_error);
+  CHECK_THROWS_WITH_AS(
+      (bs::check_boundary_multiplicity(0, 2)),
+      "A periodic knot vector needs a boundary multiplicity in [1, degree] = [1, 2], got 0.",
+      pantr::value_error);
 }
 
 TEST_CASE("to_periodic: the budgets are the conservative tier times the magnitude") {
@@ -1615,12 +1635,11 @@ TEST_CASE_TEMPLATE("to_open, restrict and split: a periodic space with a repeate
     int p;
     std::size_t copies;
   };
-  // With p + 1 copies (degree 1, a double seam) nothing is inserted and only the ghosts are
-  // trimmed.
+  // At most p copies: a seam of p + 1 copies (degree 1, a double seam) is refused at construction
+  // (`space1d: a periodic seam may repeat degree times, not more, at positive degree`).
   for (const SeamCase& c :
        {SeamCase{{0.0, 0.0, 0.25, 0.5, 0.75}, 2, 2}, SeamCase{{0.0, 0.0, 0.25, 0.5, 0.75}, 3, 2},
-        SeamCase{{0.0, 0.0, 0.0, 0.25, 0.5, 0.75}, 3, 3},
-        SeamCase{{0.0, 0.0, 0.25, 0.5, 0.75}, 1, 2}}) {
+        SeamCase{{0.0, 0.0, 0.0, 0.25, 0.5, 0.75}, 3, 3}}) {
     CAPTURE(c.p);
     CAPTURE(c.copies);
     const std::vector<double> knots = periodic_knots(c.cycle, c.p);

@@ -121,13 +121,12 @@ def _check_open_piece(f: Bspline, piece: Bspline, lo: float, hi: float) -> None:
     np.testing.assert_allclose(got, _reference(f, pts), atol=_ATOL, rtol=0.0)
 
 
-# Each case: the cycle, the degree, and the copies of the seam in the cycle. With ``p + 1`` copies
-# (``p1-double``) nothing is inserted and only the ghost knots are trimmed.
+# Each case: the cycle, the degree, and the copies of the seam in the cycle, at most ``p``: a seam
+# of ``p + 1`` copies is refused at construction (``TestSeamAboveDegree``).
 _SEAM_CASES = [
     pytest.param([0.0, 0.0, 0.25, 0.5, 0.75], 2, 2, id="p2-double"),
     pytest.param([0.0, 0.0, 0.25, 0.5, 0.75], 3, 2, id="p3-double"),
     pytest.param([0.0, 0.0, 0.0, 0.25, 0.5, 0.75], 3, 3, id="p3-triple"),
-    pytest.param([0.0, 0.0, 0.25, 0.5, 0.75], 1, 2, id="p1-double"),
 ]
 
 
@@ -168,8 +167,7 @@ class TestRepeatedSeamKnot:
         _check_open_piece(f, left, 0.0, 0.5)
         _check_open_piece(f, right, 0.5, 1.0)
 
-    # ``p1-double`` is left out: converting back refuses a seam with ``degree + 1`` copies.
-    @pytest.mark.parametrize(("cycle", "degree", "copies"), _SEAM_CASES[:3])
+    @pytest.mark.parametrize(("cycle", "degree", "copies"), _SEAM_CASES)
     def test_callers_that_open_the_direction(
         self, cycle: list[float], degree: int, copies: int
     ) -> None:

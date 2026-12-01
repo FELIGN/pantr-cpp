@@ -147,8 +147,9 @@ def create_uniform_periodic_knots(
     Args:
         num_intervals (int): Number of intervals in the domain. Must be at least 1.
         degree (int): B-spline degree. Must be non-negative.
-        continuity (Optional[int]): Continuity level at interior knots.
-            Must be between -1 and degree-1. Defaults to degree-1 (maximum continuity).
+        continuity (Optional[int]): Continuity level at the interior knots and the seam.
+            Must be between 0 and degree-1, or -1 at degree 0. Defaults to degree-1 (maximum
+            continuity).
         domain (Optional[tuple[np.float32 | np.float64 | float, np.float32 | np.float64 | float]]):
             Domain boundaries as (start, end). Defaults to (0.0, 1.0) if not provided.
         dtype (Optional[np.dtype]): Data type for the knot vector.
@@ -159,7 +160,9 @@ def create_uniform_periodic_knots(
 
     Raises:
         ValueError: If any parameter is invalid, in particular if ``num_intervals``
-            is less than 1.
+            is less than 1, or if ``continuity`` is -1 at degree 1 or more: that repeats the
+            seam ``degree + 1`` times, a discontinuous seam no periodic space holds (use
+            :func:`create_uniform_open_knots` for one).
 
     Example:
         >>> import numpy as np
@@ -319,7 +322,8 @@ def create_uniform_space(  # noqa: PLR0913
         degree (int | Sequence[int]): Polynomial degree per direction.
         num_intervals (int | Sequence[int]): Number of elements per direction.
         continuity (int | Sequence[int] | None): Interior knot continuity per
-            direction. Defaults to ``degree - 1`` (maximum continuity).
+            direction. Defaults to ``degree - 1`` (maximum continuity). A periodic direction
+            of degree 1 or more refuses -1 (see :func:`create_uniform_periodic_knots`).
         periodic (bool | Sequence[bool]): Whether each direction is periodic.
             Defaults to ``False``.
         domain: Domain boundaries per direction as ``(start, end)`` tuples.
@@ -331,7 +335,8 @@ def create_uniform_space(  # noqa: PLR0913
         BsplineSpace: A tensor-product B-spline space.
 
     Raises:
-        ValueError: If sequence lengths are inconsistent.
+        ValueError: If sequence lengths are inconsistent, or as the knot factories refuse an
+            argument.
 
     Example:
         >>> space = create_uniform_space(3, 4, periodic=True, domain=(0.0, 2.0))

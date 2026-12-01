@@ -210,19 +210,23 @@ TEST_CASE(
 TEST_CASE_TEMPLATE("knots: the count of basis functions of a uniform vector is n (degree - c)", T,
                    float, double) {
   // Closed forms from a different route than the code: an open vector of n intervals and interior
-  // continuity c has (n - 1) (p - c) + p + 1 functions, a periodic one n (p - c).
+  // continuity c has (n - 1) (p - c) + p + 1 functions, a periodic one n (p - c). A periodic
+  // vector takes c = -1 at degree 0 alone (a discontinuous seam is refused above it).
   for (const long long n : {1LL, 2LL, 5LL}) {
     for (const long long p : {0LL, 1LL, 2LL, 3LL, 4LL}) {
       for (long long c = -1; c < p; ++c) {
         const auto open = bs::uniform_open_knots<T>(n, p, c, T(0), T(1));
-        const auto per = bs::uniform_periodic_knots<T>(n, p, c, T(0), T(1));
         const double tol_open = bs::knot_tolerance<T>(sp(open));
-        const double tol_per = bs::knot_tolerance<T>(sp(per));
         CAPTURE(n);
         CAPTURE(p);
         CAPTURE(c);
         CHECK(bs::num_basis<T>(sp(open), static_cast<int>(p), false, tol_open) ==
               (n - 1) * (p - c) + p + 1);
+        if (c == -1 && p > 0) {
+          continue;
+        }
+        const auto per = bs::uniform_periodic_knots<T>(n, p, c, T(0), T(1));
+        const double tol_per = bs::knot_tolerance<T>(sp(per));
         CHECK(bs::num_basis<T>(sp(per), static_cast<int>(p), true, tol_per) == n * (p - c));
       }
     }
@@ -458,8 +462,14 @@ TEST_CASE("factories: uniform periodic knots, worked out by hand") {
   // C^0: the knots doubled, one extension knot at each end.
   CHECK(bs::uniform_periodic_knots<double>(2, 2, 0, 0.0, 1.0) ==
         V{-0.5, 0, 0, 0.5, 0.5, 1, 1, 1.5});
-  // C^-1: no extension at all.
-  CHECK(bs::uniform_periodic_knots<double>(2, 1, -1, 0.0, 1.0) == V{0, 0, 0.5, 0.5, 1, 1});
+  // C^-1 at degree 0: no extension at all. Above degree 0 it is a discontinuous seam, refused.
+  CHECK(bs::uniform_periodic_knots<double>(2, 0, -1, 0.0, 1.0) == V{0, 0.5, 1});
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::uniform_periodic_knots<double>(2, 1, -1, 0.0, 1.0)),
+                       "Continuity must be between 0 and 0 for a periodic knot vector of degree 1, "
+                       "got -1: it repeats the seam degree + 1 times, a discontinuous (C^-1) seam, "
+                       "which a periodic space cannot represent. Use the open form instead: a "
+                       "non-periodic knot vector, as to_open_bspline returns.",
+                       pantr::value_error);
   CHECK(bs::uniform_periodic_knots<double>(3, 3, 2, 0.0, 3.0) ==
         V{-3, -2, -1, 0, 1, 2, 3, 4, 5, 6});
   // C^1 at degree 3: each interior knot is double, so each knot past an end is double too (the
@@ -484,7 +494,7 @@ TEST_CASE_TEMPLATE("factories: a periodic vector is its own periodic continuatio
   const auto eps = static_cast<double>(std::numeric_limits<T>::epsilon());
   for (long long n = 1; n <= 8; ++n) {
     for (long long p = 0; p <= 6; ++p) {
-      for (long long c = -1; c < p; ++c) {
+      for (long long c = p == 0 ? -1 : 0; c < p; ++c) {
         const auto k = bs::uniform_periodic_knots<T>(n, p, c, T(0), T(1));
         const auto shift = static_cast<std::size_t>(n * (p - c));
         const double bound =
@@ -531,15 +541,18 @@ TEST_CASE_TEMPLATE("factories: the vector sizes follow the closed forms and the 
     for (const long long p : {0LL, 1LL, 3LL}) {
       for (long long c = -1; c < p; ++c) {
         const auto open = bs::uniform_open_knots<T>(n, p, c, start, end);
-        const auto per = bs::uniform_periodic_knots<T>(n, p, c, start, end);
         CAPTURE(n);
         CAPTURE(p);
         CAPTURE(c);
         CHECK(static_cast<long long>(open.size()) == 2 * (p + 1) + (n - 1) * (p - c));
-        CHECK(static_cast<long long>(per.size()) == 2 * (c + 1) + (n + 1) * (p - c));
         CHECK(open.front() == start);
         CHECK(open.back() == end);
         CHECK(std::is_sorted(open.begin(), open.end()));
+        if (c == -1 && p > 0) {
+          continue;  // a discontinuous seam: no periodic vector above degree 0
+        }
+        const auto per = bs::uniform_periodic_knots<T>(n, p, c, start, end);
+        CHECK(static_cast<long long>(per.size()) == 2 * (c + 1) + (n + 1) * (p - c));
         CHECK(std::is_sorted(per.begin(), per.end()));
         const std::size_t ext = static_cast<std::size_t>(c + 1);
         CHECK(per[ext] == start);
@@ -585,12 +598,12 @@ TEST_CASE("factories: a count past the supported size is a capacity_error before
   CHECK_THROWS_AS(
       static_cast<void>(bs::uniform_periodic_knots<double>(largest + 1, 1, 0, 0.0, 1.0)),
       pantr::capacity_error);
-  // 2^60 intervals of multiplicity 8: the product of the two overflows the supported count.
+  // 2^60 intervals of multiplicity 8 (open) or 7 (periodic, which refuses continuity -1 above
+  // degree 0): the product of the two overflows the supported count.
   CHECK_THROWS_AS(static_cast<void>(bs::uniform_open_knots<double>(1LL << 60, 7, -1, 0.0, 1.0)),
                   pantr::capacity_error);
-  CHECK_THROWS_AS(
-      static_cast<void>(bs::uniform_periodic_knots<float>(1LL << 60, 7, -1, 0.0F, 1.0F)),
-      pantr::capacity_error);
+  CHECK_THROWS_AS(static_cast<void>(bs::uniform_periodic_knots<float>(1LL << 60, 7, 0, 0.0F, 1.0F)),
+                  pantr::capacity_error);
   CHECK_THROWS_AS(static_cast<void>(bs::cardinal_knots<double>(largest + 1, 2)),
                   pantr::capacity_error);
 }

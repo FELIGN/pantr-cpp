@@ -721,9 +721,13 @@ class Bspline:
                 at each end. Elevation is Piegl and Tiller A5.9, which assumes those
                 runs: without the closing one its segment walk reads past the
                 control points, and without the opening one it returns a different
-                function. A periodic direction is converted to its open form first
-                and is unaffected, unless the conversion refuses it (see
-                :meth:`to_open_bspline`).
+                function. A periodic direction is converted to its open form first,
+                which refuses what :meth:`to_open_bspline` refuses, and is not held
+                to clamped runs.
+            ValueError: If a direction to be elevated is periodic of degree 0. Its
+                elevated form repeats the seam ``increment + 1`` times, above the new
+                degree, a discontinuous seam that no periodic space holds, so closing
+                it again refuses it; elevate :meth:`to_open_bspline` instead.
             ValueError: If a knot of a direction to be elevated repeats more than
                 ``degree + 1`` times (a space of degree 0 accepts one; A5.9 cannot
                 walk it).
@@ -797,6 +801,10 @@ class Bspline:
                 control weight to zero or below.
             ValueError: If a direction to be reduced is not periodic and its knot
                 vector is not clamped.
+            ValueError: If a direction to be reduced is periodic and the reduction
+                reaches degree 0, where a periodic knot vector has no ghost knots and
+                the periodic form is the open one; reduce :meth:`to_open_bspline`
+                instead.
         """
         if isinstance(degree_decrements, int):
             decrements = (degree_decrements,) * self.dim
@@ -847,6 +855,10 @@ class Bspline:
             ValueError: If all directions have empty or ``None`` knot arrays.
             ValueError: If any knot lies outside its direction's domain.
             ValueError: If any insertion would exceed maximum multiplicity.
+            ValueError: If a direction with knots to insert is periodic of degree 0,
+                where a periodic knot vector has no ghost knots, so the refined
+                direction cannot be closed again; insert into
+                :meth:`to_open_bspline` instead.
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.

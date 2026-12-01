@@ -170,7 +170,8 @@ template <StorageFloat T>
 /// Args:
 ///     num_intervals (long long): Number of intervals, `>= 1`.
 ///     degree (long long): Degree, `>= 0`.
-///     continuity (long long): Continuity at the interior knots, in `[-1, degree - 1]`.
+///     continuity (long long): Continuity at the interior knots and the seam, in
+///         `[0, degree - 1]`, or `-1` at degree 0.
 ///     start (T): Domain start.
 ///     end (T): Domain end, `> start`.
 ///
@@ -178,13 +179,22 @@ template <StorageFloat T>
 ///     std::vector<T>: The knot vector.
 ///
 /// Raises:
-///     value_error: An argument out of range (see `detail::validate_knot_input`).
+///     value_error: An argument out of range (see `detail::validate_knot_input`); or
+///         `continuity == -1` at `degree >= 1`, a seam of `degree + 1` copies, discontinuous,
+///         which no periodic space holds (`BsplineSpace1D` refuses it).
 ///     capacity_error: The knot count exceeds a quarter of `long long` (a smaller count the
 ///         allocator cannot serve raises `std::length_error` or `std::bad_alloc`).
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> uniform_periodic_knots(long long num_intervals, long long degree,
                                                     long long continuity, T start, T end) {
   detail::validate_knot_input<T>(num_intervals, degree, continuity, start, end);
+  if (continuity == -1 && degree >= 1) {
+    throw value_error("Continuity must be between 0 and " + std::to_string(degree - 1) +
+                      " for a periodic knot vector of degree " + std::to_string(degree) +
+                      ", got -1: it repeats the seam degree + 1 times, a discontinuous (C^-1) "
+                      "seam, which a periodic space cannot represent. Use the open form instead: a "
+                      "non-periodic knot vector, as to_open_bspline returns.");
+  }
   if (num_intervals > detail::max_knot_count || degree > detail::max_knot_count) {
     // Refused before `degree + 1` or `num_intervals + 1` below is formed.
     static_cast<void>(detail::knot_count(num_intervals, degree, 0, 0, 1));
@@ -199,10 +209,10 @@ template <StorageFloat T>
   // The knots past an end are the periodic images of interior knots, each repeated `mult` times
   // like them: `ghosts = ceil(ext / mult)` distinct values per end, the one farthest from the
   // domain repeated `ext - mult * (ghosts - 1)` times (`mult` times when `ext` is a multiple of
-  // `mult`, as for `mult == 1` and for `continuity == -1`, which has no knot past an end). For
-  // `mult == 1` or `continuity <= 0` that is the extension of the previous release, operation for
-  // operation; for `1 <= continuity <= degree - 2` it replaces distinct knots, which no periodic
-  // continuation of a repeated knot has.
+  // `mult`, as for `mult == 1` and for `continuity == -1`, degree 0 alone, which has no knot past
+  // an end). For `mult == 1` or `continuity <= 0` that is the extension of the previous release,
+  // operation for operation; for `1 <= continuity <= degree - 2` it replaces distinct knots, which
+  // no periodic continuation of a repeated knot has.
   const long long ghosts = (ext + mult - 1) / mult;
   const long long outer = ext - mult * (ghosts - 1);  // multiplicity of the farthest ghost
   const T reach = length * static_cast<T>(ghosts);

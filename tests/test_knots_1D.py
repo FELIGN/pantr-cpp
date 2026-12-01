@@ -425,13 +425,14 @@ class TestUniformPeriodicKnotsArePeriodic:
     ) -> None:
         """``K[i + n m] = K[i] + L`` within four roundings, for ``n`` 1-8, ``p`` 0-6, ``c`` < ``p``.
 
-        The images of one ``linspace`` knot differ by the rounding of one subtraction and of the
-        interval multiple: ``4 eps max|K|``.
+        ``c = -1`` is a periodic continuity at degree 0 alone (issue #95). The images of one
+        ``linspace`` knot differ by the rounding of one subtraction and of the interval multiple:
+        ``4 eps max|K|``.
         """
         eps = float(np.finfo(dtype).eps)
         for n in range(1, 9):
             for p in range(7):
-                for c in range(-1, p):
+                for c in range(-1 if p == 0 else 0, p):
                     knots = create_uniform_periodic_knots(n, p, c, dtype=dtype)
                     shift = n * (p - c)
                     bound = 4.0 * eps * float(np.max(np.abs(knots)))

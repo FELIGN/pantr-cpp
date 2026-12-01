@@ -266,6 +266,40 @@ TEST_CASE("space1d: a class among the external knots and a periodic interior cla
       pantr::value_error);
 }
 
+TEST_CASE("space1d: a periodic seam may repeat degree times, not more, at positive degree") {
+  // A seam of degree + 1 copies is discontinuous, which no periodic knot vector carries
+  // (`check_boundary_multiplicity`). Either end of the domain is the seam; the end is checked too,
+  // so a vector whose first domain knot passes is refused at its last one.
+  const std::string tail =
+      ": the basis is discontinuous (C^-1) at the seam, which a periodic space cannot represent. "
+      "Use the open form instead: a non-periodic space, as to_open_bspline returns.";
+  // Degree 1: [0, 0] + [0.5] per period, the seam twice.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(
+          bs::BsplineSpace1D<double>(sp(std::vector<double>{-0.5, 0, 0, 0.5, 1, 1, 1.5}), 1, true)),
+      ("a periodic space of degree 1 repeats its seam knot 0.0 2 times, more than degree = 1" +
+       tail)
+          .c_str(),
+      pantr::value_error);
+  // Degree 2, the last domain knot thrice while the first is twice.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<float>(
+          sp(std::vector<float>{-0.25F, 0, 0, 0.5F, 1, 1, 1, 1.25F}), 2, true)),
+      ("a periodic space of degree 2 repeats its seam knot 1.0 3 times, more than degree = 2" +
+       tail)
+          .c_str(),
+      pantr::value_error);
+  // The open vector of the same knots is a space; so is the periodic one with the seam twice.
+  CHECK_NOTHROW(static_cast<void>(
+      bs::BsplineSpace1D<double>(sp(std::vector<double>{-0.5, 0, 0, 0.5, 1, 1, 1.5}), 1)));
+  const bs::BsplineSpace1D<double> twice(
+      sp(std::vector<double>{-0.5, -0.5, 0, 0, 0.5, 0.5, 1, 1, 1.5}), 2, true);
+  CHECK(twice.num_basis() == 4);
+  // Degree 0 is not limited: one copy of the seam is above the degree.
+  const bs::BsplineSpace1D<double> constant(sp(std::vector<double>{0, 0.5, 1}), 0, true);
+  CHECK(constant.num_basis() == 2);
+}
+
 TEST_CASE(
     "space1d: snapping merges a class onto its first knot, and a mesh it collapses is refused") {
   // Tolerance 8 eps 1 = 1.8e-15; the second 0.5 is 6 ulp (6.7e-16) above the first.

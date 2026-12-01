@@ -613,7 +613,6 @@ const Dir kUncBoth{{-0.25, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.25}, 2};
 const std::vector<BoundaryCase>& boundary_cases() {
   static const Dir per2_c0_seam{periodic_seam_knots(2, 2, {0.25, 0.5, 0.75}), 2, true};
   static const Dir per1_coarse{periodic_seam_knots(1, 1, {0.5}), 1, true};
-  static const Dir per2_cminus1_seam{periodic_seam_knots(2, 3, {0.25, 0.5, 0.75}), 2, true};
   static const std::vector<BoundaryCase> cases = {
       // r = 5. 0.25 only in f: 1 + 3; 0.5 in both: max(1 + 3, 1 + 2); 0.75 only in f: 1 + 3.
       {"open by open",
@@ -638,15 +637,6 @@ const std::vector<BoundaryCase>& boundary_cases() {
        per2_c0_seam,
        Boundary::periodic,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       5,
-       Route::converted},
-      // r = 4. Breakpoints in both: max(1 + 2, 1 + 2) = 3. Seam: max(3 + 2, 1 + 2) = 5 = r + 1, a
-      // discontinuous seam, with no ghost knots at all.
-      {"periodic by periodic with a C-1 seam in one",
-       per2_cminus1_seam,
-       kPer2,
-       Boundary::periodic,
-       {{0.25, 3}, {0.5, 3}, {0.75, 3}},
        5,
        Route::converted},
       // r = 3, p = 2, q = 1. 0.25 and 0.75 only in f: 1 + 1 = 2; 0.5 in both: max(1 + 1, 1 + 2).
@@ -857,7 +847,21 @@ TEST_CASE_TEMPLATE("product: a periodic product has the periodic knot vector of 
       CHECK(h.control_points().size() == static_cast<std::size_t>(count));
     }
   }
-  CHECK(checked == 8);  // four periodic cases, two placements
+  CHECK(checked == 6);  // three periodic cases, two placements
+}
+
+TEST_CASE("product: a periodic operand with a C-1 seam is refused at its construction") {
+  // A periodic space of positive degree holds its seam at most `degree` times, so no product
+  // meets a discontinuous seam: the operand that would carry one, its seam repeated
+  // `degree + 1 = 3` times, is refused where it is built.
+  const std::vector<double> knots = periodic_seam_knots(2, 3, {0.25, 0.5, 0.75});
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<double>(sp(knots), 2, true)),
+      "a periodic space of degree 2 repeats its seam knot 0.0 3 times, more than "
+      "degree = 2: the basis is discontinuous (C^-1) at the seam, which a periodic "
+      "space cannot represent. Use the open form instead: a non-periodic space, "
+      "as to_open_bspline returns.",
+      pantr::value_error);
 }
 
 TEST_CASE_TEMPLATE("product: periodic operands give a product that closes at the seam", T, double,
@@ -868,8 +872,7 @@ TEST_CASE_TEMPLATE("product: periodic operands give a product that closes at the
   std::size_t checked = 0;
   for (const Placement pl : kPlacements) {
     for (const BoundaryCase& c : boundary_cases()) {
-      // A discontinuous seam (multiplicity r + 1) has no f(a) = f(b) to meet.
-      if (c.want != Boundary::periodic || c.ends == c.f.degree + c.g.degree + 1) {
+      if (c.want != Boundary::periodic) {
         continue;
       }
       ++checked;
@@ -895,7 +898,7 @@ TEST_CASE_TEMPLATE("product: periodic operands give a product that closes at the
       }
     }
   }
-  CHECK(checked == 6);  // three continuous-seam cases, two placements
+  CHECK(checked == 6);  // three periodic cases, two placements
 }
 
 TEST_CASE_TEMPLATE("product: boundary forms in two directions", T, double, float) {
@@ -1806,14 +1809,15 @@ TEST_CASE("derivative_rational: refusals and their messages") {
       "2 >= degree 2): its derivative is discontinuous at the seam and has no periodic "
       "representation.",
       value_error);
-  // A discontinuous (C^-1) seam, multiplicity p + 1, is refused with the same message, which must
-  // not call it C^0 nor say the multiplicity equals the degree.
+  // A discontinuous (C^-1) seam, multiplicity p + 1, never reaches the derivative: the space that
+  // would carry it is refused at construction, so the refusal above meets multiplicity p alone.
   const Dir cm1_quadratic{periodic_seam_knots(2, 3, {0.25, 0.5, 0.75}), 2, true};
   CHECK_THROWS_WITH_AS(
-      static_cast<void>(derive(make_spline<double>({cm1_quadratic}, 1, true, 3U), 0)),
-      "Cannot differentiate a periodic rational B-spline whose seam is not C^1 (seam multiplicity "
-      "3 >= degree 2): its derivative is discontinuous at the seam and has no periodic "
-      "representation.",
+      static_cast<void>(make_spline<double>({cm1_quadratic}, 1, true, 3U)),
+      "a periodic space of degree 2 repeats its seam knot 0.0 3 times, more than "
+      "degree = 2: the basis is discontinuous (C^-1) at the seam, which a periodic "
+      "space cannot represent. Use the open form instead: a non-periodic space, "
+      "as to_open_bspline returns.",
       value_error);
 
   // The degree-keeping derivative of the numerator refuses what it refuses for a non-rational

@@ -49,26 +49,38 @@ inline constexpr long long convert_default_continuity = -1;
 /// it replicates has total multiplicity 0 at the seam, so its right-hand loop appends nothing and
 /// increments its shift forever.
 ///
-/// Every caller but one derives `m_bdy` from a range that already satisfies this: `to_periodic`
-/// computes `degree - continuity` with a validated continuity, and knot insertion and degree
-/// elevation carry a multiplicity forward from an existing periodic space. Degree reduction
-/// computes `m_bdy - decrement`, which reaches 0.
+/// `to_periodic` computes `degree - continuity` with a validated continuity, and knot insertion
+/// carries the multiplicity of an existing periodic space, which construction holds to
+/// `[1, degree]` at positive degree. Two callers reach outside the range, both from or to degree
+/// 0: degree reduction to degree 0 (its target is at least 1), and degree elevation of a degree-0
+/// space by `inc` (its target `1 + inc` is a discontinuous seam at degree `inc`).
 ///
 /// Args:
 ///     m_bdy (long long): Target boundary multiplicity of the periodic knot vector.
 ///     degree (int): Degree of the periodic space.
 ///
 /// Raises:
-///     value_error: `m_bdy` is outside `[1, degree]`.
+///     value_error: `m_bdy` is outside `[1, degree]`; the message explains degree 0 only at
+///         degree 0, and a multiplicity above a positive degree as a discontinuous seam.
 inline void check_boundary_multiplicity(long long m_bdy, int degree) {
-  if (!(1 <= m_bdy && m_bdy <= degree)) {
-    throw value_error(
-        "A periodic knot vector needs a boundary multiplicity in [1, degree] = [1, " +
-        std::to_string(degree) + "], got " + std::to_string(m_bdy) +
-        ". At degree 0 that range is empty: with no ghost knots there is nothing to wrap, and the "
-        "periodic form of a piecewise constant is its open form. Work in the open representation "
-        "instead.");
+  if (1 <= m_bdy && m_bdy <= degree) {
+    return;
   }
+  std::string message =
+      "A periodic knot vector needs a boundary multiplicity in [1, degree] = [1, " +
+      std::to_string(degree) + "], got " + std::to_string(m_bdy) + ".";
+  if (degree == 0) {
+    message +=
+        " At degree 0 that range is empty: with no ghost knots there is nothing to wrap, and the "
+        "periodic form of a piecewise constant is its open form. Work in the open representation "
+        "instead.";
+  } else if (m_bdy > degree) {
+    message +=
+        " A boundary multiplicity above the degree makes the seam discontinuous (C^-1), which a "
+        "periodic space cannot represent. Use the open form instead: a non-periodic space, as "
+        "to_open_bspline returns.";
+  }
+  throw value_error(message);
 }
 
 /// Build a periodic knot vector from an open knot vector's breakpoints.

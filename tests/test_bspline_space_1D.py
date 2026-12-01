@@ -154,7 +154,7 @@ class TestBsplineSpace1DProperties:
 
     def test_periodic_property(self) -> None:
         """Test periodic property."""
-        knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+        knots = [-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
         degree = 2
         spline = BsplineSpace1D(knots, degree, periodic=True)
         assert spline.periodic is True
