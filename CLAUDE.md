@@ -81,12 +81,16 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 
 The local suite passing is necessary but not sufficient. Known traps:
 
-- **`make pre-pull-request` does not run the clang-format check; CI's lint job does.** Run it
-  yourself on C++ changes, as `ci.yaml` does: `git ls-files -- 'include/*.hpp' 'cpp/*.cpp' ... |
-  xargs clang-format --dry-run --Werror` (the full pattern list is in the "clang-format check"
-  step). It must be the `clang-format==18.1.8` the `dev` extra pins (`pyproject.toml`): an env
-  built before that pin resolves `clang-format` to whatever system one is on `PATH`, whose output
-  differs by major version, so the local check passes and CI fails. `clang-format --version` first.
+- **`make pre-pull-request` runs CI's clang-format check and compiles the C++ tests with Clang,
+  but only CI builds with MSVC.** `make clang-format-check` checks the files of `ci.yaml`'s
+  "clang-format check" step (its pattern list is copied in the `Makefile`: change both) with the
+  `clang-format` the `dev` extra pins (`pyproject.toml`), and refuses any other version, since the
+  output differs by major version. The `pantr-cpp` env resolves `clang-format` to the system's 14:
+  install the pinned one into a venv and pass `CLANG_FORMAT=<venv>/bin/clang-format`. `make
+  cpp-clang` configures `clang-release` with `-DPANTR_WARNINGS_AS_ERRORS=ON` passed explicitly (a
+  reconfigured build directory has kept it `OFF` from its cache) and builds without running the
+  tests. In a worktree, `CPP_CMAKE_ARGS` passes the `FETCHCONTENT_SOURCE_DIR_*` of the paragraph
+  on older commits above to both C++ presets.
 - **mypy runs on a Python matrix (3.12, 3.13, 3.14)** while the installed *numpy stub* version is
   whatever is local. Be defensive with numpy typing: never a bare `np.ndarray`, and wrap the result
   of `np.einsum` / `np.tensordot` with `np.asarray(..., dtype=np.float64)` where the dtype matters —
