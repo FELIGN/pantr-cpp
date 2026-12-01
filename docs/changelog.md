@@ -1627,11 +1627,11 @@
   the start, so that case is inherited from it.
 - **`Bspline.slice` at an interior value agrees with `Bspline.evaluate` inside a cluster of knots
   closer than the tolerance, in a space built with `snap_knots=False`** (#58). Such knots stay
-  apart, and evaluation reads them as stored: across the cluster the function moves from one
-  control point to the next. The slice counted the knots of the cluster at or below the value as
-  copies of it, so with `degree + 1` knots in the cluster it erred by up to order 1 with no
-  exception, returning a control point once the value was at or past the cluster's
-  `degree`-th knot (knots `[0, 0, 0.5, 0.5 + 4e-16, 1, 1]` at degree 1, control points
+  apart, and evaluation reads them as stored: across a cluster of `degree + 1` knots the function
+  moves from one control point to the next. The slice counted the knots of the cluster at or
+  below the value as copies of it, so with `degree + 1` knots in the cluster it erred by up to
+  order 1 with no exception, returning a control point once the value was at or past the
+  cluster's `degree`-th knot (knots `[0, 0, 0.5, 0.5 + 4e-16, 1, 1]` at degree 1, control points
   `[0, 1, 2, 3]`, at `0.5 + 2**-52` gave `1.0` for `1.5`), and with fewer it could err by more
   than rounding. The slice now reads such a cluster's knots as stored, as #34 did at the start:
   where the knot class of the value's span holds more than one value, only knots equal to the
@@ -1639,7 +1639,8 @@
   tolerance above a knot is still taken as that knot, and snapped spaces, double and float, keep
   their slices bit for bit. The classes are cut on the step between knots formed in the knots'
   type, so two float knots whose exact distance is within the tolerance but whose rounded step is
-  not are two classes, and a value between them is still taken as the lower one.
+  not are two classes, and a value between them is still taken as the lower one, where
+  `evaluate` reads them apart: there the slice still differs from it, by order 1 at degree 1.
   `to_beziers`, the extraction operators and `get_cardinal_intervals` still read a cluster as one
   knot, so inside the cluster they disagree with `evaluate` as before.
 - **`make_compat` gives B-splines whose interior knots differ by less than the tolerance the same

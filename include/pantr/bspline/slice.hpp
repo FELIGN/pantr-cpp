@@ -205,13 +205,13 @@ template <StorageFloat T>
   // below stay in [0, 1] and no denominator is zero: `left <= u < knots[k + 1] <= right` at the
   // start and inside, `left <= knots[k] < u <= right` at the end.
   // Inside the domain the copies are counted with `tol`, so a value up to `tol` above a knot (such
-  // as a double parameter a rounding away from a float knot) takes the knot, unless the class of
+  // as a double parameter a rounding above a float knot) takes the knot, unless the class of
   // `knots[k]` holds other values (`class_has_other_values`). Only a space built without snapping
-  // holds such a class; across it, a step of at most `tol` between each pair of its knots, the
-  // function moves between control points (by order 1 once it holds `degree + 1` knots), as
-  // evaluation reads the knots, so the copies are counted exactly there. Two knots a step formed in
-  // `T` above `tol` apart are two classes even where their exact distance is within `tol`, so the
-  // `tol` count still applies between them.
+  // holds such a class, its consecutive knots at most `tol` apart; across it the function moves
+  // between control points (by order 1 once it holds `degree + 1` knots), as evaluation reads the
+  // knots, so the copies are counted exactly there. Two knots whose step, formed in `T`, exceeds
+  // `tol` are two classes even where their exact distance is within `tol`, so the `tol` count
+  // still applies between them.
   std::size_t s = 0;
   if (span.at_start) {
     s = count_slice_multiplicity<T>(knots, k, degree, span.u, 0.0);

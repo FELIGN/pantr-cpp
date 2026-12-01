@@ -708,28 +708,31 @@ TEST_CASE_TEMPLATE(
 
 TEST_CASE("slice: an unsnapped knot pair at the class boundary reads as classify_knots cuts it") {
   // `class_has_other_values` restates the step test of `classify_knots` (a step at most `tol`
-  // joins a class), so a pair exactly `tol` apart is one class read as stored, and a pair
-  // `1.5 tol` apart is two classes, each one value, where the kept rule takes a value up to `tol`
-  // above a knot as that knot. Degree 1, control points `[0, 1, 2, 3]`, and every value dyadic, so
-  // each result is exact and compared for equality.
+  // joins a class), so a pair exactly `tol` apart is one class read as stored, and a pair one
+  // double step (`2^-53` at `0.5`) or `0.5 tol` farther apart is two classes, each one value, where
+  // the kept rule takes a value up to `tol` above a knot as that knot. The space's own interval
+  // count, from `classify_knots`, says which. Degree 1, control points `[0, 1, 2, 3]`, and every
+  // value dyadic, so each result is exact and compared for equality.
   static constexpr double tol = 0x1p-49;
-  const auto curve = [](double second) {
+  const auto curve = [](double second, long long intervals) {
     const bs::BsplineSpace1D<double> space(sp(std::vector<double>{0, 0, 0.5, second, 1, 1}), 1,
                                            false, false);
     REQUIRE(space.tolerance() == tol);
     REQUIRE(space.knots()[3] == second);
+    REQUIRE(space.num_intervals() == intervals);
     return bs::Bspline<double>(
         bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
         sp(std::vector<double>{0, 1, 2, 3}), false);
   };
   {
     // One class: at `0.5 + tol / 4` the stored function is a quarter of the way from 1 to 2.
-    const bs::Bspline<double> crv = curve(0.5 + tol);
+    const bs::Bspline<double> crv = curve(0.5 + tol, 2);
     CHECK(bs::slice_point<double>(crv, 0, 0.5 + tol / 4).data()[0] == 1.25);
   }
-  {
-    // Two classes: `0.5 + tol / 4` is taken as the knot `0.5`, whose control point is 1.
-    const bs::Bspline<double> crv = curve(0.5 + 1.5 * tol);
+  // Two classes: `0.5 + tol / 4` is taken as the knot `0.5`, whose control point is 1.
+  for (const double second : {0.5 + tol + 0x1p-53, 0.5 + 1.5 * tol}) {
+    CAPTURE(second);
+    const bs::Bspline<double> crv = curve(second, 3);
     CHECK(bs::slice_point<double>(crv, 0, 0.5 + tol / 4).data()[0] == 1.0);
   }
 }
