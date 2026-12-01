@@ -83,7 +83,7 @@ cpp:
 # x86-64-v3 and scalar clang legs, which compile the other SIMD paths, are not reproduced. Compiling
 # is what catches the warnings, so the tests are not run. The preset sets PANTR_WARNINGS_AS_ERRORS
 # and the configure passes it again, but when the compiler named differs from the cached one (even
-# another name for the same binary) CMake deletes the cache and re-runs without the command-line
+# a symlink to the same binary) CMake deletes the cache and re-runs without the command-line
 # definitions, leaving it OFF (#24): the cache check after the configure stops the gate then, and
 # a second run configures with it ON. CLANG_CXX names the compiler (CI uses
 # clang 18); its version is printed, not enforced. A machine without it stops with a message.

@@ -91,10 +91,11 @@ The local suite passing is necessary but not sufficient. Known traps:
   `CLANG_FORMAT=<venv>/bin/clang-format`. `make cpp-clang` configures `clang-release` with
   `CLANG_CXX` (default `clang++`; CI uses Clang 18, and the gate prints the version without
   enforcing it) and `-DPANTR_WARNINGS_AS_ERRORS=ON` passed explicitly, then checks the cache holds
-  it, and builds without running the tests. Naming another compiler than the cached one (another
-  name for the same binary included) makes CMake delete the cache and re-run without the `-D`
-  options, so that run stops at the check and a second run passes. In a worktree, `CPP_CMAKE_ARGS` passes the `FETCHCONTENT_SOURCE_DIR_*` of the
-  paragraph on older commits above to both C++ presets.
+  it, and builds without running the tests. Naming another compiler than the cached one (a
+  symlink to the same binary, such as `clang++-18`, included) makes CMake delete the cache and
+  re-run without the `-D` options, so that run stops at the check and a second run passes. In a
+  worktree, `CPP_CMAKE_ARGS` passes the `FETCHCONTENT_SOURCE_DIR_*` of the paragraph on older
+  commits above to both C++ presets.
 - **mypy runs on a Python matrix (3.12, 3.13, 3.14)** while the installed *numpy stub* version is
   whatever is local. Be defensive with numpy typing: never a bare `np.ndarray`, and wrap the result
   of `np.einsum` / `np.tensordot` with `np.asarray(..., dtype=np.float64)` where the dtype matters —
