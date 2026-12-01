@@ -30,14 +30,16 @@
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the
 /// system has certified full column rank). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept. Five departures from
+/// before a boundary conversion (`convert_product_boundary`); both are kept. Six departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
 /// of any direction), a control point of the Bézier form no element writes is zero (it was left as
 /// `numpy.empty` left it), each element reads an operand from past the copies of its start class
 /// beyond `degree + 1` (see `Breakpoints::first_live`; it read from the front), only the
 /// directions whose minimal knots differ from their Bézier knots are projected (see
 /// `multiply_open_nonrational`), and each operand's multiplicity at a merged breakpoint is that
-/// of the knot the merge paired into it (see `merge_breakpoints`).
+/// of the knot the merge paired into it (see `merge_breakpoints`), and the least-squares fit of a
+/// boundary conversion ignores the open functions of empty support (see
+/// `convert_product_boundary`; it fitted their rows too).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -398,6 +400,10 @@ template <StorageFloat T>
 
 /// Convert one direction's flattened open product control points to its target boundary form.
 ///
+/// The converted control points are the least-squares fit, through the Oslo chain of
+/// `ghost_to_open`, of the open ones; the rows of the open functions of empty support are left out
+/// of the fit, since their coefficients do not enter the spline.
+///
 /// Args:
 ///     open_space (const BsplineSpace1D<T>&): The open product space of the direction.
 ///     flat (mdview<const T, 2>): Control points flattened along the direction, `(n_open, rest)`.
@@ -431,10 +437,12 @@ template <StorageFloat T>
   const auto tol_typed = static_cast<double>(static_cast<T>(tol));
   const double class_tol = one_direction ? open_space.tolerance() : tol_typed;
   auto [ghost, chain] = ghost_to_open<T>(open_space.knots(), r, m_bdy, class_tol);
-  // An open function of empty support (knots `i` and `i + r + 1` coincide, which only a degree-0
-  // repeat allows) does not enter the spline, so its coefficient must not constrain the fit. The
-  // Oslo matrix gives it the row of the live function its knot falls in, so the least squares
-  // would average the two coefficients; its row is zeroed, and the fit reads only live rows.
+  // An open function of empty support (knots `i` and `i + r + 1` coincide) does not enter the
+  // spline, so its coefficient must not constrain the fit. Only a product of degree 0 has one: a
+  // space of positive degree refuses a knot class of more than `r + 1` copies. The Oslo matrix
+  // gives it the row of the live function its knot falls in, so the least squares would average
+  // the live coefficient with the dead ones (zero in the open product); its row is zeroed, and
+  // the fit reads only live rows.
   const std::span<const T> open_knots = open_space.knots();
   for (Eigen::Index i = 0; i < chain.rows(); ++i) {
     const auto k = static_cast<std::size_t>(i);

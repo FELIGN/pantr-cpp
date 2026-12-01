@@ -815,6 +815,21 @@ class TestPeriodicProduct:
                     h.evaluate(np.array([0.25, 0.75])).ravel(), [10.0, 21.0], atol=1e-11
                 )
 
+    def test_degree_0_triple_knot_keeps_the_live_coefficient(self) -> None:
+        """Issue #82: two dead functions in a row do not divide the product after them.
+
+        As the double knot above, with ``f`` on ``[0, 0.5, 0.5, 0.5, 1]``: its two middle functions
+        have empty support (coefficients 99 and -4). Oracle: the values worked by hand, 10 and 21.
+        """
+        f_space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 0.5, 0.5, 1.0]), 0, True)])
+        g_space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 1.0]), 0, True)])
+        f = Bspline(f_space, np.array([[2.0], [99.0], [-4.0], [3.0]]))
+        g = Bspline(g_space, np.array([[5.0], [7.0]]))
+        for h in (f.multiply(g), g.multiply(f)):
+            np.testing.assert_allclose(
+                h.evaluate(np.array([0.25, 0.75])).ravel(), [10.0, 21.0], atol=1e-11
+            )
+
 
 # ---------------------------------------------------------------------------
 # Non-open product tests
