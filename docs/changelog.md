@@ -1356,7 +1356,8 @@
   `_interface.face_axis_side` and `tangential_axes`; `_match.face_index_grids`,
   `_face_slab_index` and `_validate_face`; and `_detect.verify_interface` with every private
   function and class of `_detect`. What the tests reach of them
-  is in `pantr._testing` (`coons_edge_pairs`).
+  is in `pantr._testing` (`coons_edge_pairs`). Three private helpers are new, converting arguments
+  for the C++ calls: `_primitives._points` and `_sweep_pair`, and `_operations._axis_vector`.
 
 - **`create_distributed_space` and `create_distributed_function` compute the partition on rank 0
   only and send it to the other ranks**, whenever the communicator has more than one rank. Before,
