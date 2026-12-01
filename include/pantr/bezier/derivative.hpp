@@ -4,6 +4,7 @@
 
 #include "pantr/bezier/bezier.hpp"
 #include "pantr/bezier/detail/along_axis.hpp"
+#include "pantr/bezier/detail/net_ops.hpp"
 #include "pantr/bezier/product.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/errors.hpp"
@@ -146,11 +147,7 @@ template <StorageFloat T>
 ///         range (rational case).
 template <StorageFloat T>
 [[nodiscard]] Bezier<T> derivative(const Bezier<T>& b, long long direction, bool keep_degree) {
-  if (direction < 0 || direction >= static_cast<long long>(b.dim())) {
-    throw value_error("direction must be in [0, " + std::to_string(b.dim()) + "), got " +
-                      std::to_string(direction) + ".");
-  }
-  const auto axis = static_cast<std::size_t>(direction);
+  const std::size_t axis = detail::checked_direction(direction, b.dim(), "direction");
   if (b.degree(axis) < 1) {
     throw value_error("Derivative of a degree-0 Bézier is not defined.");
   }

@@ -7,6 +7,7 @@
 #include "pantr/bezier/bezier.hpp"
 #include "pantr/bezier/detail/along_axis.hpp"
 #include "pantr/bezier/detail/kernels_1d.hpp"
+#include "pantr/bezier/detail/net_ops.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
@@ -19,29 +20,12 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace pantr::bezier {
 
 namespace detail {
-
-/// Refuse a direction or axis outside `[0, dim)`.
-///
-/// Args:
-///     name (std::string_view): The parameter's name in the message (`direction` or `axis`).
-///     dim (std::size_t): The parametric dimension.
-///     value (long long): The direction or axis.
-///
-/// Raises:
-///     value_error: `value < 0` or `value >= dim`.
-inline void check_in_dim(std::string_view name, std::size_t dim, long long value) {
-  if (value < 0 || value >= static_cast<long long>(dim)) {
-    throw value_error(std::string(name) + " must be in [0, " + std::to_string(dim) + "), got " +
-                      std::to_string(value) + ".");
-  }
-}
 
 /// Refuse the arguments of a slice: an axis outside `[0, dim)`, then a value outside `[0, 1]`.
 ///
@@ -54,7 +38,7 @@ inline void check_in_dim(std::string_view name, std::size_t dim, long long value
 ///     value_error: The axis or the value is out of range, checked in that order. A NaN value
 ///         passes, as it does in the Python check.
 inline void check_slice_args(std::size_t dim, long long axis, double value) {
-  check_in_dim("axis", dim, axis);
+  static_cast<void>(checked_direction(axis, dim, "axis"));
   if (value < 0.0 || value > 1.0) {
     throw value_error("value must be in [0, 1], got " + py_repr(value) + ".");
   }
@@ -134,7 +118,7 @@ template <StorageFloat T>
 template <StorageFloat T>
 [[nodiscard]] std::pair<Bezier<T>, Bezier<T>> split(const Bezier<T>& b, long long direction,
                                                     double value) {
-  detail::check_in_dim("direction", b.dim(), direction);
+  static_cast<void>(detail::checked_direction(direction, b.dim(), "direction"));
   if (value <= 0.0 || value >= 1.0) {
     throw value_error("value must be strictly inside (0, 1), got " + py_repr(value) + ".");
   }
@@ -357,8 +341,7 @@ template <StorageFloat T>
   if (b.dim() < 2) {
     throw value_error("collapse_along_axis requires dim >= 2.");
   }
-  detail::check_in_dim("axis", b.dim(), axis);
-  const auto keep = static_cast<std::size_t>(axis);
+  const std::size_t keep = detail::checked_direction(axis, b.dim(), "axis");
   if (values.size() != b.dim() - 1) {
     const std::array<std::size_t, 1> got = {values.size()};
     throw value_error("values must have length dim - 1 = " + std::to_string(b.dim() - 1) +
