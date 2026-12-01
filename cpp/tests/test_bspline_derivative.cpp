@@ -378,3 +378,24 @@ TEST_CASE_TEMPLATE("common refinement: both splines end on one knot vector, keep
   CHECK(sa.same_rep(a));
   CHECK(sb.same_rep(a));
 }
+
+TEST_CASE_TEMPLATE("common refinement: a bad direction or a dimension mismatch is refused", T,
+                   double, float) {
+  const std::vector<Dir> d2 = {{clamped(2, {0.5}), 2}, {clamped(2, {0.5}), 2}};
+  const std::vector<Dir> d1 = {{clamped(2, {0.25}), 2}};
+  const bs::Bspline<T> surface = make_spline<T>(d2, 2, false, 7U);
+  const bs::Bspline<T> curve = make_spline<T>(d1, 2, false, 8U);
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::refine_to_common_space_1d<T>(surface, surface, 2)),
+                       "direction must be in [0, 2), got 2.", pantr::value_error);
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::refine_to_common_space_1d<T>(curve, curve, std::size_t{1} << 40U)),
+      "direction must be in [0, 1), got 1099511627776.", pantr::value_error);
+  // Different dimensions are refused with a direction inside both, and one inside the first only.
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::refine_to_common_space_1d<T>(surface, curve, 0)),
+                       "Operands must have the same dimension. Got 2 and 1.", pantr::value_error);
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::refine_to_common_space_1d<T>(surface, curve, 1)),
+                       "Operands must have the same dimension. Got 2 and 1.", pantr::value_error);
+  // The dimensions are checked first: a direction outside both still gives that message.
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::refine_to_common_space_1d<T>(curve, surface, 5)),
+                       "Operands must have the same dimension. Got 1 and 2.", pantr::value_error);
+}

@@ -236,11 +236,12 @@ double in_domain_knots(const bspline::Bspline<T>& b, std::size_t d) {
 /// in-domain knot of the other that it lacks, so the one with fewer in-domain knots receives at
 /// least the difference, `refinement_ops` for them. A lower bound when the classes of either are
 /// further apart than the larger of the two tolerances, the comparison the call matches them by.
-/// Zero for a direction outside either B-spline, which the call does not check.
+/// Zero for operands of different dimension or a direction outside them, which the call refuses
+/// before any work.
 template <class T>
 double common_space_ops(const bspline::Bspline<T>& a, const bspline::Bspline<T>& b,
                         std::size_t direction) {
-  if (direction >= a.dim() || direction >= b.dim()) {
+  if (a.dim() != b.dim() || direction >= a.dim()) {
     return 0.0;
   }
   const double ka = in_domain_knots(a, direction);

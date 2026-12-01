@@ -1423,6 +1423,17 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **The C++ `pantr::bspline::refine_to_common_space_1d`, and the private binding
+  `pantr._pantr.bspline.refine_to_common_space_1d` (and `_f32`) over it, refuse a direction at or
+  past the dimension and operands of different dimension** with `ValueError` ("direction must be in
+  [0, dim), got N." and "Operands must have the same dimension. Got A and B."), before reading any
+  space (issue #80). They indexed the per-direction spaces unchecked, so a direction outside either
+  operand indexed past the end of a vector: a segfault, a `MemoryError`, or for some very large
+  directions (`2**62 + 1` at dimensions 2 and 3) a silent run on a wrapped index. Operands of
+  different dimension with a direction inside both (a surface and a curve in direction 0) were
+  refined in that direction and returned, as the previous release's private
+  `_refine_to_common_space_1d` did. No public Python route reached either: `Bspline.derivative`
+  checks the direction first.
 - **`Bspline.multiply` of a degree-0 spline whose first knot repeats** (#75) returns `f g`. Degree
   0 may repeat its first knot, as in `[0, 0, 0.5, 1]`, whose first basis function has empty
   support and is ignored by the space and by `evaluate`. The product read that function's

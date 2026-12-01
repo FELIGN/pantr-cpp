@@ -335,18 +335,27 @@ template <StorageFloat T>
 /// Args:
 ///     a (const Bspline<T>&): The first B-spline.
 ///     b (const Bspline<T>&): The second B-spline, with the same dimension as `a`.
-///     direction (std::size_t): The parametric direction, `< dim` (unchecked).
+///     direction (std::size_t): The parametric direction, in `[0, dim)`.
 ///
 /// Returns:
 ///     std::pair<Bspline<T>, Bspline<T>>: Both refined (a value that needed no insertion is
 ///     returned as it is, sharing its representation).
 ///
-/// Note:
-///     Inputs are assumed to be correct (no validation performed).
+/// Raises:
+///     value_error: `a` and `b` differ in dimension, or `direction` is not below it (checked in
+///         that order, before any space is read).
 template <StorageFloat T>
 [[nodiscard]] std::pair<Bspline<T>, Bspline<T>> refine_to_common_space_1d(const Bspline<T>& a,
                                                                           const Bspline<T>& b,
                                                                           std::size_t direction) {
+  if (a.dim() != b.dim()) {
+    throw value_error("Operands must have the same dimension. Got " + std::to_string(a.dim()) +
+                      " and " + std::to_string(b.dim()) + ".");
+  }
+  if (direction >= a.dim()) {
+    throw value_error("direction must be in [0, " + std::to_string(a.dim()) + "), got " +
+                      std::to_string(direction) + ".");
+  }
   const BsplineSpace1D<T> space_a = a.space().spaces()[direction];
   const BsplineSpace1D<T> space_b = b.space().spaces()[direction];
   const double tol = (std::max)(space_a.tolerance(), space_b.tolerance());
