@@ -1806,6 +1806,15 @@ TEST_CASE("derivative_rational: refusals and their messages") {
       "2 >= degree 2): its derivative is discontinuous at the seam and has no periodic "
       "representation.",
       value_error);
+  // A discontinuous (C^-1) seam, multiplicity p + 1, is refused with the same message, which must
+  // not call it C^0 nor say the multiplicity equals the degree.
+  const Dir cm1_quadratic{periodic_seam_knots(2, 3, {0.25, 0.5, 0.75}), 2, true};
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(derive(make_spline<double>({cm1_quadratic}, 1, true, 3U), 0)),
+      "Cannot differentiate a periodic rational B-spline whose seam is not C^1 (seam multiplicity "
+      "3 >= degree 2): its derivative is discontinuous at the seam and has no periodic "
+      "representation.",
+      value_error);
 
   // The degree-keeping derivative of the numerator refuses what it refuses for a non-rational
   // spline: an unclamped direction, and a C^-1 interior knot.

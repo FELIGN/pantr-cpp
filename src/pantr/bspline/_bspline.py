@@ -665,9 +665,9 @@ class Bspline:
                 hodograph then repeats that knot more than its own degree allows, and
                 A5.9 cannot walk it.
             ValueError: If the B-spline is rational and the differentiated direction
-                is periodic with a C^0 seam (seam multiplicity equal to the degree).
-                The derivative is discontinuous at the seam, so it has no periodic
-                form.
+                is periodic with a seam that is not C^1 (seam multiplicity at least
+                the degree). The derivative is discontinuous at the seam, so it has
+                no periodic form.
 
         Example:
             >>> import numpy as np

@@ -11,7 +11,8 @@
 /// seam, not multiplicity, because the degree changes: a seam of multiplicity `m` at degree `p` is
 /// `C^(p - m)`; the numerator carries one differentiation (`C^(p - m - 1)`) and `w^2` none, so at
 /// degree `2p` the common seam has multiplicity `2p - (p - m - 1) = p + m + 1`, at most `2p`
-/// because a `C^0` seam (`m == p`) is refused first: the derivative is discontinuous there.
+/// because a seam that is not `C^1` (`m >= p`) is refused first: the derivative is discontinuous
+/// there.
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"
