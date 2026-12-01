@@ -900,6 +900,27 @@ class TestRationalPeriodic1D:
         with pytest.raises(ValueError, match="discontinuous at the seam"):
             f.derivative()
 
+    @pytest.mark.parametrize(("degree", "num_intervals"), [(2, 5), (3, 5)], ids=["p=2", "p=3"])
+    def test_a_discontinuous_seam_is_not_called_c0(self, degree: int, num_intervals: int) -> None:
+        """A C^-1 seam (multiplicity ``degree + 1``) is refused without calling it C^0.
+
+        The message gives the multiplicity and the degree, and must not claim that the
+        multiplicity equals the degree or that the seam is C^0.
+        """
+        knots = create_uniform_periodic_knots(num_intervals, degree, continuity=-1)
+        space = BsplineSpace([BsplineSpace1D(knots, degree, periodic=True)])
+        n = space.num_total_basis
+        t = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+        w = 1.0 + 0.3 * np.cos(t)
+        f = Bspline(space, np.column_stack([np.cos(t) * w, np.sin(t) * w, w]), is_rational=True)
+
+        with pytest.raises(ValueError, match="discontinuous at the seam") as info:
+            f.derivative()
+        message = str(info.value)
+        assert f"seam multiplicity {degree + 1} >= degree {degree}" in message
+        assert "equals" not in message
+        assert "C^0" not in message
+
     def test_nonrational_periodic_control_is_unaffected(self) -> None:
         """Control: a non-rational periodic derivative was never on the fixed path.
 

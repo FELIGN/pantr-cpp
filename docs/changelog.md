@@ -132,7 +132,7 @@
 - **A rational `derivative()` on a periodic direction whose seam is not C^1 is refused**
   (seam multiplicity at least the degree: a C^0 or a discontinuous seam). The derivative is
   discontinuous at the seam and has no periodic form; the error says so, giving the seam
-  multiplicity and the degree. Before, the same input raised a misleading
+  multiplicity and the degree. Before, a C^0 seam raised a misleading
   "The B-spline is not periodic" error.
 - **`reduce_degree` on a rational `Bezier` or `Bspline` refuses a reduction that makes a
   control weight zero or negative.** The result would have a pole on the domain and would

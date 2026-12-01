@@ -1779,7 +1779,7 @@ TEST_CASE("derivative_rational: refusals and their messages") {
   CHECK_THROWS_WITH_AS(static_cast<void>(derive(surface, 1)),
                        "Derivative of a degree-0 B-spline is not defined.", value_error);
 
-  // A periodic direction whose seam is C^0 (seam multiplicity = degree) has no periodic
+  // A periodic direction whose seam is C^0 or worse (seam multiplicity >= degree) has no periodic
   // derivative; one multiplicity less (C^1 at degree 2) is served (derivative_cases()).
   const Dir c0_quadratic{periodic_seam_knots(2, 2, {0.25, 0.5, 0.75}), 2, true};
   const Dir c0_cubic{periodic_seam_knots(3, 3, {0.25, 0.5, 0.75}), 3, true};
