@@ -6,6 +6,8 @@ vector can hold copies of an end inside its domain past an external knot too. Th
 open form counts every copy of a domain end, wherever it lies, and a space built with
 ``snap_knots=False`` holding a knot distinct from the seam but within its tolerance is refused with
 a message naming the seam and that knot, as ``restrict`` and ``split`` refuse at a cut end.
+At degree 0, which a space does not limit, ``to_open_bspline`` and ``elevate_degree`` refuse a
+seam of more than ``degree + 1`` copies, and ``elevate_degree`` an interior knot of as many copies.
 
 Oracle: :mod:`tests.oracles.bspline_exact`, the Cox-de Boor recursion on the unwrapped periodic
 knot vector with the control point of function ``i`` read at ``i % n_stored``, in exact rational
@@ -192,6 +194,41 @@ class TestRepeatedSeamKnot:
         )
         got = np.asarray(f.derivative(keep_degree=True).evaluate(pts), dtype=np.float64)
         np.testing.assert_allclose(got.reshape(-1, 1), want, atol=_ATOL, rtol=0.0)
+
+
+class TestDegreeZeroRepeat:
+    """A periodic space of degree 0, which a space does not limit, with a knot past ``p + 1``."""
+
+    def test_a_seam_of_two_copies_is_refused_by_to_open_and_elevate_degree(self) -> None:
+        """Issue #60: the conversion to open form refuses the seam, naming it and its count.
+
+        The cycle ``[0, 0, 0.5]`` at degree 0 starts the domain at the first of two copies of the
+        seam, one more than ``degree + 1``. The space accepts it; ``to_open_bspline`` refuses it,
+        and so does ``elevate_degree``, which opens the direction first, with the same message.
+        """
+        f = _periodic([0.0, 0.0, 0.5], 0, snap=True)
+        np.testing.assert_array_equal(f.space.spaces[0].knots, [0.0, 0.0, 0.5, 1.0])
+        message = re.escape("to_open: the domain end 0.0 has 2 copies, more than degree + 1 = 1.")
+        with pytest.raises(ValueError, match=message):
+            f.to_open_bspline()
+        with pytest.raises(ValueError, match=message):
+            f.elevate_degree(1)
+
+    def test_an_interior_knot_of_two_copies_is_refused_by_elevate_degree(self) -> None:
+        """Issue #60: the opened vector holds the interior run, and the degree kernel refuses it.
+
+        The cycle ``[0, 0.5, 0.5]`` at degree 0 repeats ``0.5`` twice inside the domain. The
+        conversion to open form checks only the ends, so the run reaches the elevation, which
+        refuses it as the walk's precondition rather than walking it below its working arrays.
+        """
+        f = _periodic([0.0, 0.5, 0.5], 0, snap=True)
+        np.testing.assert_array_equal(f.space.spaces[0].knots, [0.0, 0.5, 0.5, 1.0])
+        message = (
+            "Degree elevation in direction 0 cannot walk a knot vector that repeats the knot 0.5 2"
+            " times at degree 0: a knot may repeat at most degree + 1 = 1 times."
+        )
+        with pytest.raises(ValueError, match=re.escape(message)):
+            f.elevate_degree(1)
 
 
 _NEAR_START = [0.0, 1e-15, 0.25, 0.5, 0.75]

@@ -1096,6 +1096,25 @@ class TestEdgeCases:
             f_prime.evaluate(pts), clean.evaluate_derivatives(pts, 1), rtol=0.0, atol=1e-9
         )
 
+    def test_a_c_minus_1_knot_of_the_second_direction_loses_one_copy_there(self) -> None:
+        """Issue #60: the copy is dropped along the direction differentiated, not the first.
+
+        Direction 1 is quadratic with the interior knot 0.5 three times (``p + 1``) and direction
+        0 a plain quadratic. Differentiated along direction 1, the knot loses one copy and its
+        identically zero function, so along that axis alone the net loses that row beside the one
+        every derivative loses (6 rows become 4), and the values
+        are those of ``evaluate_derivatives`` with orders ``[0, 1]``, which shares no code with
+        the hodograph, at the file's tolerance.
+        """
+        s0 = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]), 2)
+        s1 = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]), 2)
+        ctrl = (np.arange(24.0) * 7 % 5 - 2).reshape(4, 6, 1)
+        f = Bspline(BsplineSpace([s0, s1]), ctrl)
+        f_prime = _assert_derivative_matches_evaluate(f, direction=1)
+        np.testing.assert_array_equal(f_prime.space.spaces[0].knots, s0.knots)
+        np.testing.assert_array_equal(f_prime.space.spaces[1].knots, [0.0, 0.0, 0.5, 0.5, 1.0, 1.0])
+        assert f_prime.control_points.shape == (4, 4, 1)
+
     @pytest.mark.parametrize("degree", [1, 2, 3])
     def test_a_c_minus_1_knot_cannot_be_reelevated(self, degree: int) -> None:
         """``keep_degree=True`` on a discontinuous spline is refused, naming the knot.

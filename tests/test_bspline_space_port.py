@@ -15,7 +15,8 @@ suite noticing:
   of a cardinal vector.
 * Pickling and copying: a space round-trips by value (knots, tolerance, snapped or not), and a
   pickle written by the previous release (a plain object with ``_knots``, ``_degree``,
-  ``_periodic`` and ``_tol``) still loads, with its stored tolerance.
+  ``_periodic`` and ``_tol``) still loads, with its stored tolerance. A pickle of a space holding a
+  knot class past ``degree + 1``, which a space now refuses, no longer loads.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import copy
 import functools
 import pickle
+import re
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -690,6 +692,56 @@ def test_a_tensor_product_space_pickled_by_the_previous_release_loads(protocol: 
     want_values, want_first = built.tabulate_basis(pts)
     np.testing.assert_array_equal(got_values, want_values)
     np.testing.assert_array_equal(got_first, want_first)
+
+
+_EXCESS_KNOTS = [0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]
+"""At degree 2, the interior knot ``0.5`` four times: a class past ``degree + 1``."""
+
+
+def _pickle_as_this_port(knots: list[float], degree: int, protocol: int) -> bytes:
+    """Pickle the reduce form this port writes for a 1D space, with knots no space now holds.
+
+    It is what a space of these knots pickled to before a class past ``degree + 1`` was refused:
+    :meth:`BsplineSpace1D._from_state` called on the knots, the degree, the periodic flag and the
+    tolerance, with no other state. The tolerance depends on the ends alone, so it is taken from a
+    valid vector with the same ends.
+
+    Args:
+        knots (list[float]): The knot vector.
+        degree (int): The degree.
+        protocol (int): The pickle protocol.
+
+    Returns:
+        bytes: The pickle.
+    """
+    arr = np.array(knots)
+    tol = BsplineSpace1D(np.array([knots[0], knots[-1]]), 0).tolerance
+    args = (arr, degree, False, tol)
+    reduced: tuple[Any, ...] = (BsplineSpace1D._from_state, args, {})
+    writer = type("_Writer", (), {"__reduce__": lambda _self: reduced})
+    return pickle.dumps(writer(), protocol=protocol)
+
+
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+@pytest.mark.parametrize("writer", ["previous-release", "this-port"])
+def test_a_pickled_space_with_a_class_past_degree_plus_one_no_longer_loads(
+    writer: str, protocol: int
+) -> None:
+    """Issue #60: a pickle of a space that held such a class is refused on load, naming the knot.
+
+    Both formats rebuild through the constructor's checks, so loading raises the refusal a new
+    space of these knots raises, rather than returning a space with an identically zero function.
+    """
+    if writer == "previous-release":
+        tol = BsplineSpace1D(np.array([0.0, 1.0]), 0).tolerance
+        state = {"_knots": np.array(_EXCESS_KNOTS), "_degree": 2, "_periodic": False, "_tol": tol}
+        data = _pickle_as_previous_release(BsplineSpace1D, state, protocol)
+    else:
+        data = _pickle_as_this_port(_EXCESS_KNOTS, 2, protocol)
+    message = "the knot 0.5 repeats 4 times at degree 2: a knot may repeat at most degree + 1 = 3"
+
+    with pytest.raises(ValueError, match=re.escape(message)):
+        pickle.loads(data)
 
 
 class _NamedND(BsplineSpace):
