@@ -20,7 +20,7 @@ help:
 	@echo "  import-lint: check import boundaries (core must not import pantr.mpi)."
 	@echo "  dependency-check: no numba or threadpoolctl; scipy only in its boundary modules."
 	@echo "  docs      : build the documentation."
-	@echo "  pre-pull-request: check the C++ formatting, build the extension, check its stubs, compile the C++ suite with Clang, build and run it with GCC, then lint, format, format check, type check, import lint, tests, coverage, and docs."
+	@echo "  pre-pull-request: check the C++ formatting, compile the C++ suite with Clang, build the extension, check its stubs, build and run the C++ suite with GCC, then lint, format, format check, type check, import lint, tests, coverage, and docs."
 
 # Build the compiled extension and install it into src/pantr, where pytest.ini's `pythonpath = src`
 # finds it: no editable install, so every worktree runs its own build (design/packaging.md). The
@@ -202,4 +202,4 @@ docs:
 	$(MAKE) -C docs html SPHINXOPTS="$(SPHINXOPTS)"
 
 # Aggregate target to run all checks before creating a pull request
-pre-pull-request: clang-format-check ext stubs-check cpp-clang cpp ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check test doctest coverage docs
+pre-pull-request: clang-format-check cpp-clang ext stubs-check cpp ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check test doctest coverage docs
