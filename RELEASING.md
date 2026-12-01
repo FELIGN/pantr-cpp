@@ -87,6 +87,11 @@ that rule in place the per-release RTD steps below become automatic.
    `docs/changelog.md` (Keep a Changelog style — `### Added` / `### Changed` /
    …). The release run refuses a tag with no `## <version>` header here, before
    anything is uploaded, and the GitHub Release body links to it.
+   Renaming `## Unreleased` to the version also rolls over the removed-names
+   list: `tests/test_removed_names.py` reads the names it checks from the
+   Unreleased section and fails while that section is missing. Open a new, empty
+   `## Unreleased` section, and empty the maps of `tests/data/removed_names.json`
+   so that it describes the next release (git history keeps the released list).
 4. Open a PR with the bump + changelog, run the checks, and merge it.
 5. **Rehearse; do not tag before it has passed.** Trigger the workflow manually
    from *Actions → Release → Run workflow*, on the commit to be tagged. This

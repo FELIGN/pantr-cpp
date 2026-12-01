@@ -216,7 +216,10 @@ def test_removed_instance_attributes_are_absent() -> None:
         "BsplineSpace1D": space,
     }
     on_instances = json.loads(_LIST.read_text(encoding="utf-8"))["removed_on_instances"]
-    assert on_instances
+    if not on_instances:
+        # Empty right after a release rolls the list over (RELEASING.md), until a later
+        # changelog entry removes an instance attribute again.
+        pytest.skip("no instance attribute is listed as removed")
     for target in on_instances.values():
         cls, _, attribute = target.partition(".")
         assert not hasattr(instances[cls], attribute), f"a {cls} instance has {attribute}"
