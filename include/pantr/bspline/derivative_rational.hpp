@@ -127,7 +127,8 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: `b` is not rational; the direction is out of range or has degree 0; the
-///         direction is periodic with a `C^0` seam (seam multiplicity equal to the degree); or as
+///         direction is periodic with a seam that is not `C^1` (seam multiplicity at least the
+///         degree: a `C^0` or a discontinuous seam); or as
 ///         `derivative_keep_degree_nonrational` (the degree envelope of the binomial kernel, a
 ///         direction of degree 2 or more not clamped at both ends, a `C^-1` interior knot); or the
 ///         direction is opened (periodic, or not clamped) and `to_open_1d` refuses it (a knot
@@ -157,8 +158,9 @@ template <StorageFloat T>
       unique_knots_and_multiplicity<T>(s.knots(), p, tol, true).multiplicities[0];
   if (m_bdy >= p) {
     throw value_error(
-        "Cannot differentiate a periodic rational B-spline whose seam is C^0 (seam multiplicity " +
-        std::to_string(m_bdy) + " equals the degree " + std::to_string(p) +
+        "Cannot differentiate a periodic rational B-spline whose seam is not C^1 "
+        "(seam multiplicity " +
+        std::to_string(m_bdy) + " >= degree " + std::to_string(p) +
         "): its derivative is discontinuous at the seam and has no periodic representation.");
   }
   const Bspline<T> open = detail::map_directions<T>(

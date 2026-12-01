@@ -129,9 +129,10 @@
   direction of degree 1 that is not clamped at both ends (unclamped, or clamped at one end only)
   is differentiated, where the previous release raised `ValueError` (see the rational `derivative`
   under Changed); a periodic one whose seam is `C^0` is refused as before.
-- **A rational `derivative()` on a periodic direction with a C^0 seam is refused**
-  (seam multiplicity equal to the degree). The derivative is discontinuous at the seam and
-  has no periodic form; the error says so. Before, the same input raised a misleading
+- **A rational `derivative()` on a periodic direction whose seam is not C^1 is refused**
+  (seam multiplicity at least the degree: a C^0 or a discontinuous seam). The derivative is
+  discontinuous at the seam and has no periodic form; the error says so, giving the seam
+  multiplicity and the degree. Before, the same input raised a misleading
   "The B-spline is not periodic" error.
 - **`reduce_degree` on a rational `Bezier` or `Bspline` refuses a reduction that makes a
   control weight zero or negative.** The result would have a pole on the domain and would
