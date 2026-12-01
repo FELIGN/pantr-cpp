@@ -430,7 +430,9 @@ class TestSliceInsideAnUnsnappedSubToleranceCluster:
         crv = Bspline(BsplineSpace([sp0]), np.array([0, 1, 2, 3], float).reshape(-1, 1))
         u = 0.5 + 2**-52
         assert float(np.ravel(crv.evaluate(np.array([u])))[0]) == 1.5
-        assert float(np.ravel(crv.slice(0, u))[0]) == 1.5
+        point = crv.slice(0, u)
+        assert isinstance(point, np.ndarray)
+        assert float(np.ravel(point)[0]) == 1.5
 
     @pytest.mark.parametrize("degree", [1, 2, 3, 4])
     def test_every_double_of_the_cluster(self, degree: int) -> None:
@@ -448,8 +450,11 @@ class TestSliceInsideAnUnsnappedSubToleranceCluster:
             u = float(np.nextafter(cluster[0], 0.0))
             while u <= np.nextafter(cluster[-1], 1.0):
                 ref = np.ravel(crv.evaluate(np.array([u])))
-                got = np.ravel(crv.slice(0, u))
-                np.testing.assert_allclose(got, ref, rtol=0, atol=bound, err_msg=f"m={m} u={u!r}")
+                got = crv.slice(0, u)
+                assert isinstance(got, np.ndarray)
+                np.testing.assert_allclose(
+                    np.ravel(got), ref, rtol=0, atol=bound, err_msg=f"m={m} u={u!r}"
+                )
                 u = float(np.nextafter(u, 1.0))
 
 
