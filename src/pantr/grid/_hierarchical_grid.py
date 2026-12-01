@@ -35,7 +35,7 @@ Main exports:
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 
@@ -199,7 +199,7 @@ class HierarchicalGrid(Grid):
         Returns:
             Self: The copy.
         """
-        new = cast("Self", self.__copy__())
+        new = self.__copy__()
         new._root = copy.deepcopy(self._root, memo)
         return new
 
