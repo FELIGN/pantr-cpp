@@ -1370,8 +1370,8 @@ def _compose_cases(profile: Profile) -> Iterator[Case]:
                 arrays={"outer_control_points": outer_cp_nd, "inner_control_points": inner_cp_nd},
                 # Combined degree 90 and still `must_succeed`: the envelope guard is
                 # conditioned on `inner.dim == 1` (`include/pantr/bezier/compose.hpp`), and this
-                # inner is 2-D, so the composition takes the nD product path, which
-                # is exact at any degree and carries no ceiling.
+                # inner is 2-D, so the composition takes the nD product path, whose
+                # binomials cannot wrap: it carries no int64 ceiling.
                 must_succeed=True,
             )
 
@@ -1479,8 +1479,9 @@ def _multiply_cases(profile: Profile) -> Iterator[Case]:
     """Yield :meth:`~pantr.bezier.Bezier.multiply` cases.
 
     Invariant 5: ``(f * g).evaluate(t) == f.evaluate(t) * g.evaluate(t)``.
-    Multiply goes through the compiled ``bernstein_product`` and
-    ``bernstein_product_nd`` (``include/pantr/bezier/product.hpp``), whose binomial
+    Multiply goes through the compiled ``bernstein_product``
+    (``include/pantr/bezier/product.hpp``: the 1D formula for one direction, the
+    tensor formula of ``bernstein_product_nd`` for several), whose binomial
     coefficients come from ``binomial_double``, not the exact-integer binomial
     kernel, so it is not subject to the known int64 cliff;
     degrees here are kept moderate to avoid unrelated float64 conditioning noise.
@@ -1525,7 +1526,7 @@ def _multiply_cases(profile: Profile) -> Iterator[Case]:
                     ),
                     arrays={"f_control_points": cp_f, "g_control_points": cp_g},
                     # Matching dtype, dim and rank, which is the whole of `multiply`'s
-                    # contract. No degree ceiling applies: the compiled product takes
+                    # contract. No int64 ceiling applies: the compiled product takes
                     # its binomials from `binomial_double`, which cannot wrap, and never
                     # from the exact-integer binomial kernel.
                     must_succeed=True,
