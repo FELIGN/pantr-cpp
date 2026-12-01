@@ -363,13 +363,14 @@ def test_round_trip_past_a_unit_tolerance_is_not_verifiable() -> None:
 
 
 def _in_domain_round_trips() -> Iterator[tuple[Any, int, np.dtype[Any]]]:
-    """Yield every in-domain round trip ``(pair, degree, dtype)`` of degree 0 to 62.
+    """Yield every in-domain round trip ``(pair, degree, dtype)``, of degree 0 to 62.
 
-    Every pair's supported domain ends below degree 62 in both dtypes, so this is every
-    in-domain degree, wider than the full profile's.
+    Every pair's supported domain ends below degree 63 in both dtypes (asserted), so this is
+    every in-domain degree, wider than the full profile's.
     """
     for pair in _probes_basis._ROUND_TRIPS:
         for dtype in (np.dtype(np.float32), np.dtype(np.float64)):
+            assert not all(_probes_basis._supports(lim, 63, dtype) for lim in pair.limits)
             for degree in range(63):
                 if all(_probes_basis._supports(lim, degree, dtype) for lim in pair.limits):
                     yield pair, degree, dtype
@@ -379,9 +380,9 @@ def test_in_domain_round_trips_grade_by_their_tolerance() -> None:
     # Issue #90. Every in-domain round trip grades NOT_VERIFIABLE where its tolerance reaches 1
     # and OK below it: never BUG, since the builders meet what they document. Each `B` is `A`
     # inverted by LU against the identity, which bounds the right residual `A B - I` at the
-    # `cond(A) eps` tier the check's tolerance is built on; the left residual `B A - I` is at a
-    # `cond(A)^2 eps` tier, and grading it reported BUG for bernstein_lagrange in float64 at
-    # degrees 27 to 37.
+    # `cond(A) eps` tier the check's tolerance is built on; the left residual `B A - I` is bounded
+    # only at a `cond(A)^2 eps` tier, and grading it reported BUG for bernstein_lagrange in
+    # float64 at degrees 27 to 37.
     unit = 0
     for pair, degree, dtype in _in_domain_round_trips():
         tol = _round_trip_tolerance(pair, degree, dtype)
@@ -405,19 +406,33 @@ def test_bernstein_lagrange_round_trip_at_degree_27_grades_ok() -> None:
     assert outcome.verdict is Verdict.OK, (outcome.verdict.name, outcome.detail)
 
 
-@pytest.mark.parametrize("label", ["cardinal_bernstein", "cardinal_legendre", "bernstein_lagrange"])
-def test_round_trip_catches_a_scaled_inverse(label: str) -> None:
-    # A backward builder off by the factor `1 + 1e-6` gives `A B - I = 1e-6 I` plus the true
-    # residual, so the check must grade it BUG wherever its tolerance is below 1e-6 (asserted
-    # at degree 3 in float64, where it is many orders below).
-    pair = next(p for p in _probes_basis._ROUND_TRIPS if p.label == label)
+def _scaled(backward: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """Return ``backward`` scaled by ``1 + 1e-6``, which moves only the diagonal of ``A B``."""
+    return backward * (1.0 + 1e-6)
+
+
+def _off_diagonal(backward: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """Return ``backward`` with ``1e-6`` added to entry ``(0, 1)``, off the diagonal of ``A B``."""
+    out = np.array(backward, copy=True)
+    out[0, 1] += 1e-6
+    return out
+
+
+@pytest.mark.parametrize("perturb", [_scaled, _off_diagonal], ids=["scaled", "off_diagonal"])
+@pytest.mark.parametrize("pair", _probes_basis._ROUND_TRIPS, ids=lambda p: p.label)
+def test_round_trip_catches_a_wrong_inverse(
+    pair: Any, perturb: Callable[[npt.NDArray[Any]], npt.NDArray[Any]]
+) -> None:
+    # A backward builder off by `1e-6` (scaled by `1 + 1e-6`, or one entry shifted) moves an
+    # entry of `A B - I` by about `1e-6`, plus `1e-6` times the true residual, so the check must
+    # grade it BUG wherever its tolerance is well below that (asserted at degree 3 in float64).
     dtype = np.dtype(np.float64)
     assert _round_trip_tolerance(pair, 3, dtype) < 1e-9
 
-    def scaled(degree: int, dt: Any) -> Any:
-        return pair.backward(degree, dt) * (1.0 + 1e-6)
+    def wrong_backward(degree: int, dt: Any) -> Any:
+        return perturb(np.asarray(pair.backward(degree, dt)))
 
-    wrong = pair._replace(backward=scaled)
+    wrong = pair._replace(backward=wrong_backward)
     outcome = run_case(0, _probes_basis._round_trip_case(wrong, 3, dtype))
     assert outcome.verdict is Verdict.BUG, (outcome.verdict.name, outcome.detail)
     assert outcome.kind == "invariant:round-trip-identity"

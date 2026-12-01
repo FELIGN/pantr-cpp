@@ -844,9 +844,9 @@ def _round_trip_case(
     one. Each builder computes ``B`` as ``A`` inverted by LU against the identity
     (``include/pantr/linalg/dense.hpp``), which bounds the right residual
     ``A B - I`` at the ``cond(A) eps`` tier this tolerance is built on. The left
-    residual satisfies ``B A - I = A^-1 (A B - I) A`` exactly, so its tier is
-    ``cond(A)^2 eps``, and grading it against this tolerance reports the builders
-    as failing where they meet what they document.
+    residual satisfies ``B A - I = A^-1 (A B - I) A`` exactly, so it is bounded only
+    at a ``cond(A)^2 eps`` tier, and grading it against this tolerance can report the
+    builders as failing where they meet what they document.
 
     No builder is called here: both matrices, and the condition number, are computed
     when the case runs, so a builder's refusal is that case's outcome and cannot end
