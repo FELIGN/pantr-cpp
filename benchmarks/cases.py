@@ -1432,11 +1432,24 @@ class _OneRank:
         return arr
 
 
-def _s8_cases() -> list[Case]:
-    """The distributed cases of the S8 stage (C8.1, C8.2), on one rank.
+def _ranks(comm: Any) -> str:  # noqa: ANN401
+    """Return the rank count of ``comm`` in words, for a case's description.
 
-    They run through a duck-typed communicator (design/port_design.md, section 9.1: ``n = 1``,
-    the fake-communicator path).
+    Args:
+        comm (Any): A communicator, with ``size``.
+
+    Returns:
+        str: ``"one rank"`` or ``"<n> ranks"``.
+    """
+    return "one rank" if comm.size == 1 else f"{comm.size} ranks"
+
+
+def _s8_cases(comm: Any = None) -> list[Case]:  # noqa: ANN401
+    """The distributed cases of the S8 stage (C8.1, C8.2).
+
+    By default they run through a duck-typed communicator of one rank (design/port_design.md,
+    section 9.1: ``n = 1``, the fake-communicator path). Under ``mpiexec`` the caller passes
+    ``MPI.COMM_WORLD``: every rank builds the same global problem and owns its own share of it.
 
     The spaces are biquadratic (bicubic for the quasi-interpolant) on 2 x 2, 16 x 16 and 64 x 64
     intervals, the THB space :func:`_thb_fixture` on 4, 16 and 48 root intervals:
@@ -1445,7 +1458,15 @@ def _s8_cases() -> list[Case]:
     - ``interpolate_distributed``, ``fit_distributed`` (values already distributed),
       ``l2_project_distributed``, ``quasi_interpolate_distributed``,
       ``quasi_interpolate_thb_distributed``: on a distributed space built in the setup.
-    - ``from_dolfinx``: a mesh stand-in of 4, 1e3 and 1e6 cells, every one owned by the rank.
+    - ``from_dolfinx``: a mesh stand-in of 1, 1e3 and 1e6 cells, split into one contiguous block
+      of cells per rank (every cell on the one rank of the default communicator).
+
+    Args:
+        comm (Any): The communicator, with ``rank``, ``size``, ``allgather`` and ``allreduce``.
+            ``None`` means the one-rank stand-in.
+
+    Returns:
+        list[Case]: The S8 cases; each ``what`` names the rank count.
     """
     from types import SimpleNamespace  # noqa: PLC0415
 
@@ -1471,7 +1492,9 @@ def _s8_cases() -> list[Case]:
     def add(name: str, size: str, what: str, setup: Callable[[], Callable[[], Any]]) -> None:
         cases.append(Case(f"S8.{name}.{size}", "S8", size, what, setup))
 
-    comm = _OneRank()
+    if comm is None:
+        comm = _OneRank()
+    ranks = _ranks(comm)
     for size, side in {"tiny": 2, "medium": 16, "large": 64}.items():
 
         def setup_create(side: int = side) -> Callable[[], Any]:
@@ -1486,7 +1509,9 @@ def _s8_cases() -> list[Case]:
             space = create_uniform_space([2, 2], [side, side])
             ds = create_distributed_space(space, comm)
             lat = create_greville_lattice(space)
-            values = f_points(lat.get_all_points(order="C"))
+            # This rank's contiguous block of the C-flattened grid, the first ``n % size`` blocks
+            # one longer: the split ``fit_bspline_distributed`` documents.
+            values = np.array_split(f_points(lat.get_all_points(order="C")), comm.size)[comm.rank]
             return lambda: fit_bspline_distributed(values, lat, ds, values_distributed=True)
 
         def setup_l2(side: int = side) -> Callable[[], Any]:
@@ -1497,7 +1522,7 @@ def _s8_cases() -> list[Case]:
             ds = create_distributed_space(create_uniform_space([3, 3], [side, side]), comm)
             return lambda: quasi_interpolate_bspline_distributed(f_points, ds)
 
-        label = f"biquadratic {side}^2 intervals, one rank"
+        label = f"biquadratic {side}^2 intervals, {ranks}"
         add("create_distributed_space", size, f"create_distributed_space, {label}", setup_create)
         add(
             "interpolate_distributed",
@@ -1515,7 +1540,7 @@ def _s8_cases() -> list[Case]:
         add(
             "quasi_interpolate_distributed",
             size,
-            f"quasi_interpolate_bspline_distributed, bicubic {side}^2 intervals, one rank",
+            f"quasi_interpolate_bspline_distributed, bicubic {side}^2 intervals, {ranks}",
             setup_qi,
         )
 
@@ -1528,30 +1553,36 @@ def _s8_cases() -> list[Case]:
         add(
             "quasi_interpolate_thb_distributed",
             size,
-            f"quasi_interpolate_thb_spline_distributed, THB fixture {side}^2 root, one rank",
+            f"quasi_interpolate_thb_spline_distributed, THB fixture {side}^2 root, {ranks}",
             setup_thb_qi,
         )
 
     for size, n_cells in SIZES.items():
 
         def setup_dolfinx(n_cells: int = n_cells) -> Callable[[], Any]:
-            index = np.arange(n_cells, dtype=np.int64)
+            # Rank r owns the r-th contiguous block of cells (all of them on one rank).
+            bounds = [n_cells * r // comm.size for r in range(comm.size + 1)]
+            index = np.arange(bounds[comm.rank], bounds[comm.rank + 1], dtype=np.int64)
             mesh = SimpleNamespace(
                 comm=comm,
                 topology=SimpleNamespace(
                     dim=2,
                     original_cell_index=index,
-                    index_map=lambda _dim: SimpleNamespace(size_local=n_cells),
+                    index_map=lambda _dim: SimpleNamespace(size_local=index.size),
                 ),
             )
             return lambda: from_dolfinx(mesh, n_cells)
 
-        add("from_dolfinx", size, f"from_dolfinx, {n_cells} cells, one rank", setup_dolfinx)
+        add("from_dolfinx", size, f"from_dolfinx, {n_cells} cells, {ranks}", setup_dolfinx)
     return cases
 
 
-def all_cases() -> list[Case]:
+def all_cases(comm: Any = None) -> list[Case]:  # noqa: ANN401
     """Return every case this tree can run.
+
+    Args:
+        comm (Any): The communicator of the S8 cases (``MPI.COMM_WORLD`` under ``mpiexec``);
+            ``None`` means the one-rank stand-in.
 
     Returns:
         list[Case]: The S1, S2, S4, S5, S6, S7 and S8 cases, then the r6 cases.
@@ -1569,6 +1600,6 @@ def all_cases() -> list[Case]:
         + _s6_graph_cases()
         + _s6_thb_cases()
         + _s7_cases()
-        + _s8_cases()
+        + _s8_cases(comm)
         + _r6_cases()
     )

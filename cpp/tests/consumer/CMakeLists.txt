@@ -18,6 +18,7 @@ endif()
 
 option(CONSUMER_WITH_MPI "Also request the mpi component" OFF)
 option(CONSUMER_CAPSULE_ONLY "Request only the mpi-capsule component and check what it loads" OFF)
+option(CONSUMER_WITH_METIS "Also request the metis component and partition a graph through it" OFF)
 
 if(CONSUMER_CAPSULE_ONLY)
   # What the pantr-mpi extension build does against a pantr that carries no third-party headers:
@@ -36,6 +37,8 @@ if(CONSUMER_CAPSULE_ONLY)
   return()
 elseif(CONSUMER_WITH_MPI)
   find_package(pantr ${PANTR_CONSUMER_VERSION} REQUIRED COMPONENTS mpi)
+elseif(CONSUMER_WITH_METIS)
+  find_package(pantr ${PANTR_CONSUMER_VERSION} REQUIRED COMPONENTS metis)
 else()
   find_package(pantr ${PANTR_CONSUMER_VERSION} REQUIRED)
 endif()
@@ -70,4 +73,13 @@ set_target_properties(pantr_consumer PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQ
 target_link_libraries(pantr_consumer PRIVATE pantr::pantr pantr::mpi_capsule)
 if(CONSUMER_WITH_MPI)
   target_link_libraries(pantr_consumer PRIVATE pantr::mpi)
+endif()
+
+# The METIS provider through its installed target: pantr::metis brings the provider's headers and
+# the user's METIS.
+if(CONSUMER_WITH_METIS)
+  add_executable(pantr_consumer_metis metis_main.cpp)
+  set_target_properties(pantr_consumer_metis PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+                                                        CXX_EXTENSIONS OFF)
+  target_link_libraries(pantr_consumer_metis PRIVATE pantr::metis)
 endif()

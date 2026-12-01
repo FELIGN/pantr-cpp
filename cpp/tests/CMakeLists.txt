@@ -237,7 +237,8 @@ add_test(NAME install.consumer
                  -DCONSUMER_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/consumer
                  -DCXX_COMPILER=${CMAKE_CXX_COMPILER} -DGENERATOR=${CMAKE_GENERATOR}
                  -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DMT_PROGRAM=${CMAKE_MT}
-                 -DBUILD_TYPE=${CMAKE_BUILD_TYPE} -DCOMPONENTS=$<IF:$<TARGET_EXISTS:pantr_mpi>,mpi,>
+                 -DBUILD_TYPE=${CMAKE_BUILD_TYPE}
+                 "-DCOMPONENTS=$<$<TARGET_EXISTS:pantr_mpi>:mpi>|$<$<TARGET_EXISTS:pantr_metis>:metis>"
                  -P "${CMAKE_CURRENT_SOURCE_DIR}/consumer/run_consumer_test.cmake")
 set_tests_properties(install.consumer PROPERTIES TIMEOUT 600)
 

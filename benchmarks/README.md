@@ -24,6 +24,14 @@ OpenMP run on one thread, and the thread setting goes to both sides in two varia
 reading one: `NUMBA_NUM_THREADS` for `main` (Numba's pool) and `PANTR_NUM_THREADS` for the branch
 (the C++ pool's capacity); `run.py` then sets it with `pantr.set_num_threads` on both.
 
+The S8 cases also run on several ranks: `--ranks N` launches each process as `taskset -c <cpus>
+<mpiexec> -n N python -m mpi4py run.py ... --mpi` (`--mpiexec` names the launcher; `-m mpi4py`
+aborts every rank when one fails), and `run.py --mpi` times them on `mpi4py`'s `COMM_WORLD`.
+`--cpus` must hold `N` times the largest `--threads` value (also at `--ranks 1`: a command that
+oversubscribes its CPUs is refused). Every rank runs the same warm-up and loop counts, decided on
+rank 0, each repeat starts at a barrier, and a repeat's cost is the slowest rank's. Only S8 cases
+may be selected; each rank checks that it imported the `pantr` it was given.
+
 ## Results
 
 | Directory | Command (`<scratch>` is a detached worktree of the commit named) |
@@ -62,7 +70,6 @@ reading one: `NUMBA_NUM_THREADS` for `main` (Numba's pool) and `PANTR_NUM_THREAD
 | `results/2026-11-03-s7-ac6-fix` | the same at 1a209e7 with `--filter '^(S7\.\|S4\.bspline_insert)'`, after knot insertion works along the axis: no S7 case flagged; `S4.bspline_insert_knots.large` is flagged at both thread counts (`summary.md` and `summary.json` only) |
 | `results/2026-11-03-s7-ac6-final` | the same at 7800ec9, after the Oslo bands of a first-axis insertion are again formed per row: every case of the previous run, fresh; no case flagged, so the insertion flag was not confirmed (`summary.md` and `summary.json` only) |
 | `results/2026-11-03-s7-ac6-tip` | `compare.py --side main=<scratch>/main-11ab436/src --side branch=<this tree at 42d2cef>/src --k 10 --threads 1 8 --cpus 0-7 --filter '^S7\.'`: every CAD and multipatch case at the stage's last tree, after the cad binding stopped releasing the GIL; no case flagged. The shared machine was heavily loaded by other users during this run, so both sides read slower than in the runs above (`summary.md` and `summary.json` only) |
-
 | `results/2026-11-03-s8-ac6-tip` | `compare.py --side main=<scratch>/main-11ab436/src --side branch=<this tree at 3696bea>/src --k 10 --threads 1 8 --cpus 0-7 --filter '^S8\.'`: every distributed case on one rank through a duck-typed communicator; `from_dolfinx.large` is flagged at both thread counts (the binding sent a copy of the cell ids), which 9181cf3 addressed |
 | `results/2026-11-03-s8-ac6-confirm` | the same command at 9181cf3: the confirming re-run; no case flagged. The shared machine was loaded by other users during both runs (`summary.md` and `summary.json` only) |
 | `results/2026-11-04-p9-ac6-final` | `compare.py --side main=<scratch>/main-11ab436/src --side branch=<this tree at 4b7c8fb>/src --k 10 --threads 1 8 --cpus 0-7`: every case of `cases.py`, after Numba and threadpoolctl were removed (the branch's last change to `src` and the extension is 20a7020); flags `S2.bezier_construct.tiny@t8` and the `S4.bspline_construct` cases at every size and both thread counts (`summary.md` and `summary.json` only) |
@@ -81,7 +88,10 @@ reading one: `NUMBA_NUM_THREADS` for `main` (Numba's pool) and `PANTR_NUM_THREAD
 | `results/2026-11-12-fit-qr-ac6` | `compare.py --side main=<scratch>/main-11ab436/src --side branch=<this tree at 5ba8ccd>/src --k 10 --threads 1 8 --cpus 8-15 --filter '^S2\.(fit_bezier\|interpolate_bezier)'`: the Bezier fit and interpolation cases, after the scattered fit applies its pseudo-inverse through a QR; no case flagged, so no confirming re-run (`summary.md` and `summary.json` only) |
 | `results/2026-11-26-s7-detect-hypot` | `compare.py --side before=<scratch>/before-fd834c3/src --side after=<this tree at 483a9e7>/src --reference before --k 10 --threads 1 8 --cpus 0-7 --filter '^S7\.detect_interfaces'`: interface detection after `corner_sets_match` takes a plain square root where the sum of squares is finite and normal (#21, B). `before` reads `-dirty` only because its `tests/test_gil_release.py` held this branch's copy, which nothing measured imports (`summary.md` and `summary.json` only) |
 | `results/2026-11-26-s7-detect-hypot-rerun` | the same, a fresh interleaved re-run while the machine was more loaded (`summary.md` and `summary.json` only) |
+| `results/2026-11-30-s8-np2` | `compare.py --side main=<scratch>/main-11ab436/src --side branch=<this tree at 6076270>/src --ranks 2 --k 10 --threads 1 4 --cpus 0-7 --filter '^S8\.'`: every distributed case on two ranks (`mpiexec -n 2`, Intel MPI; each rank pinned to four of the eight CPUs, as `summary.json` records), threads 1 and 4 per rank so that both ranks fit in the eight CPUs; no case flagged, so no confirming re-run. Run at 6076270, before `compare.py` launched `python -m mpi4py` and refused an oversubscribed `--cpus` (69a8a1f); neither changes what a successful run measures. `branch` reads `-dirty` only because files outside `src`, `include` and the benchmark scripts changed in its tree during the run. With one cell at `tiny`, `from_dolfinx` leaves one rank without cells (`summary.md` and `summary.json` only) |
 
-Each holds `summary.md` (the statistic and range per side and case, and the flags), `summary.json`
-(the same with every process median, the protocol, the commits and the machine) and `raw/` (each
-process's record, with every repeat).
+Each holds `summary.md` (the statistic and range per side and case, and the flags) and
+`summary.json` (the same with every process median, the protocol, the commits and the machine,
+from which the statistic is recomputed). `compare.py` also writes `raw/`, each process's record
+with every repeat; **`raw/` is not committed**: `.gitignore` ignores `results/*/raw/`, and the
+`raw/` directories committed before this policy stay tracked as they are.

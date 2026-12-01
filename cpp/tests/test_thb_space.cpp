@@ -8,6 +8,8 @@
 //   - derivatives against central finite differences of the values, with a derived step and bound;
 //   - the two-scale step against a matrix worked out by hand;
 //   - values recorded from the Python implementation (thb_golden.hpp says how);
+//   - each level's knots built from the definition of the level spaces (the root subdivided
+//     uniformly by the factor), never through the library's knot functions;
 //   - contributions at 1 and 8 threads, which are integers and so compared exactly.
 #include <doctest/doctest.h>
 
@@ -29,6 +31,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -288,6 +291,111 @@ TEST_CASE("THBSplineSpace: spaces reproduce the Python implementation's values")
     } else {
       check_against_golden(make_space<double>(c.setup), *c.data);
     }
+  }
+}
+
+// ---- Level knots from the definition ----------------------------------------------------------
+
+/// The knots of one direction at level `level`, built from the definition of the level spaces
+/// rather than from the knot functions the space uses: the root knots, plus, in each non-empty
+/// span of the root's domain, the `parts - 1` points that cut it into `parts = factor^level` equal
+/// parts, each repeated `degree - regularity` times (no regularity means `degree - 1`). Level
+/// `l + 1` subdivides every span of level `l` into `factor` parts, so level `l` cuts each root
+/// span into `factor^l`.
+std::vector<double> level_knots_by_definition(const std::vector<double>& root, int degree,
+                                              std::optional<int> regularity, I64 factor,
+                                              I64 level) {
+  I64 parts = 1;
+  for (I64 l = 0; l < level; ++l) {
+    parts *= factor;
+  }
+  const int reg = regularity.value_or(degree - 1);
+  const auto repeat = static_cast<std::size_t>(degree - reg);
+  // The domain is [root[degree], root[size - degree - 1]]; its distinct values bound the spans.
+  const auto first = static_cast<std::size_t>(degree);
+  const std::size_t last = root.size() - first - 1;
+  std::vector<double> breaks(root.begin() + static_cast<std::ptrdiff_t>(first),
+                             root.begin() + static_cast<std::ptrdiff_t>(last) + 1);
+  breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
+  std::vector<double> out = root;
+  for (std::size_t s = 0; s + 1 < breaks.size(); ++s) {
+    const double width = breaks[s + 1] - breaks[s];
+    for (I64 j = 1; j < parts; ++j) {
+      const double point = breaks[s] + width * static_cast<double>(j) / static_cast<double>(parts);
+      out.insert(out.end(), repeat, point);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+/// Whether `v` is a multiple of 2^-10 below 2^10 in magnitude. For such root knots and a factor
+/// 2^m per level, a span is below 2^11 and its points `breaks[s] + width * j / parts` are
+/// multiples of 2^-(10 + m L) below 2^12 at level L: 22 + m L significant bits, every
+/// intermediate included. They are exact in a type whose significand holds that many bits (a
+/// float while 22 + m L <= 24, a double while it is <= 53), which
+/// `check_level_knots_against_definition` requires level by level before comparing exactly.
+bool is_coarse_dyadic(double v) {
+  const double scaled = std::ldexp(v, 10);
+  return std::abs(v) < 1024.0 && scaled == std::trunc(scaled);
+}
+
+/// Compare each level space's knots with the definition: exactly at a level where every root knot
+/// is coarse dyadic, every factor is a power of two and every subdivision point fits `T` (so both
+/// constructions round nothing, see `is_coarse_dyadic`), else within the space's knot tolerance.
+/// Returns whether every level was compared exactly.
+template <class T>
+bool check_level_knots_against_definition(const THBSplineSpace<T>& space, const Setup& s) {
+  bool dyadic = true;
+  for (const auto& knots : s.knots) {
+    dyadic = dyadic && std::all_of(knots.begin(), knots.end(), is_coarse_dyadic);
+  }
+  int bits_per_level = 0;  // the largest m of a factor 2^m
+  for (const I64 f : s.factor) {
+    dyadic = dyadic && (f & (f - 1)) == 0;
+    // log2 of a power-of-two factor (a non-power leaves `dyadic` false, so m is unused).
+    const int m = std::bit_width(static_cast<std::uint64_t>(f - 1));
+    bits_per_level = (std::max)(bits_per_level, m);
+  }
+  bool all_exact = true;
+  REQUIRE(space.num_levels() >= 2);
+  for (I64 l = 0; l < space.num_levels(); ++l) {
+    CAPTURE(l);
+    const bool exact = dyadic && 22 + bits_per_level * l <= std::numeric_limits<T>::digits;
+    all_exact = all_exact && exact;
+    const double tol = exact ? 0.0 : space.tolerance();
+    CAPTURE(exact);
+    const bs::BsplineSpace<T> level_space = space.level_space(l);
+    for (std::size_t k = 0; k < s.knots.size(); ++k) {
+      CAPTURE(k);
+      // The root's knots as the space stores them, widened back to double.
+      std::vector<double> root;
+      for (const double v : s.knots[k]) {
+        root.push_back(static_cast<double>(static_cast<T>(v)));
+      }
+      const std::vector<double> want =
+          level_knots_by_definition(root, s.degrees[k], s.regularity[k], s.factor[k], l);
+      const std::span<const T> got = level_space.spaces()[k].knots();
+      REQUIRE(got.size() == want.size());
+      for (std::size_t i = 0; i < want.size(); ++i) {
+        CAPTURE(i);
+        CHECK(std::abs(static_cast<double>(got[i]) - want[i]) <= tol);
+      }
+    }
+  }
+  return all_exact;
+}
+
+TEST_CASE("THBSplineSpace: level knots follow the definition for every golden case") {
+  for (const GoldenCase& c : golden_cases()) {
+    const std::string name(c.name);
+    CAPTURE(name);
+    const bool exact =
+        c.single_precision
+            ? check_level_knots_against_definition(make_space<float>(c.setup), c.setup)
+            : check_level_knots_against_definition(make_space<double>(c.setup), c.setup);
+    // Every golden root is a coarse dyadic with power-of-two factors, but f32's (k2n).
+    CHECK(exact == (name != "f32"));
   }
 }
 
@@ -1963,6 +2071,41 @@ TEST_CASE(
   smooth.regularity = {std::nullopt};
   CHECK(make_space(setup_1d(true, 2)).level_space(1).spaces()[0].num_basis() >
         make_space(smooth).level_space(1).spaces()[0].num_basis());
+}
+
+// ---- Level knots from the definition, beyond the golden setups ----------------------------------
+
+/// Everything differs per direction: the knots, the degree, the factor (3 and 2) and the regularity
+/// (-1 and 1), so a direction index used for the wrong direction changes a level knot.
+Setup anisotropic_setup() {
+  return Setup{{k2, k3}, {2, 3}, {3, 2}, {-1, 1}, {{0, {0, 0}, {2, 2}}, {1, {0, 0}, {3, 2}}}, true};
+}
+
+TEST_CASE("THBSplineSpace: level knots follow the definition for the non-golden setups") {
+  SUBCASE("factor 3, regularity -1") {
+    check_level_knots_against_definition(make_space<double>(factor_3_setup()), factor_3_setup());
+  }
+  SUBCASE("non-dyadic root, regularity -1, two refinements") {
+    check_level_knots_against_definition(make_space<double>(non_dyadic_twice_setup()),
+                                         non_dyadic_twice_setup());
+  }
+  SUBCASE("float root, regularity -1") {
+    check_level_knots_against_definition(make_space<float>(float_root_setup()), float_root_setup());
+  }
+  SUBCASE("per-direction knots, degree, factor and regularity") {
+    check_level_knots_against_definition(make_space<double>(anisotropic_setup()),
+                                         anisotropic_setup());
+  }
+  // A float root of coarse dyadics: level 1 of factor 2 needs 22 + 1 = 23 bits and compares
+  // exactly; level 1 of factor 8 needs 22 + 3 = 25 > 24 and falls back to the tolerance.
+  SUBCASE("float dyadic root, factor 2: exact") {
+    const Setup s{{k2}, {2}, {2}, {-1}, {{0, {2}, {4}}}, true};
+    CHECK(check_level_knots_against_definition(make_space<float>(s), s));
+  }
+  SUBCASE("float dyadic root, factor 8: past the float significand") {
+    const Setup s{{k2}, {2}, {8}, {-1}, {{0, {2}, {4}}}, true};
+    CHECK_FALSE(check_level_knots_against_definition(make_space<float>(s), s));
+  }
 }
 
 }  // namespace

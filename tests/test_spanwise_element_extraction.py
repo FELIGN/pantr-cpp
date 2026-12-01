@@ -30,7 +30,10 @@ from __future__ import annotations
 
 import copy
 import gc
+import importlib
+import os
 import pickle
+import sys
 import threading
 from typing import Any
 
@@ -1564,6 +1567,20 @@ def _read_view(  # pragma: no cover -- executed through Numba.
     return ops_total, idx_total, n_identity, ints
 
 
+def _import_numba() -> Any:
+    """Import Numba, or skip; with ``PANTR_REQUIRE_NUMBA=1`` a missing Numba is an error.
+
+    Returns:
+        Any: The ``numba`` module.
+
+    Raises:
+        ImportError: If Numba cannot be imported and ``PANTR_REQUIRE_NUMBA=1``.
+    """
+    if os.environ.get("PANTR_REQUIRE_NUMBA") == "1":
+        return importlib.import_module("numba")
+    return pytest.importorskip("numba")
+
+
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
 @pytest.mark.parametrize("target", ["bezier", "cardinal"])
 def test_struct_view_is_accepted_by_njit_code(dtype: Any, target: str) -> None:
@@ -1571,9 +1588,10 @@ def test_struct_view_is_accepted_by_njit_code(dtype: Any, target: str) -> None:
 
     This is the property the guide promises (pantr ships no Numba kernels to call): the oracle is
     NumPy reading the same fields. Numba is not a pantr dependency, so the test runs where it is
-    installed and is skipped elsewhere. The operator sums differ from NumPy's only by the order of
-    summation: both are bounded by ``(n - 1) u sum|x|`` in the float64 accumulator, so they
-    agree within ``(n - 1) eps_64 sum|x|``.
+    installed and is skipped elsewhere, unless ``PANTR_REQUIRE_NUMBA=1`` (set by the CI leg that
+    installs Numba) makes a missing Numba an error rather than a skip. The operator sums differ
+    from NumPy's only by the order of summation: both are bounded by ``(n - 1) u sum|x|`` in the
+    float64 accumulator, so they agree within ``(n - 1) eps_64 sum|x|``.
     """
     knots = np.array([0, 0, 0, 1, 2, 3, 4, 5, 6, 6, 6], dtype=dtype)
     sp1 = BsplineSpace1D(knots, 2)
@@ -1581,7 +1599,7 @@ def test_struct_view_is_accepted_by_njit_code(dtype: Any, target: str) -> None:
     assert ext.dtype == dtype
     view = make_struct_view(ext)
 
-    numba: Any = pytest.importorskip("numba")
+    numba = _import_numba()
     ops_total, idx_total, n_identity, ints = numba.njit(_read_view)(view)
 
     # NumPy reads the extraction's own properties, which the view must carry unchanged.
@@ -1597,6 +1615,56 @@ def test_struct_view_is_accepted_by_njit_code(dtype: Any, target: str) -> None:
         + sum(ext.input_shape_per_dir)
         + sum(ext.output_shape_per_dir)
     )
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_import_numba_fails_rather_than_skips_when_required(
+    monkeypatch: pytest.MonkeyPatch, required: bool
+) -> None:
+    """``PANTR_REQUIRE_NUMBA=1`` turns a missing Numba into an error; without it, a skip."""
+    monkeypatch.setitem(sys.modules, "numba", None)  # `import numba` raises ImportError
+    if required:
+        monkeypatch.setenv("PANTR_REQUIRE_NUMBA", "1")
+    else:
+        monkeypatch.delenv("PANTR_REQUIRE_NUMBA", raising=False)
+    # Both outcomes are caught, so a skip where an error is required fails here, not skips.
+    with pytest.raises((ImportError, pytest.skip.Exception)) as info:
+        _import_numba()
+    assert isinstance(info.value, ImportError) is required, type(info.value)
+
+
+def _read_shapes(view: ExtractionStructView) -> Any:
+    """Read, per direction, the interval count, input size and output size of a view.
+
+    Args:
+        view (ExtractionStructView): The view, as an ``@njit`` caller receives it.
+
+    Returns:
+        Any: A ``(3, dim)`` int64 array: intervals, input sizes, output sizes.
+    """
+    out = np.empty((3, view.dim), dtype=np.int64)
+    for k in range(view.dim):
+        out[0, k] = view.num_intervals[k]
+        out[1, k] = view.input_shape_per_dir[k]
+        out[2, k] = view.output_shape_per_dir[k]
+    return out
+
+
+def test_struct_view_njit_reads_each_direction_of_an_anisotropic_space() -> None:
+    """Under ``@njit`` each per-direction field of the view keeps its direction.
+
+    The spaces differ per direction (knots and degree), so a view whose ``num_intervals``,
+    ``input_shape_per_dir`` or ``output_shape_per_dir`` is reversed fails here, which the test
+    above, with one space in both directions, cannot show.
+    """
+    numba = _import_numba()
+    sp_a = BsplineSpace1D(np.array([0, 0, 0, 1, 2, 3, 3, 3], dtype=np.float64), 2)
+    sp_b = BsplineSpace1D(np.array([0, 0, 0, 0, 1, 1, 2, 2, 2, 2], dtype=np.float64), 3)
+    ext = SpanwiseElementExtraction(BsplineSpace([sp_a, sp_b]), "bezier")
+    got = numba.njit(_read_shapes)(make_struct_view(ext))
+    want = np.array([ext.num_intervals, ext.input_shape_per_dir, ext.output_shape_per_dir])
+    assert want[0, 0] != want[0, 1]  # the two directions differ, or the test cannot see a swap
+    np.testing.assert_array_equal(got, want)
 
 
 # ---------------------------------------------------------------- factors()
