@@ -15,7 +15,8 @@
 /// operand may repeat a knot past `p + 1`, giving `m_h > r + 1` there: at `r > 0` the functions
 /// over the extra copies are identically zero and are dropped with them, so `m_h` is capped at
 /// `r + 1` (see `multiply_open_nonrational`); a product of degree 0 keeps them, as a space of
-/// degree 0 does.
+/// degree 0 does. A repeat of its first knot puts identically zero functions before its first
+/// element, whose coefficients the product does not read (`Breakpoints::first_live`).
 ///
 /// Rational operands are multiplied in homogeneous form: numerators and weights separately, a
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
@@ -29,10 +30,14 @@
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the
 /// system has certified full column rank). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept. Two departures from
+/// before a boundary conversion (`convert_product_boundary`); both are kept. Five departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
-/// of any direction), and a control point of the Bézier form no element writes is zero (it was
-/// left as `numpy.empty` left it).
+/// of any direction), a control point of the Bézier form no element writes is zero (it was left as
+/// `numpy.empty` left it), each element reads an operand from past the copies of its start class
+/// beyond `degree + 1` (see `Breakpoints::first_live`; it read from the front), only the
+/// directions whose minimal knots differ from their Bézier knots are projected (see
+/// `multiply_open_nonrational`), and each operand's multiplicity at a merged breakpoint is that
+/// of the knot the merge paired into it (see `merge_breakpoints`).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -71,25 +76,35 @@ enum class ProductBoundary : std::uint8_t {
   nonopen,   ///< Otherwise: unclamped.
 };
 
-/// The interior breakpoints of a space and their multiplicities.
+/// The interior breakpoints of a clamped space, their multiplicities, and where its live functions
+/// start.
 ///
 /// Attributes:
 ///     knots (std::vector<T>): Interior breakpoints, ascending.
 ///     mults (std::vector<std::int64_t>): Their multiplicities.
+///     first_live (std::size_t): The copies of the start class beyond `degree + 1`. Degree 0 may
+///         repeat its first knot, and a tolerance larger than the space's own (the product
+///         groups at the larger of its operands') can take a knot near the start into the class.
+///         The functions over those copies have their support within the class, so the product
+///         treats them as zero, as it treats the class as one point: the first element's control
+///         points start past them.
 template <StorageFloat T>
 struct Breakpoints {
   std::vector<T> knots;
   std::vector<std::int64_t> mults;
+  std::size_t first_live = 0;
 };
 
-/// Strip the two domain-end classes off the in-domain knot classes.
+/// Strip the two domain-end classes off the in-domain knot classes of a clamped knot vector.
 ///
 /// Note:
-///     Inputs are assumed to be correct (no validation performed).
+///     Inputs are assumed to be correct (no validation performed): the start class holds at least
+///     `degree + 1` knots.
 template <StorageFloat T>
 [[nodiscard]] Breakpoints<T> interior_classes(std::span<const T> knots, int degree, double tol) {
   KnotClasses<T> c = unique_knots_and_multiplicity<T>(knots, degree, tol, true);
   Breakpoints<T> out;
+  out.first_live = static_cast<std::size_t>(c.multiplicities.front() - degree - 1);
   if (c.knots.size() > 2) {
     out.knots.assign(c.knots.begin() + 1, c.knots.end() - 1);
     out.mults.assign(c.multiplicities.begin() + 1, c.multiplicities.end() - 1);
@@ -97,65 +112,66 @@ template <StorageFloat T>
   return out;
 }
 
-/// Merge two ascending breakpoint lists into their union; two within `tol` become their midpoint.
+/// The union of two operands' breakpoints and each operand's multiplicity at every one of them.
+///
+/// Attributes:
+///     knots (std::vector<T>): The merged breakpoints, ascending.
+///     mults_f (std::vector<std::int64_t>): The first operand's multiplicity at each (0 if absent).
+///     mults_g (std::vector<std::int64_t>): The second operand's.
+template <StorageFloat T>
+struct MergedBreakpoints {
+  std::vector<T> knots;
+  std::vector<std::int64_t> mults_f;
+  std::vector<std::int64_t> mults_g;
+};
+
+/// Merge two operands' interior breakpoints into their union; two within `tol` become their
+/// midpoint.
 ///
 /// The sum of the pair is rounded in `T` and halved in `double`, as the Python did (`float(a + b)
-/// / 2.0` on two `T` scalars); the result is stored in `T`.
+/// / 2.0` on two `T` scalars); the result is stored in `T`. Each merged breakpoint carries the
+/// multiplicity of the knot each operand gave it, so a knot the merge paired is counted where it
+/// was paired: the midpoint can lie above the lower knot of the pair, where the Python's search
+/// for it (`numpy.searchsorted`) missed it.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
-[[nodiscard]] std::vector<T> merge_breakpoints(std::span<const T> f, std::span<const T> g,
-                                               double tol) {
-  std::vector<T> out;
-  out.reserve(f.size() + g.size());
+[[nodiscard]] MergedBreakpoints<T> merge_breakpoints(const Breakpoints<T>& f,
+                                                     const Breakpoints<T>& g, double tol) {
+  MergedBreakpoints<T> out;
+  const std::size_t total = f.knots.size() + g.knots.size();
+  out.knots.reserve(total);
+  out.mults_f.reserve(total);
+  out.mults_g.reserve(total);
+  const auto push = [&out](T knot, std::int64_t mf, std::int64_t mg) {
+    out.knots.push_back(knot);
+    out.mults_f.push_back(mf);
+    out.mults_g.push_back(mg);
+  };
   std::size_t i = 0;
   std::size_t j = 0;
-  while (i < f.size() && j < g.size()) {
-    const auto a = static_cast<double>(f[i]);
-    const auto b = static_cast<double>(g[j]);
+  while (i < f.knots.size() && j < g.knots.size()) {
+    const auto a = static_cast<double>(f.knots[i]);
+    const auto b = static_cast<double>(g.knots[j]);
     if (std::abs(a - b) <= tol) {
-      const T sum = f[i] + g[j];
-      out.push_back(static_cast<T>(static_cast<double>(sum) / 2.0));
+      const T sum = f.knots[i] + g.knots[j];
+      push(static_cast<T>(static_cast<double>(sum) / 2.0), f.mults[i], g.mults[j]);
       ++i;
       ++j;
     } else if (a < b) {
-      out.push_back(f[i++]);
+      push(f.knots[i], f.mults[i], 0);
+      ++i;
     } else {
-      out.push_back(g[j++]);
+      push(g.knots[j], 0, g.mults[j]);
+      ++j;
     }
   }
-  out.insert(out.end(), f.begin() + static_cast<std::ptrdiff_t>(i), f.end());
-  out.insert(out.end(), g.begin() + static_cast<std::ptrdiff_t>(j), g.end());
-  return out;
-}
-
-/// The multiplicity of each merged breakpoint in one operand's list (0 where absent).
-///
-/// Reproduces the Python lookup exactly: `numpy.searchsorted` (left) of each merged value in the
-/// operand's list, then a match only against the entry found there, the difference taken and
-/// compared in `T` (a `T` array against a Python float compares in `T`, NEP 50).
-///
-/// Note:
-///     Inputs are assumed to be correct (no validation performed).
-template <StorageFloat T>
-[[nodiscard]] std::vector<std::int64_t> lookup_multiplicities(std::span<const T> merged,
-                                                              const Breakpoints<T>& own,
-                                                              double tol) {
-  std::vector<std::int64_t> out(merged.size(), 0);
-  if (own.knots.empty()) {
-    return out;
+  for (; i < f.knots.size(); ++i) {
+    push(f.knots[i], f.mults[i], 0);
   }
-  const T tol_t = static_cast<T>(tol);
-  for (std::size_t k = 0; k < merged.size(); ++k) {
-    const auto it = std::lower_bound(own.knots.begin(), own.knots.end(), merged[k]);
-    if (it == own.knots.end()) {
-      continue;
-    }
-    const T diff = *it - merged[k];
-    if (std::abs(diff) <= tol_t) {
-      out[k] = own.mults[static_cast<std::size_t>(it - own.knots.begin())];
-    }
+  for (; j < g.knots.size(); ++j) {
+    push(g.knots[j], 0, g.mults[j]);
   }
   return out;
 }
@@ -167,18 +183,22 @@ template <StorageFloat T>
 ///     mults_f (std::vector<std::int64_t>): Multiplicity in the first operand (0 if absent).
 ///     mults_g (std::vector<std::int64_t>): Multiplicity in the second operand.
 ///     product (std::vector<std::int64_t>): Minimal multiplicity in the product, in `[1, p+q+1]`.
+///     first_f (std::size_t): The first operand's first live function (`Breakpoints::first_live`).
+///     first_g (std::size_t): The second operand's.
 template <StorageFloat T>
 struct ProductMesh {
   std::vector<T> breakpoints;
   std::vector<std::int64_t> mults_f;
   std::vector<std::int64_t> mults_g;
   std::vector<std::int64_t> product;
+  std::size_t first_f = 0;
+  std::size_t first_g = 0;
 };
 
 /// Build the product mesh of two 1D spaces of degrees `p` and `q`.
 ///
 /// `tol` groups knots; the breakpoint classes of each space are taken at `tol` rounded to `T`, the
-/// merge and the lookup at `tol` itself, as in the Python.
+/// merge at `tol` itself, as in the Python.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
@@ -188,10 +208,13 @@ template <StorageFloat T>
   const auto tol_typed = static_cast<double>(static_cast<T>(tol));
   const Breakpoints<T> bf = interior_classes<T>(f.knots(), f.degree(), tol_typed);
   const Breakpoints<T> bg = interior_classes<T>(g.knots(), g.degree(), tol_typed);
+  MergedBreakpoints<T> merged = merge_breakpoints<T>(bf, bg, tol);
   ProductMesh<T> m;
-  m.breakpoints = merge_breakpoints<T>(bf.knots, bg.knots, tol);
-  m.mults_f = lookup_multiplicities<T>(m.breakpoints, bf, tol);
-  m.mults_g = lookup_multiplicities<T>(m.breakpoints, bg, tol);
+  m.breakpoints = std::move(merged.knots);
+  m.mults_f = std::move(merged.mults_f);
+  m.mults_g = std::move(merged.mults_g);
+  m.first_f = bf.first_live;
+  m.first_g = bg.first_live;
   m.product.resize(m.breakpoints.size());
   const std::int64_t p = f.degree();
   const std::int64_t q = g.degree();
@@ -213,12 +236,12 @@ template <StorageFloat T>
   return out;
 }
 
-/// Index of each element's first control point in a Bézier-form direction: `0` then the running
-/// sum of the Bézier multiplicities (a `C^-1` breakpoint keeps `degree + 1` and its two elements
-/// share no control point).
+/// Index of each element's first control point in a Bézier-form direction: `first`, the first live
+/// function, then the running sum of the Bézier multiplicities (a `C^-1` breakpoint keeps
+/// `degree + 1` and its two elements share no control point).
 [[nodiscard]] inline std::vector<std::size_t> element_offsets(
-    std::span<const std::int64_t> bezier_mults) {
-  std::vector<std::size_t> out(bezier_mults.size() + 1, 0);
+    std::size_t first, std::span<const std::int64_t> bezier_mults) {
+  std::vector<std::size_t> out(bezier_mults.size() + 1, first);
   for (std::size_t k = 0; k < bezier_mults.size(); ++k) {
     out[k + 1] = out[k] + static_cast<std::size_t>(bezier_mults[k]);
   }
@@ -480,9 +503,12 @@ void copy_box(const T* src, std::span<const std::size_t> src_shape,
 /// Multiply two non-rational B-splines that are open in every direction, on the minimal product
 /// knot vectors.
 ///
-/// The Bézier-form product is projected onto the minimal knot vectors in **every** direction when
-/// any direction needs it (an exact change of representation by least squares, the minimal knot
-/// vector being a subsequence of the Bézier one), as the Python did.
+/// The Bézier-form product is projected onto the minimal knot vectors (an exact change of
+/// representation by least squares, the minimal knot vector being a subsequence of the Bézier
+/// one) in each direction where the two differ. The Python projected every direction when any
+/// needed it; where they are equal the projection is the identity, except at degree 0 with a
+/// repeated knot, whose refinement matrix gives the function of empty support its live
+/// neighbor's row, so that the least squares halved the neighbor's coefficient.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
@@ -514,9 +540,9 @@ template <StorageFloat T>
     const std::int64_t q = sg[d].degree();
     deg_h[d] = p + q;
     bez_h[d] = bezier_multiplicities(deg_h[d], m.product);
-    off_f[d] = element_offsets(bezier_multiplicities(p, m.mults_f));
-    off_g[d] = element_offsets(bezier_multiplicities(q, m.mults_g));
-    off_h[d] = element_offsets(bez_h[d]);
+    off_f[d] = element_offsets(m.first_f, bezier_multiplicities(p, m.mults_f));
+    off_g[d] = element_offsets(m.first_g, bezier_multiplicities(q, m.mults_g));
+    off_h[d] = element_offsets(0, bez_h[d]);
     ins_f[d] = knots_for_bezier_form<T>(p, m.breakpoints, m.mults_f);
     ins_g[d] = knots_for_bezier_form<T>(q, m.breakpoints, m.mults_g);
     any_f = any_f || !ins_f[d].empty();
@@ -654,7 +680,7 @@ template <StorageFloat T>
     return h_full;
   }
   return map_directions<T>(
-      h_full, [](std::size_t /*d*/) { return true; },
+      h_full, [&meshes, &bez_h](std::size_t d) { return meshes[d].product != bez_h[d]; },
       [&](std::size_t d, const BsplineSpace1D<T>& /*space*/,
           mdview<const T, 2> flat) -> std::pair<BsplineSpace1D<T>, NdArray<T>> {
         using Mat = linalg::RowMatrix<T>;

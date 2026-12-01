@@ -150,6 +150,19 @@ def _report(summary: Summary, stream: TextIO) -> None:
                 file=stream,
             )
 
+    if summary.not_verifiable:
+        print(
+            f"\n--- NOT VERIFIABLE ({len(summary.not_verifiable)}): an invariant could not "
+            "check its property on this input ---",
+            file=stream,
+        )
+        for outcome in summary.not_verifiable:
+            print(
+                f"  [{outcome.index}] {outcome.case.group}/{outcome.case.label}\n"
+                f"      {outcome.detail}",
+                file=stream,
+            )
+
     if summary.findings:
         print(f"\n--- BUGS ({len(summary.findings)}) ---", file=stream)
         for outcome in summary.findings:

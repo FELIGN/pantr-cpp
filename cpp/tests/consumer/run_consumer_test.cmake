@@ -3,8 +3,10 @@
 #
 # Inputs: BUILD_DIR, WORK_DIR, CONSUMER_SOURCE, CXX_COMPILER, GENERATOR, MAKE_PROGRAM, MT_PROGRAM
 # (the MSVC manifest tool, else empty), BUILD_TYPE,
-# COMPONENTS (empty, or "mpi" when pantr::mpi was built).
+# COMPONENTS ("mpi" when pantr::mpi was built, "metis" when pantr::metis was, separated by "|").
 cmake_minimum_required(VERSION 3.28)
+
+string(REPLACE "|" ";" COMPONENTS "${COMPONENTS}")
 
 set(prefix "${WORK_DIR}/prefix")
 # The prefix and the consumer build are this test's own output, recreated on every run so a stale
@@ -67,11 +69,37 @@ run_step(configure-capsule "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${WORK
 
 # Component mpi: MPI itself is found where the system keeps it, so only pantr is isolated (the
 # consumer asserts pantr_DIR is under the prefix).
-if(COMPONENTS STREQUAL "mpi")
+if("mpi" IN_LIST COMPONENTS)
   run_step(configure-mpi "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${WORK_DIR}/mpi" ${common}
            -DCONSUMER_WITH_MPI=ON -DPANTR_NATIVE_ARCH=OFF -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
            -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
   run_step(build-mpi "${CMAKE_COMMAND}" --build "${WORK_DIR}/mpi")
+endif()
+
+# Component metis: METIS itself is found where the system keeps it, as MPI is above. Without the
+# provider in the prefix, the request must fail at configure time with the package's own message.
+set(metis_args ${common} -DCONSUMER_WITH_METIS=ON -DPANTR_NATIVE_ARCH=OFF
+               -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
+if("metis" IN_LIST COMPONENTS)
+  run_step(configure-metis "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${WORK_DIR}/metis"
+           ${metis_args})
+  # The metis target alone: pantr_consumer is built and run above, and metis mode changes nothing
+  # in it.
+  run_step(build-metis "${CMAKE_COMMAND}" --build "${WORK_DIR}/metis"
+           --target pantr_consumer_metis)
+  run_step(run-metis "${WORK_DIR}/metis/pantr_consumer_metis")
+  message(STATUS "metis consumer output: ${last_output}")
+else()
+  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${WORK_DIR}/metis-absent"
+                          ${metis_args}
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  string(REGEX REPLACE "[ \t\r\n]+" " " err_flat "${err}")
+  if(rc EQUAL 0 OR NOT err_flat MATCHES
+                   "pantr was installed without METIS, so component metis is absent")
+    message(FATAL_ERROR "COMPONENTS metis from a prefix installed without METIS must fail with the "
+                        "package's message (exit ${rc}):\n${out}${err}")
+  endif()
+  message(STATUS "[configure-metis-absent] refused, as it must be")
 endif()
 
 # Component development alone, as the Python wheel installs it: pantr's headers and its package,
