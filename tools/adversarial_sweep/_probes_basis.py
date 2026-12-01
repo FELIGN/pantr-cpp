@@ -781,8 +781,8 @@ class _RoundTrip(NamedTuple):
         label (str): Short identifier for the pair, used in the case label.
         forward (Callable[[int, npt.DTypeLike], npt.NDArray[Any]]): Builds the matrix
             whose conditioning sets the tolerance.
-        backward (Callable[[int, npt.DTypeLike], npt.NDArray[Any]]): Builds the matrix
-            applied second in the round trip.
+        backward (Callable[[int, npt.DTypeLike], npt.NDArray[Any]]): Builds the
+            inverse of ``forward``, by the LU solve that bounds ``forward @ backward - I``.
         entry (Callable[..., Any]): The library builder ``backward`` calls, whose
             ``Raises:`` grades a refusal.
         limits (tuple[_DegreeLimit, ...]): The supported-degree domains of the two
@@ -840,6 +840,14 @@ def _round_trip_case(
     with no correct digit, and grades ``NOT_VERIFIABLE``, its detail carrying the
     tolerance.
 
+    The product graded is ``A B``, ``A`` the forward matrix and ``B`` the backward
+    one. Each builder computes ``B`` as ``A`` inverted by LU against the identity
+    (``include/pantr/linalg/dense.hpp``), which bounds the right residual
+    ``A B - I`` at the ``cond(A) eps`` tier this tolerance is built on. The left
+    residual satisfies ``B A - I = A^-1 (A B - I) A`` exactly, so its tier is
+    ``cond(A)^2 eps``, and grading it against this tolerance reports the builders
+    as failing where they meet what they document.
+
     No builder is called here: both matrices, and the condition number, are computed
     when the case runs, so a builder's refusal is that case's outcome and cannot end
     the enumeration of the cases after it.
@@ -864,18 +872,18 @@ def _round_trip_case(
     def run() -> npt.NDArray[Any]:
         matrix_a = pair.forward(degree, dtype)
         conds.append(float(np.linalg.cond(np.asarray(matrix_a, dtype=np.float64))))
-        return pair.backward(degree, dtype) @ matrix_a
+        return matrix_a @ pair.backward(degree, dtype)
 
     def check(result: Any) -> InvariantResult:  # noqa: ANN401 -- classifies any return value
         cond = conds[-1]
         tol = 16.0 * (degree + 1) * cond * eps
         arr = np.asarray(result, dtype=np.float64)
         worst = float(np.max(np.abs(arr - identity)))
-        measured = f"max|BA - I| = {worst:.3e}, tol = {tol:.3e} (cond={cond:.3e})"
+        measured = f"max|AB - I| = {worst:.3e}, tol = {tol:.3e} (cond={cond:.3e})"
         # A result outside the bound is a finding at any tolerance.
         if not np.isfinite(worst) or worst > tol:
-            return InvariantResult("round-trip-identity", f"max|BA - I| > tol: {measured}")
-        # The identity's entries are 0 and 1, so a tolerance of 1 or more admits BA = 0,
+            return InvariantResult("round-trip-identity", f"max|AB - I| > tol: {measured}")
+        # The identity's entries are 0 and 1, so a tolerance of 1 or more admits AB = 0,
         # a result with no correct digit on the diagonal: passing it verifies nothing, and
         # the case grades not verifiable rather than verified. Below 1 the zero result
         # fails, and a pass bounds every entry's error by tol, about -log10(tol) digits:
