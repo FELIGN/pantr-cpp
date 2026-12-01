@@ -863,7 +863,10 @@ class Bspline:
             ValueError: If the sequence length does not match ``dim`` (multi-dim case).
             ValueError: If all directions have empty or ``None`` knot arrays.
             ValueError: If any knot lies outside its direction's domain.
-            ValueError: If any insertion would exceed maximum multiplicity.
+            ValueError: If any insertion would exceed maximum multiplicity. A knot at
+                a domain end of a periodic direction (its seam) always does, whatever
+                the seam's multiplicity: the direction is refined in its open form,
+                which holds ``degree + 1`` copies of each end.
             ValueError: If a direction with knots to insert is periodic and converting
                 it to its open form refuses it, as :meth:`to_open_bspline` does (a space
                 built with ``snap_knots=False`` holding a knot distinct from the seam
