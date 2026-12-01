@@ -231,6 +231,64 @@ class TestDegreeZeroRepeat:
             f.elevate_degree(1)
 
 
+class TestSeamAboveDegree:
+    """Issue #95: a periodic space of degree >= 1 holds its seam knot at most ``degree`` times.
+
+    A seam of ``degree + 1`` copies is discontinuous (C^-1), which no periodic form represents:
+    every operation that re-closes the periodic knot vector refused such a space after the
+    constructor had accepted it. The constructor refuses it now, and so does the uniform periodic
+    knot factory at ``continuity=-1``. Degree 0, where a space does not limit a repeat, is not
+    concerned.
+    """
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_a_seam_of_degree_plus_one_copies_is_refused_at_construction(self, degree: int) -> None:
+        """The reproduction's space, ``[0] * (p + 1) + [0.5]`` per period, is refused."""
+        knots = _periodic_knots([0.0] * (degree + 1) + [0.5], degree)
+        prefix = (
+            f"a periodic space of degree {degree} repeats its seam knot 0.0 {degree + 1} times,"
+            f" more than degree = {degree}"
+        )
+        with pytest.raises(ValueError, match=re.escape(prefix)) as info:
+            BsplineSpace1D(knots, degree, True, False)
+        assert "to_open_bspline" in str(info.value)
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_a_seam_of_degree_copies_constructs(self, degree: int) -> None:
+        """Control: the same period with ``p`` copies of the seam is a periodic space."""
+        space = BsplineSpace1D(_periodic_knots([0.0] * degree + [0.5], degree), degree, True)
+        assert space.periodic
+        assert space.num_basis == degree + 1
+
+    def test_degree_zero_is_not_limited(self) -> None:
+        """Control: at degree 0 a seam of one copy is above the degree and still constructs."""
+        space = BsplineSpace1D(_periodic_knots([0.0, 0.5], 0), 0, True)
+        assert space.periodic
+        assert space.num_basis == 2
+
+    def test_the_boundary_refusal_above_degree_zero_does_not_mention_degree_zero(self) -> None:
+        """Elevating a degree-0 periodic spline asks degree 1 for a seam of 2 copies.
+
+        The re-closing refuses it at degree 1, so its message must not explain degree 0.
+        """
+        f = _periodic([0.0, 0.25, 0.5, 0.75], 0, snap=True)
+        with pytest.raises(
+            ValueError, match=re.escape("boundary multiplicity in [1, degree] = [1, 1], got 2.")
+        ) as info:
+            f.elevate_degree(1)
+        assert "At degree 0" not in str(info.value)
+        assert "to_open_bspline" in str(info.value)
+
+    def test_the_boundary_refusal_at_degree_zero_keeps_its_explanation(self) -> None:
+        """Control: reducing a degree-1 periodic spline to degree 0 still explains degree 0."""
+        f = _periodic([0.0, 0.25, 0.5, 0.75], 1, snap=True)
+        with pytest.raises(
+            ValueError, match=re.escape("boundary multiplicity in [1, degree] = [1, 0], got 1.")
+        ) as info:
+            f.reduce_degree(1)
+        assert "At degree 0 that range is empty" in str(info.value)
+
+
 _NEAR_START = [0.0, 1e-15, 0.25, 0.5, 0.75]
 """A cycle whose second knot is within the tolerance of the domain start."""
 
