@@ -806,6 +806,10 @@ class Bspline:
                 control weight to zero or below.
             ValueError: If a direction to be reduced is not periodic and its knot
                 vector is not clamped.
+            ValueError: If a direction to be reduced is periodic and converting it to
+                its open form refuses it, as :meth:`to_open_bspline` does (a space
+                built with ``snap_knots=False`` holding a knot distinct from the seam
+                within ``tolerance`` of it).
             ValueError: If a direction to be reduced is periodic and the reduction
                 reaches degree 0, where a periodic knot vector has no ghost knots and
                 the periodic form is the open one; reduce :meth:`to_open_bspline`
@@ -860,6 +864,10 @@ class Bspline:
             ValueError: If all directions have empty or ``None`` knot arrays.
             ValueError: If any knot lies outside its direction's domain.
             ValueError: If any insertion would exceed maximum multiplicity.
+            ValueError: If a direction with knots to insert is periodic and converting
+                it to its open form refuses it, as :meth:`to_open_bspline` does (a space
+                built with ``snap_knots=False`` holding a knot distinct from the seam
+                within ``tolerance`` of it).
             ValueError: If a direction with knots to insert is periodic of degree 0,
                 where a periodic knot vector has no ghost knots, so the refined
                 direction cannot be closed again; insert into
