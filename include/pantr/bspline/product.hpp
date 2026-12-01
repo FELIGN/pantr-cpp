@@ -36,7 +36,7 @@
 /// `numpy.empty` left it), each element reads an operand from past the copies of its start class
 /// beyond `degree + 1` (see `Breakpoints::first_live`; it read from the front), only the
 /// directions whose minimal knots differ from their Bézier knots are projected (see
-/// `multiply_open_nonrational`), and each operand's multiplicity at a merged breakpoint is that
+/// `multiply_open_nonrational`), each operand's multiplicity at a merged breakpoint is that
 /// of the knot the merge paired into it (see `merge_breakpoints`), and the least-squares fit of a
 /// boundary conversion ignores the open functions of empty support (see
 /// `convert_product_boundary`; it fitted their rows too).
@@ -442,7 +442,9 @@ template <StorageFloat T>
   // space of positive degree refuses a knot class of more than `r + 1` copies. The Oslo matrix
   // gives it the row of the live function its knot falls in, so the least squares would average
   // the live coefficient with the dead ones (zero in the open product); its row is zeroed, and
-  // the fit reads only live rows.
+  // the fit reads only live rows. No live row reaches the column of a converted function of empty
+  // support either, so the system is rank-deficient: the banded solve declines it, and the
+  // minimum-norm solve gives that function's coefficient 0.
   const std::span<const T> open_knots = open_space.knots();
   for (Eigen::Index i = 0; i < chain.rows(); ++i) {
     const auto k = static_cast<std::size_t>(i);
