@@ -329,6 +329,29 @@ class TestSeamAboveDegree:
         with pytest.raises(ValueError, match=re.escape(message)):
             f.insert_knots([end])
 
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(lambda f: f.elevate_degree(1), id="elevate_degree"),
+            pytest.param(lambda f: f.reduce_degree(1), id="reduce_degree"),
+            pytest.param(lambda f: f.insert_knots([0.45]), id="insert_knots"),
+        ],
+    )
+    def test_a_seam_repeated_unequally_at_the_two_ends_does_not_close(
+        self, call: Callable[[Bspline], object]
+    ) -> None:
+        """A seam once at the start and twice at the end, each within the degree, constructs.
+
+        The vector is not periodic, so the result of each re-closing operation does not match at
+        the seam, as their ``Raises`` sections say.
+        """
+        space = BsplineSpace1D(
+            np.array([-0.2, -0.1, 0.0, 0.3, 0.6, 1.0, 1.0, 1.1, 1.2]), 2, periodic=True
+        )
+        f = Bspline(BsplineSpace([space]), np.arange(1.0, space.num_basis + 1.0).reshape(-1, 1))
+        with pytest.raises(ValueError, match="Function values do not match at the domain"):
+            call(f)
+
 
 _NEAR_START = [0.0, 1e-15, 0.25, 0.5, 0.75]
 """A cycle whose second knot is within the tolerance of the domain start."""

@@ -736,6 +736,12 @@ class Bspline:
             ValueError: If a knot of a direction to be elevated repeats more than
                 ``degree + 1`` times (a space of degree 0 accepts one; A5.9 cannot
                 walk it).
+            ValueError: If a periodic direction to be elevated has a knot vector that is
+                not periodic (its seam repeated a different number of times at the
+                two ends, or knots past the domain that are not the images of its
+                own) and its result, closed again as :meth:`to_periodic` closes it,
+                does not match at the seam ("Function values do not match at the
+                domain endpoints").
 
         References:
             Degree elevation of spline curves :cite:p:`piegl1997nurbs`.
@@ -812,6 +818,12 @@ class Bspline:
                 reaches degree 0, where a periodic knot vector has no ghost knots and
                 the periodic form is the open one; reduce :meth:`to_open_bspline`
                 instead.
+            ValueError: If a periodic direction to be reduced has a knot vector that is
+                not periodic (its seam repeated a different number of times at the
+                two ends, or knots past the domain that are not the images of its
+                own) and its result, closed again as :meth:`to_periodic` closes it,
+                does not match at the seam ("Function values do not match at the
+                domain endpoints").
         """
         if isinstance(degree_decrements, int):
             decrements = (degree_decrements,) * self.dim
@@ -872,6 +884,12 @@ class Bspline:
                 where a periodic knot vector has no ghost knots, so the refined
                 direction cannot be closed again; insert into
                 :meth:`to_open_bspline` instead.
+            ValueError: If a periodic direction to be refined has a knot vector that is
+                not periodic (its seam repeated a different number of times at the
+                two ends, or knots past the domain that are not the images of its
+                own) and its result, closed again as :meth:`to_periodic` closes it,
+                does not match at the seam ("Function values do not match at the
+                domain endpoints").
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.
