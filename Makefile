@@ -20,7 +20,7 @@ help:
 	@echo "  import-lint: check import boundaries (core must not import pantr.mpi)."
 	@echo "  dependency-check: no numba or threadpoolctl; scipy only in its boundary modules."
 	@echo "  docs      : build the documentation."
-	@echo "  pre-pull-request: build the extension, check its stubs, check the C++ formatting, run the C++ suite, compile it with Clang, then lint, format, format check, type check, import lint, tests, coverage, and docs."
+	@echo "  pre-pull-request: build the extension, check its stubs, check the C++ formatting, compile the C++ suite with Clang, run it, then lint, format, format check, type check, import lint, tests, coverage, and docs."
 
 # Build the compiled extension and install it into src/pantr, where pytest.ini's `pythonpath = src`
 # finds it: no editable install, so every worktree runs its own build (design/packaging.md). The
@@ -78,18 +78,26 @@ cpp:
 	cmake --build --preset gcc-release
 	ctest --preset gcc-release
 
-# The C++ suite compiled with Clang under warnings as errors, as CI's clang leg builds it, so a
-# warning only Clang emits (-Wdouble-promotion, say) fails here rather than in CI. Compiling is what
-# catches the warnings, so the tests are not run. The preset sets PANTR_WARNINGS_AS_ERRORS, but a
-# build directory reconfigured after its compiler changed has kept it OFF (#24), so the configure
-# passes it again. A machine without Clang stops here with a message rather than skipping it.
+# The C++ suite compiled with Clang under warnings as errors, as CI's baseline-ISA clang leg builds
+# it, so a warning only Clang emits (-Wdouble-promotion, say) fails here rather than in CI. CI's
+# x86-64-v3 and scalar clang legs, which compile the other SIMD paths, are not reproduced. Compiling
+# is what catches the warnings, so the tests are not run. The preset sets PANTR_WARNINGS_AS_ERRORS,
+# but a build directory reconfigured after its compiler changed has kept it OFF (#24), so the
+# configure passes it again and the cache is checked after. CLANG_CXX names the compiler (CI uses
+# clang 18); its version is printed, not enforced. A machine without it stops with a message.
+CLANG_CXX ?= clang++
 cpp-clang:
-	@command -v clang++ >/dev/null 2>&1 || { \
-	  echo "cpp-clang: no clang++ on PATH. The gate compiles the C++ tests with Clang, as CI does."; \
-	  echo "Install Clang 18 (conda install -c conda-forge clangxx=18, or the system clang-18) and rerun."; \
+	@command -v $(CLANG_CXX) >/dev/null 2>&1 || { \
+	  echo "cpp-clang: no $(CLANG_CXX) on PATH. The gate compiles the C++ tests with Clang, as CI does."; \
+	  echo "Install Clang 18 (conda install -c conda-forge clangxx=18, or the system packages), or"; \
+	  echo "name the compiler: make pre-pull-request CLANG_CXX=clang++-18."; \
 	  exit 1; }
-	clang++ --version | head -n 1
-	cmake --preset clang-release -DPANTR_WARNINGS_AS_ERRORS=ON $(CPP_CMAKE_ARGS)
+	$(CLANG_CXX) --version | head -n 1
+	cmake --preset clang-release -DCMAKE_CXX_COMPILER=$(CLANG_CXX) -DPANTR_WARNINGS_AS_ERRORS=ON \
+	  $(CPP_CMAKE_ARGS)
+	@grep -q '^PANTR_WARNINGS_AS_ERRORS:BOOL=ON$$' build/clang-release/CMakeCache.txt || { \
+	  echo "cpp-clang: build/clang-release/CMakeCache.txt does not hold PANTR_WARNINGS_AS_ERRORS=ON."; \
+	  exit 1; }
 	cmake --build --preset clang-release
 
 # The formatting check of CI's lint job: the same files (the "clang-format check" step of
@@ -187,4 +195,4 @@ docs:
 	$(MAKE) -C docs html SPHINXOPTS="$(SPHINXOPTS)"
 
 # Aggregate target to run all checks before creating a pull request
-pre-pull-request: ext stubs-check clang-format-check cpp cpp-clang ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check test doctest coverage docs
+pre-pull-request: ext stubs-check clang-format-check cpp-clang cpp ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check test doctest coverage docs
