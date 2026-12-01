@@ -1347,10 +1347,11 @@ def _compose_cases(profile: Profile) -> Iterator[Case]:
             )
 
         if profile is Profile.FULL:
-            # A different route to high combined degree: multi-D inner uses the
-            # NumPy nD product path (`_bernstein_product_coefficients_nd`,
-            # `math.comb`-based), not the 1D bincoeff kernel -- so this is
-            # a genuinely different mechanism, not the known cliff.
+            # A different route to high combined degree: a multi-D inner takes the
+            # compiled tensor-product formula (`bernstein_product_nd`,
+            # `include/pantr/bezier/product.hpp`), whose binomials come from
+            # `binomial_double`, not the 1D exact-integer binomial kernel -- so this
+            # is a genuinely different mechanism, not the known cliff.
             outer_cp_nd = _random_control_points(1, 1, 30, dtype, offset=10100)
             inner_cp_nd = _random_control_points(1, 2, 3, dtype, offset=10101)
             outer_nd = Bezier(outer_cp_nd)
@@ -1478,8 +1479,10 @@ def _multiply_cases(profile: Profile) -> Iterator[Case]:
     """Yield :meth:`~pantr.bezier.Bezier.multiply` cases.
 
     Invariant 5: ``(f * g).evaluate(t) == f.evaluate(t) * g.evaluate(t)``.
-    Multiply uses ``math.comb`` (arbitrary-precision Python ints), not the
-    ``_bincoeff`` kernel, so it is not subject to the known int64 cliff;
+    Multiply goes through the compiled ``bernstein_product`` and
+    ``bernstein_product_nd`` (``include/pantr/bezier/product.hpp``), whose binomial
+    coefficients come from ``binomial_double``, not the exact-integer binomial
+    kernel, so it is not subject to the known int64 cliff;
     degrees here are kept moderate to avoid unrelated float64 conditioning noise.
 
     Args:
@@ -1522,8 +1525,9 @@ def _multiply_cases(profile: Profile) -> Iterator[Case]:
                     ),
                     arrays={"f_control_points": cp_f, "g_control_points": cp_g},
                     # Matching dtype, dim and rank, which is the whole of `multiply`'s
-                    # contract. No degree ceiling applies: the product is an exact
-                    # `math.comb` convolution and never touches `_bincoeff`.
+                    # contract. No degree ceiling applies: the compiled product takes
+                    # its binomials from `binomial_double`, which cannot wrap, and never
+                    # from the exact-integer binomial kernel.
                     must_succeed=True,
                 )
 
