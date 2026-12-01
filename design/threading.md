@@ -17,8 +17,8 @@ the Python suite stay the oracle across thread counts. Architecture: `design/por
 - **Nested loops run inline.** A `parallel_for` started from inside a chunk (on a worker or on a
   participating caller) runs its chunks serially on that thread: no oversubscription, no deadlock.
 - **Parallelism is a per-thread setting** (`set_num_threads`, thread-local, default the capacity),
-  as Numba's is; setting it in one thread does not change another's. A call uses at most that many
-  threads, the caller included.
+  so setting it in one thread does not change another's. A call uses at most that many threads, the
+  caller included.
 - **Chunking depends on the problem only.** Chunks are `[k * grain, min(n, (k + 1) * grain))`. The
   grain comes from a per-item work estimate (`WorkEstimate`, elementary operations derived from the
   algorithm), `grain = max(1, ceil(chunk_ops / ops_per_item))`, raised for a loop that states the
@@ -85,7 +85,7 @@ the Python suite stay the oracle across thread counts. Architecture: `design/por
 ## Alternatives not taken
 
 - A global (process-wide) thread count: one Python thread's setting would change another's, unlike
-  Numba and unlike what `pantr.mpi`'s per-rank policy documents.
+  what `pantr.mpi`'s per-rank policy documents.
 - Chunking by thread count (`n / threads` chunks): results of any future reduction would move with
   the thread count, and load balance would depend on the slowest thread.
 - `std::async` or a thread per call: thread start-up per call, and no bound on the threads alive.

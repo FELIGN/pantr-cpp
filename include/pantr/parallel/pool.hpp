@@ -7,8 +7,8 @@
 /// `max_threads()` threads run at full parallelism. Concurrent calls from several threads share the
 /// workers; a parallel loop started from inside a running one runs inline on its thread.
 ///
-/// The parallelism of a call is the calling thread's own setting (`set_num_threads`), as with
-/// Numba: setting it in one thread does not change another's.
+/// The parallelism of a call is the calling thread's own setting (`set_num_threads`): setting it
+/// in one thread does not change another's.
 ///
 /// Fork safety: a forked child inherits the pool's memory but none of its threads. The pool
 /// records the process id that created it; a child that calls a parallel loop finds a different
