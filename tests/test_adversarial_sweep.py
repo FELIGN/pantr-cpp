@@ -348,7 +348,7 @@ def _round_trip_tolerance(pair: Any, degree: int, dtype: np.dtype[Any]) -> float
 
 def test_round_trip_past_a_unit_tolerance_is_not_verifiable() -> None:
     # cardinal_bernstein at degree 8 in float32 is inside both builders' domains and its
-    # tolerance reaches 1 (asserted below): max|BA - I| <= tol then says nothing about the
+    # tolerance reaches 1 (asserted below): max|AB - I| <= tol then says nothing about the
     # identity, so the case must not read as verified. It grades NOT_VERIFIABLE, naming its
     # tolerance.
     pair = next(p for p in _probes_basis._ROUND_TRIPS if p.label == "cardinal_bernstein")
@@ -362,28 +362,65 @@ def test_round_trip_past_a_unit_tolerance_is_not_verifiable() -> None:
     assert f"{tol:.3e}" in outcome.detail
 
 
-def test_no_round_trip_with_a_unit_tolerance_grades_ok() -> None:
-    # Every in-domain round trip of degree 0 to 62 (the issue's reproduction, wider than the
-    # full profile's degrees): one whose tolerance reaches 1 never grades OK (NOT_VERIFIABLE
-    # where its result is inside the bound, BUG where it is outside), and one below never grades
-    # NOT_VERIFIABLE. Below 1 the grade is the check's own, OK or a finding, and is not asserted.
-    # BUG does occur in domain, on both sides of 1 (bernstein_lagrange in float64 at high
-    # degree, which the profiles do not sample): a finding for the tolerance review.
-    unit = 0
+def _in_domain_round_trips() -> Iterator[tuple[Any, int, np.dtype[Any]]]:
+    """Yield every in-domain round trip ``(pair, degree, dtype)`` of degree 0 to 62.
+
+    Every pair's supported domain ends below degree 62 in both dtypes, so this is every
+    in-domain degree, wider than the full profile's.
+    """
     for pair in _probes_basis._ROUND_TRIPS:
         for dtype in (np.dtype(np.float32), np.dtype(np.float64)):
             for degree in range(63):
-                if not all(_probes_basis._supports(lim, degree, dtype) for lim in pair.limits):
-                    continue
-                tol = _round_trip_tolerance(pair, degree, dtype)
-                verdict = run_case(0, _probes_basis._round_trip_case(pair, degree, dtype)).verdict
-                where = (pair.label, degree, dtype.name, tol, verdict.name)
-                if tol >= 1.0:
-                    unit += verdict is Verdict.NOT_VERIFIABLE
-                    assert verdict in (Verdict.NOT_VERIFIABLE, Verdict.BUG), where
-                else:
-                    assert verdict is not Verdict.NOT_VERIFIABLE, where
+                if all(_probes_basis._supports(lim, degree, dtype) for lim in pair.limits):
+                    yield pair, degree, dtype
+
+
+def test_in_domain_round_trips_grade_by_their_tolerance() -> None:
+    # Issue #90. Every in-domain round trip grades NOT_VERIFIABLE where its tolerance reaches 1
+    # and OK below it: never BUG, since the builders meet what they document. Each `B` is `A`
+    # inverted by LU against the identity, which bounds the right residual `A B - I` at the
+    # `cond(A) eps` tier the check's tolerance is built on; the left residual `B A - I` is at a
+    # `cond(A)^2 eps` tier, and grading it reported BUG for bernstein_lagrange in float64 at
+    # degrees 27 to 37.
+    unit = 0
+    for pair, degree, dtype in _in_domain_round_trips():
+        tol = _round_trip_tolerance(pair, degree, dtype)
+        outcome = run_case(0, _probes_basis._round_trip_case(pair, degree, dtype))
+        where = (pair.label, degree, dtype.name, tol, outcome.verdict.name, outcome.detail)
+        if tol >= 1.0:
+            unit += 1
+            assert outcome.verdict is Verdict.NOT_VERIFIABLE, where
+        else:
+            assert outcome.verdict is Verdict.OK, where
     assert unit > 0
+
+
+def test_bernstein_lagrange_round_trip_at_degree_27_grades_ok() -> None:
+    # Issue #90's reproduction: the first degree at which grading `B A - I` reported BUG. Its
+    # tolerance is below 1, so the grade is OK.
+    pair = next(p for p in _probes_basis._ROUND_TRIPS if p.label == "bernstein_lagrange")
+    dtype = np.dtype(np.float64)
+    assert _round_trip_tolerance(pair, 27, dtype) < 1.0
+    outcome = run_case(0, _probes_basis._round_trip_case(pair, 27, dtype))
+    assert outcome.verdict is Verdict.OK, (outcome.verdict.name, outcome.detail)
+
+
+@pytest.mark.parametrize("label", ["cardinal_bernstein", "cardinal_legendre", "bernstein_lagrange"])
+def test_round_trip_catches_a_scaled_inverse(label: str) -> None:
+    # A backward builder off by the factor `1 + 1e-6` gives `A B - I = 1e-6 I` plus the true
+    # residual, so the check must grade it BUG wherever its tolerance is below 1e-6 (asserted
+    # at degree 3 in float64, where it is many orders below).
+    pair = next(p for p in _probes_basis._ROUND_TRIPS if p.label == label)
+    dtype = np.dtype(np.float64)
+    assert _round_trip_tolerance(pair, 3, dtype) < 1e-9
+
+    def scaled(degree: int, dt: Any) -> Any:
+        return pair.backward(degree, dt) * (1.0 + 1e-6)
+
+    wrong = pair._replace(backward=scaled)
+    outcome = run_case(0, _probes_basis._round_trip_case(wrong, 3, dtype))
+    assert outcome.verdict is Verdict.BUG, (outcome.verdict.name, outcome.detail)
+    assert outcome.kind == "invariant:round-trip-identity"
 
 
 def _diagonal_round_trip(scale: float, backward: npt.NDArray[np.float64] | None = None) -> Any:
@@ -426,7 +463,7 @@ def test_round_trip_grade_switches_at_a_tolerance_of_exactly_one(
 
 
 def test_round_trip_outside_a_unit_tolerance_is_a_bug() -> None:
-    # tol = 8; BA = diag(1, 20), so max|BA - I| = 19 exceeds even a bound that verifies nothing.
+    # tol = 8; AB = diag(1, 20), so max|AB - I| = 19 exceeds even a bound that verifies nothing.
     scale = 2.0**50
     outcome = run_case(0, _diagonal_round_trip(scale, np.diag([1.0, 20.0 / scale])))
     assert outcome.verdict is Verdict.BUG, (outcome.verdict.name, outcome.detail)
@@ -435,7 +472,7 @@ def test_round_trip_outside_a_unit_tolerance_is_a_bug() -> None:
 
 def test_round_trip_outside_a_tolerance_past_cond_eps_one_is_a_bug() -> None:
     # cond * eps = 4 (tol = 128): even where the condition number alone leaves no correct digit,
-    # a result outside the bound, BA = diag(1, 1281), is a BUG.
+    # a result outside the bound, AB = diag(1, 1281), is a BUG.
     scale = 2.0**54
     outcome = run_case(0, _diagonal_round_trip(scale, np.diag([1.0, 1281.0 / scale])))
     assert outcome.verdict is Verdict.BUG, (outcome.verdict.name, outcome.detail)
