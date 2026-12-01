@@ -1535,9 +1535,11 @@
   `Bspline.evaluate` and `evaluate_derivatives`, collocation and `locate`; a point outside the band
   with `validate=False` takes the same span. The C++ blossom (`pantr::bspline::blossom`) of a
   parameter within the tolerance below a clamped start used the last span, giving the blossom of
-  the end of the curve, and one at or past the end beside an empty span used that span, returning
-  a control point; each now uses the nearest non-empty span, and a NaN parameter gives NaN.
-  Inherited from the previous release.
+  the end of the curve; one below a start beside an empty first span (an external knot before a
+  start repeated `degree + 1` times, `[-1, 0, 0, 0, 1, 1, 1]` at degree 2) did not use the first
+  non-empty span and returned a wrong value (issue #7); and one at or past the end beside an empty
+  span used that span, returning a control point. Each now uses the nearest non-empty span, and a
+  NaN parameter gives NaN. Inherited from the previous release.
 - **`quasi_interpolate_bspline` reproduces every spline of the space** (#9). Two families of spaces
   returned coefficients wrong by an error of order 1, mostly with no exception (some raised
   `IndexError`): a knot of multiplicity `degree + 1`, where a function bounded by the knot could be

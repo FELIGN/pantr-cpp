@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
+from collections.abc import Sequence
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -444,3 +447,123 @@ class TestBlossomAgainstThePolarForm:
             kv, degree, ctrl, np.array([0.5 * (lo_arg + hi_arg), *rest]), 1e-12
         )
         np.testing.assert_allclose(f_m, 0.5 * (f_a + f_b), rtol=0.0, atol=tol)
+
+
+def _bezier_polar_form(points: Sequence[Fraction], args: Sequence[Fraction]) -> Fraction:
+    """Get the polar form of a scalar Bezier piece on ``[0, 1]``, exactly.
+
+    De Casteljau's algorithm with one argument per level, ``b_i <- (1 - u) b_i + u b_{i+1}``: the
+    blossom of the Bezier form, not the de Boor recurrence over the B-spline's knots.
+    :func:`tests.oracles.knot_insertion_exact.blossom` cannot serve below the start beside an empty
+    span: it takes the piece of the span of the largest argument, which is the empty one there.
+
+    Args:
+        points (Sequence[Fraction]): The ``p + 1`` Bezier control points.
+        args (Sequence[Fraction]): The ``p`` arguments.
+
+    Returns:
+        Fraction: ``f[u_1, ..., u_p]``.
+    """
+    b = list(points)
+    for u in args:
+        b = [(1 - u) * lo + u * hi for lo, hi in itertools.pairwise(b)]
+    return b[0]
+
+
+class TestBlossomBelowAStartBesideAnEmptySpan:
+    """An external knot before a start repeated ``degree + 1`` times: span ``degree`` is empty.
+
+    Knots ``[-1, 0 x (p + 1), 1 x (p + 1)]``: the domain is ``[0, 1]`` and its first non-empty
+    span is ``degree + 1``. A parameter within the tolerance below the start belongs to that span;
+    the recurrence started from the empty span ``degree`` returned ``P_0``.
+
+    Oracle: on ``[0, 1)`` the spline is the Bezier piece of ``P_1 .. P_{p + 1}`` (``P_0``'s basis
+    function lives on ``[-1, 0]``), whose polar form :func:`_bezier_polar_form` evaluates in
+    fractions. Tolerance: ``8 degree u max|P|``, the bound
+    :class:`TestBlossomAgainstThePolarForm` asserts (``u = eps / 2`` of the storage type).
+    """
+
+    @staticmethod
+    def _case(degree: int, dtype: type) -> tuple[npt.NDArray[Any], npt.NDArray[Any], float]:
+        """The knots, the control points ``1 .. p + 2`` and the tolerance band ``8 eps``."""
+        knots: npt.NDArray[Any] = np.array(
+            [-1.0] + [0.0] * (degree + 1) + [1.0] * (degree + 1), dtype=dtype
+        )
+        ctrl: npt.NDArray[Any] = np.arange(1.0, degree + 3.0, dtype=dtype)[:, np.newaxis]
+        return knots, ctrl, 8.0 * float(np.finfo(dtype).eps)
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_within_the_band_below_the_start_equals_the_polar_form(
+        self, degree: int, dtype: type
+    ) -> None:
+        """The reproduction of #7's last comment, and the band's edge, against the exact value.
+
+        Diagonal arguments below, at and above the start and inside the domain, and one set of
+        distinct arguments all below the start.
+        """
+        knots, ctrl, band = self._case(degree, dtype)
+        blossom_fn = (
+            _testing.evaluate_blossom_1d_f32 if dtype == np.float32 else _evaluate_blossom_1d
+        )
+        piece = [Fraction(float(c)) for c in ctrl[1:, 0]]
+        bound = 8.0 * degree * float(np.finfo(dtype).eps) / 2 * float(np.max(np.abs(ctrl)))
+        cases = [[u] * degree for u in (-1e-17, -band / 2, -band, 0.0, 1e-17, 0.5)]
+        cases.append([-band * (i + 1) / degree for i in range(degree)])
+        # A wider band, chosen by the caller: the sum of the arguments is far above the bound, so
+        # the check sees the slope of the piece and not only which span the recurrence used.
+        wide = [-0.0625 * (i + 1) for i in range(degree)]
+        for args, tol in [*((c, band) for c in cases), (wide, 0.25)]:
+            stored: npt.NDArray[Any] = np.array(args, dtype=dtype)
+            got = float(blossom_fn(knots, degree, ctrl, stored, tol)[0])
+            want = _bezier_polar_form(piece, [Fraction(float(a)) for a in stored])
+            assert abs(bspline_exact.exact(got) - want) <= bound, (
+                f"args={stored.tolist()} got={got!r} want={float(want)!r}"
+            )
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_with_an_interior_knot_the_first_non_empty_span_is_used(
+        self, degree: int, dtype: type
+    ) -> None:
+        """With a knot at 0.5 the first non-empty span is not the last one, and pieces differ.
+
+        Knots ``[-1, 0 x (p + 1), 0.5, 1 x (p + 1)]`` and control points ``3, 1, 4, 1, 5, 9``
+        (the first ``p + 3``). Starting from the last span, the end of the curve, gives a value
+        of order 1 off, which the fixture without the interior knot cannot see. Oracle: the Bezier
+        points of the piece on ``[0, 0.5]``, by exact Boehm insertion of 0.5
+        (``knot_insertion_exact.insert_knots``), and their polar form at ``2 u``, all in fractions.
+        Same bound as above: every argument is in the band or inside that piece.
+        """
+        knots: npt.NDArray[Any] = np.array(
+            [-1.0] + [0.0] * (degree + 1) + [0.5] + [1.0] * (degree + 1), dtype=dtype
+        )
+        ctrl: npt.NDArray[Any] = np.array([3.0, 1.0, 4.0, 1.0, 5.0, 9.0][: degree + 3], dtype=dtype)
+        ctrl = ctrl[:, np.newaxis]
+        band = 8.0 * float(np.finfo(dtype).eps)
+        blossom_fn = (
+            _testing.evaluate_blossom_1d_f32 if dtype == np.float32 else _evaluate_blossom_1d
+        )
+        _, rows = knot_insertion_exact.insert_knots(knots, degree, ctrl, [0.5] * degree)
+        # Row 0's function lives on [-1, 0]; rows 1 .. p + 1 are the Bezier points on [0, 0.5].
+        assert len(rows) == 2 * degree + 3
+        piece = [row[0] for row in rows[1 : degree + 2]]
+        bound = 8.0 * degree * float(np.finfo(dtype).eps) / 2 * float(np.max(np.abs(ctrl)))
+        cases = [[u] * degree for u in (-1e-17, -band)]
+        cases.append([-band * (i + 1) / degree for i in range(degree)])
+        # Mixed: the smallest arguments below the start, the largest inside the first piece.
+        cases.append([-band] * (degree - 1) + [0.25])
+        for args in cases:
+            stored: npt.NDArray[Any] = np.array(args, dtype=dtype)
+            got = float(blossom_fn(knots, degree, ctrl, stored, band)[0])
+            want = _bezier_polar_form(piece, [2 * Fraction(float(a)) for a in stored])
+            assert abs(bspline_exact.exact(got) - want) <= bound, (
+                f"args={stored.tolist()} got={got!r} want={float(want)!r}"
+            )
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_outside_the_band_is_still_refused(self, degree: int) -> None:
+        """A parameter further below the start than the tolerance is refused, as before."""
+        knots, ctrl, band = self._case(degree, np.float64)
+        with pytest.raises(ValueError, match="outside domain"):
+            _evaluate_blossom_1d(knots, degree, ctrl, np.full(degree, -2.0 * band), band)
