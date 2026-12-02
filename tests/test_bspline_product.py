@@ -776,6 +776,60 @@ class TestPeriodicProduct:
         assert not h.space.spaces[0].periodic
         assert h.space.spaces[0].has_open_knots()
 
+    @pytest.mark.parametrize("rational", [False, True])
+    def test_degree_0_repeat_keeps_the_live_coefficient(self, rational: bool) -> None:
+        """Issue #82: a periodic degree-0 repeat does not halve the product after it.
+
+        ``f`` is periodic of degree 0 on ``[0, 0.5, 0.5, 1]``, its middle function of empty support
+        (coefficient 99, which does not enter ``f``): 2 on ``[0, 0.5)``, 3 on ``[0.5, 1)``. ``g``
+        is 5 then 7. The product is periodic, and its least-squares conversion from open form must
+        not be constrained by the dead function's coefficient. Oracle: the values worked by hand
+        (10 and 21), and the operands' own evaluations multiplied, at the file's tolerance. The
+        rational twin carries non-unit weights and checks the product's weight function, since a
+        weight halved with its numerator leaves the quotient unchanged. Both operand orders.
+        """
+        space_f = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 0.5, 1.0]), 0, True)])
+        space_g = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 1.0]), 0, True)])
+        if rational:
+            f = Bspline(space_f, np.array([[2.0, 1.0], [99.0, 1.5], [4.5, 1.5]]), is_rational=True)
+            g = Bspline(space_g, np.array([[5.0, 1.0], [14.0, 2.0]]), is_rational=True)
+        else:
+            f = Bspline(space_f, np.array([[2.0], [99.0], [3.0]]))
+            g = Bspline(space_g, np.array([[5.0], [7.0]]))
+
+        pts = eval_pts(0.0, 1.0, 201)[:-1]
+        for h in (f.multiply(g), g.multiply(f)):
+            assert h.space.spaces[0].periodic
+            np.testing.assert_allclose(
+                h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), atol=1e-11
+            )
+            if rational:
+                h_w = Bspline(h.space, h.control_points[..., -1:])
+                f_w = Bspline(f.space, f.control_points[..., -1:])
+                g_w = Bspline(g.space, g.control_points[..., -1:])
+                np.testing.assert_allclose(
+                    h_w.evaluate(pts), f_w.evaluate(pts) * g_w.evaluate(pts), atol=1e-11
+                )
+            else:
+                np.testing.assert_allclose(
+                    h.evaluate(np.array([0.25, 0.75])).ravel(), [10.0, 21.0], atol=1e-11
+                )
+
+    def test_degree_0_triple_knot_keeps_the_live_coefficient(self) -> None:
+        """Issue #82: two dead functions in a row do not divide the product after them.
+
+        As the double knot above, with ``f`` on ``[0, 0.5, 0.5, 0.5, 1]``: its two middle functions
+        have empty support (coefficients 99 and -4). Oracle: the values worked by hand, 10 and 21.
+        """
+        f_space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 0.5, 0.5, 1.0]), 0, True)])
+        g_space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 1.0]), 0, True)])
+        f = Bspline(f_space, np.array([[2.0], [99.0], [-4.0], [3.0]]))
+        g = Bspline(g_space, np.array([[5.0], [7.0]]))
+        for h in (f.multiply(g), g.multiply(f)):
+            np.testing.assert_allclose(
+                h.evaluate(np.array([0.25, 0.75])).ravel(), [10.0, 21.0], atol=1e-11
+            )
+
 
 # ---------------------------------------------------------------------------
 # Non-open product tests

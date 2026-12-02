@@ -1129,6 +1129,97 @@ TEST_CASE_TEMPLATE("product: a degree-0 repeat beside a projecting direction kee
   }
 }
 
+TEST_CASE_TEMPLATE("product: a periodic degree-0 repeat keeps the live coefficient after it", T,
+                   double, float) {
+  // Issue #82. f is periodic of degree 0 on [0, 0.5, 0.5, 1]: its middle function has the empty
+  // support [0.5, 0.5), so its coefficient (99, a product that read it would be off by order 1)
+  // does not enter f. g is periodic of degree 0 on [0, 0.5, 1]. Their product is periodic of
+  // degree 0 and keeps the function of empty support, and its conversion from open form fits the
+  // control points by least squares, which that function's coefficient (zero in the open product)
+  // must not constrain (it did: the live coefficient after the repeat came out as half the
+  // product). Oracle: the exact values of the operands, multiplied exactly, against the exact
+  // value of the product, homogeneous coordinate by homogeneous coordinate, at sample points on
+  // both sides of the repeat, under the file's bound for the converted route. The rational twin
+  // checks the weight function too. Both operand orders.
+  const Dir repeat{{0.0, 0.5, 0.5, 1.0}, 0, true};
+  const Dir simple{{0.0, 0.5, 1.0}, 0, true};
+  for (const bool rational : {false, true}) {
+    CAPTURE(rational);
+    const bs::Bspline<T> f = rational ? curve<T>(repeat, {2.0, 1.0, 99.0, 1.5, 4.5, 1.5}, true)
+                                      : curve<T>(repeat, {2.0, 99.0, 3.0}, false);
+    const bs::Bspline<T> g = rational ? curve<T>(simple, {5.0, 1.0, 14.0, 2.0}, true)
+                                      : curve<T>(simple, {5.0, 7.0}, false);
+    for (const bool swap : {false, true}) {
+      CAPTURE(swap);
+      const bs::Bspline<T> h = swap ? bs::multiply<T>(g, f) : bs::multiply<T>(f, g);
+      CHECK(dir_space<T>(h, 0).periodic());
+      expect_structure(interior_structure<T>(dir_space<T>(h, 0)), {{0.5, 2}}, 0.0);
+      expect_product_values<T>(swap ? g : f, swap ? f : g, h, Route::converted);
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("product: periodic degree-0 repeats of every count keep their values", T, double,
+                   float) {
+  // Issue #82, beyond the reproduction: a triple knot (two functions of empty support in a row),
+  // repeats in both operands at different breakpoints, and a periodic degree-0 repeat times a
+  // periodic operand of positive degree (whose product drops the extra copy and has no function
+  // of empty support). Oracle as in the reproduction's test, under the converted route's bound.
+  // Both operand orders, rational and not.
+  const Dir triple{{0.0, 0.5, 0.5, 0.5, 1.0}, 0, true};
+  const Dir double_quarter{{0.0, 0.25, 0.25, 0.5, 1.0}, 0, true};
+  const Dir simple{{0.0, 0.5, 1.0}, 0, true};
+  const Dir linear{periodic_seam_knots(1, 1, {0.25, 0.5, 0.75}), 1, true};
+  const std::array<std::pair<const Dir*, const Dir*>, 4> pairs = {
+      std::pair{&triple, &simple}, std::pair{&triple, &double_quarter},
+      std::pair{&double_quarter, &simple}, std::pair{&triple, &linear}};
+  for (const bool rational : {false, true}) {
+    CAPTURE(rational);
+    for (const auto& [a, b] : pairs) {
+      CAPTURE(a->knots);
+      CAPTURE(b->knots);
+      const bs::Bspline<T> f = make_spline<T>({*a}, 1, rational, 83U);
+      const bs::Bspline<T> g = make_spline<T>({*b}, 1, rational, 84U);
+      for (const bool swap : {false, true}) {
+        CAPTURE(swap);
+        const bs::Bspline<T> h = swap ? bs::multiply<T>(g, f) : bs::multiply<T>(f, g);
+        CHECK(dir_space<T>(h, 0).periodic());
+        expect_product_values<T>(swap ? g : f, swap ? f : g, h, Route::converted);
+      }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("product: a periodic degree-0 repeat in a surface keeps its values", T, double,
+                   float) {
+  // Issue #82 on the multi-direction path, which groups the open product knots at the operands'
+  // tolerance rather than the product space's own. The periodic degree-0 direction of the
+  // reproduction (a double knot in f) is paired with an open linear direction, placed first and
+  // then second. Oracle as in the reproduction's test, under the converted route's bound. Both
+  // operand orders, rational and not.
+  const Dir repeat{{0.0, 0.5, 0.5, 1.0}, 0, true};
+  const Dir simple{{0.0, 0.5, 1.0}, 0, true};
+  const Dir linear{{0.0, 0.0, 0.4, 1.0, 1.0}, 1};
+  for (const bool repeat_first : {true, false}) {
+    CAPTURE(repeat_first);
+    const std::vector<Dir> df =
+        repeat_first ? std::vector<Dir>{repeat, linear} : std::vector<Dir>{linear, repeat};
+    const std::vector<Dir> dg =
+        repeat_first ? std::vector<Dir>{simple, linear} : std::vector<Dir>{linear, simple};
+    for (const bool rational : {false, true}) {
+      CAPTURE(rational);
+      const bs::Bspline<T> f = make_spline<T>(df, 1, rational, 85U);
+      const bs::Bspline<T> g = make_spline<T>(dg, 1, rational, 86U);
+      for (const bool swap : {false, true}) {
+        CAPTURE(swap);
+        const bs::Bspline<T> h = swap ? bs::multiply<T>(g, f) : bs::multiply<T>(f, g);
+        CHECK(dir_space<T>(h, repeat_first ? 0 : 1).periodic());
+        expect_product_values<T>(swap ? g : f, swap ? f : g, h, Route::converted);
+      }
+    }
+  }
+}
+
 TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands' multiplicity", T,
                    double, float) {
   // Issue #77. Two operand knots within the tolerance become one breakpoint at their midpoint,
