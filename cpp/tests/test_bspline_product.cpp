@@ -1164,18 +1164,15 @@ TEST_CASE_TEMPLATE("product: a periodic degree-0 repeat keeps the live coefficie
 
 TEST_CASE_TEMPLATE("product: periodic degree-0 repeats of every count keep their values", T, double,
                    float) {
-  // Issue #82, beyond the reproduction: a triple knot (two functions of empty support in a row),
-  // repeats in both operands at different breakpoints, and a periodic degree-0 repeat times a
-  // periodic operand of positive degree (whose product drops the extra copy and has no function
-  // of empty support). Oracle as in the reproduction's test, under the converted route's bound.
-  // Both operand orders, rational and not.
+  // Issue #82, beyond the reproduction: a triple knot (two functions of empty support in a row)
+  // and repeats in both operands at different breakpoints. Oracle as in the reproduction's test,
+  // under the converted route's bound. Both operand orders, rational and not.
   const Dir triple{{0.0, 0.5, 0.5, 0.5, 1.0}, 0, true};
   const Dir double_quarter{{0.0, 0.25, 0.25, 0.5, 1.0}, 0, true};
   const Dir simple{{0.0, 0.5, 1.0}, 0, true};
-  const Dir linear{periodic_seam_knots(1, 1, {0.25, 0.5, 0.75}), 1, true};
-  const std::array<std::pair<const Dir*, const Dir*>, 4> pairs = {
+  const std::array<std::pair<const Dir*, const Dir*>, 3> pairs = {
       std::pair{&triple, &simple}, std::pair{&triple, &double_quarter},
-      std::pair{&double_quarter, &simple}, std::pair{&triple, &linear}};
+      std::pair{&double_quarter, &simple}};
   for (const bool rational : {false, true}) {
     CAPTURE(rational);
     for (const auto& [a, b] : pairs) {
@@ -1189,6 +1186,30 @@ TEST_CASE_TEMPLATE("product: periodic degree-0 repeats of every count keep their
         CHECK(dir_space<T>(h, 0).periodic());
         expect_product_values<T>(swap ? g : f, swap ? f : g, h, Route::converted);
       }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("product: a periodic degree-0 operand times a periodic linear one is refused", T,
+                   double, float) {
+  // A periodic degree-0 space is discontinuous (C^-1) at its seam, so its product with a periodic
+  // operand of positive degree is C^-1 there too: as a periodic space of degree 1 its seam would
+  // repeat 2 times, more than its degree, which a periodic space refuses at construction. The
+  // refusal comes from building the product's space; whether `multiply` should refuse first with
+  // its own message is issue #103. Both operand orders, rational and not.
+  const Dir triple{{0.0, 0.5, 0.5, 0.5, 1.0}, 0, true};
+  const Dir linear{periodic_seam_knots(1, 1, {0.25, 0.5, 0.75}), 1, true};
+  for (const bool rational : {false, true}) {
+    CAPTURE(rational);
+    const bs::Bspline<T> f = make_spline<T>({triple}, 1, rational, 83U);
+    const bs::Bspline<T> g = make_spline<T>({linear}, 1, rational, 84U);
+    for (const bool swap : {false, true}) {
+      CAPTURE(swap);
+      CHECK_THROWS_WITH_AS(
+          static_cast<void>(swap ? bs::multiply<T>(g, f) : bs::multiply<T>(f, g)),
+          doctest::Contains("a periodic space of degree 1 repeats its seam knot 0.0 2 times, more "
+                            "than degree = 1: the basis is discontinuous (C^-1) at the seam"),
+          pantr::value_error);
     }
   }
 }
