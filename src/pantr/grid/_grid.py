@@ -598,14 +598,14 @@ class Grid(abc.ABC):
         raise NotImplementedError(f"{type(self).__name__} does not define _state().")
 
     @classmethod
-    def _from_state(cls, state: tuple[Any, ...]) -> Grid:
+    def _from_state(cls, state: tuple[Any, ...]) -> Self:
         """Rebuild a grid from :meth:`_state` (tags not restored).
 
         Args:
             state (tuple[Any, ...]): The result of :meth:`_state`.
 
         Returns:
-            Grid: The rebuilt grid.
+            Self: The rebuilt grid.
 
         Raises:
             NotImplementedError: Always; each concrete grid defines it.
@@ -641,16 +641,16 @@ class Grid(abc.ABC):
         self._cell_tags = slots.get("_cell_tags")
         self._facet_tags = slots.get("_facet_tags")
 
-    def _clone(self) -> Grid:
+    def _clone(self) -> Self:
         """Return a new wrapper of the same grid value (tags not carried over).
 
         Returns:
-            Grid: A grid equal to this one, sharing its immutable compiled value
+            Self: A grid equal to this one, sharing its immutable compiled value
             where the concrete grid can.
         """
         return type(self)._from_state(self._state())
 
-    def __copy__(self) -> Grid:
+    def __copy__(self) -> Self:
         """Copy the grid: a new wrapper of the same value, with copies of its tag registries.
 
         The grid is immutable except through its own structural methods (which
@@ -660,21 +660,21 @@ class Grid(abc.ABC):
         a tag on one grid does not affect the other.
 
         Returns:
-            Grid: The copy.
+            Self: The copy.
         """
         new = self._clone()
         new._cell_tags = None if self._cell_tags is None else self._cell_tags._copy()
         new._facet_tags = None if self._facet_tags is None else self._facet_tags._copy()
         return new
 
-    def __deepcopy__(self, memo: dict[int, Any]) -> Grid:
+    def __deepcopy__(self, memo: dict[int, Any]) -> Self:
         """Deep-copy the grid; identical to :meth:`__copy__`, as the value is immutable.
 
         Args:
             memo (dict[int, Any]): The copy memo (unused).
 
         Returns:
-            Grid: The copy.
+            Self: The copy.
         """
         return self.__copy__()
 

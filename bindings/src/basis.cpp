@@ -5,6 +5,7 @@
 #include "pantr/basis/bernstein.hpp"
 #include "pantr/basis/lagrange_variant.hpp"
 #include "pantr/basis/tabulate.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/quad/points_lattice.hpp"
 
 #include <nanobind/nanobind.h>
@@ -36,7 +37,7 @@ template <class T>
 nb::object tabulate_1d(int family, long long degree_in, int variant, const In1D<T>& pts,
                        std::optional<Out2D<T>> out) {
   const int degree = saturate_degree(degree_in);
-  basis::detail::check_degree(degree);  // before the work estimate, which assumes it
+  pantr::detail::check_degree(degree);  // before the work estimate, which assumes it
   const basis::Family fam = basis::to_family(family);
   const basis::LagrangeVariant var = basis::to_lagrange_variant(variant);
   const std::span<const T> p(pts.data(), pts.shape(0));
@@ -48,7 +49,7 @@ nb::object tabulate_1d(int family, long long degree_in, int variant, const In1D<
     }
     return nb::none();
   }
-  basis::detail::check_degree(degree);
+  pantr::detail::check_degree(degree);
   NdArray<T> result({p.size(), static_cast<std::size_t>(degree) + 1}, for_overwrite);
   {
     const ReleaseIfParallel gil(p.size(), basis::ops_per_point(fam, degree));
@@ -61,7 +62,7 @@ std::size_t total_functions(const std::vector<int>& degrees) {
   std::vector<std::size_t> counts;
   counts.reserve(degrees.size());
   for (const int d : degrees) {
-    basis::detail::check_degree(d);
+    pantr::detail::check_degree(d);
     counts.push_back(static_cast<std::size_t>(d) + 1);
   }
   return checked_product(counts);

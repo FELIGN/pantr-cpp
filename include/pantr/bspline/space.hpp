@@ -5,6 +5,7 @@
 #include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
@@ -168,8 +169,8 @@ class BsplineSpace {
                       mdview<std::int64_t, 2> first) const {
     check_columns(pts.extent(1));
     const std::size_t n = pts.extent(0);
-    basis::detail::check_out<T, 2>(out, {n, num_local_functions()});
-    basis::detail::check_out<std::int64_t, 2>(first, {n, dim()});
+    pantr::detail::check_out<T, 2>(out, {n, num_local_functions()});
+    pantr::detail::check_out<std::int64_t, 2>(first, {n, dim()});
     std::vector<std::vector<P>> coords(dim(), std::vector<P>(n));
     for (std::size_t d = 0; d < dim(); ++d) {
       for (std::size_t i = 0; i < n; ++i) {
@@ -243,8 +244,8 @@ class BsplineSpace {
                                              "pts.pts_per_dir[" + std::to_string(d) + "]");
     }
     const std::size_t n = lattice.num_points();
-    basis::detail::check_out<L, 2>(out, {n, num_local_functions()});
-    basis::detail::check_out<std::int64_t, 2>(first, {n, dim()});
+    pantr::detail::check_out<L, 2>(out, {n, num_local_functions()});
+    pantr::detail::check_out<std::int64_t, 2>(first, {n, dim()});
     std::vector<NdArray<L>> values;
     std::vector<NdArray<std::int64_t>> firsts;
     std::vector<std::size_t> counts;

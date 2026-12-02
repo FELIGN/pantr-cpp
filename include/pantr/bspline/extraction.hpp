@@ -13,13 +13,13 @@
 /// knots, degree and tolerance are already validated and whose knot classes are already known.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/basis/lagrange_variant.hpp"
 #include "pantr/bspline/detail/mode_product.hpp"
 #include "pantr/bspline/knots.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/change_basis.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
@@ -256,7 +256,7 @@ template <StorageFloat T>
 void bezier_extraction_operators(std::span<const T> knots, int degree, double tol,
                                  mdview<T, 3> out) {
   const KnotClasses<T> cls = detail::classify_for_extraction<T>(knots, degree, tol);
-  basis::detail::check_out<T, 3>(out,
+  pantr::detail::check_out<T, 3>(out,
                                  detail::extraction_extents(cls.multiplicities.size() - 1, degree));
   detail::bezier_extraction_core<T>(knots, degree, tol, cls.multiplicities, out.data_handle());
 }
@@ -285,7 +285,7 @@ template <StorageFloat T>
 ///     value_error: `out` has other extents.
 template <StorageFloat T>
 void bezier_extraction_operators(const BsplineSpace1D<T>& space, mdview<T, 3> out) {
-  basis::detail::check_out<T, 3>(
+  pantr::detail::check_out<T, 3>(
       out,
       detail::extraction_extents(static_cast<std::size_t>(space.num_intervals()), space.degree()));
   detail::bezier_extraction_core<T>(space.knots(), space.degree(), space.tolerance(),
@@ -328,7 +328,7 @@ template <StorageFloat T>
 void lagrange_extraction_operators(std::span<const T> knots, int degree, double tol,
                                    basis::LagrangeVariant variant, mdview<T, 3> out) {
   const KnotClasses<T> cls = detail::classify_for_extraction<T>(knots, degree, tol);
-  basis::detail::check_out<T, 3>(out,
+  pantr::detail::check_out<T, 3>(out,
                                  detail::extraction_extents(cls.multiplicities.size() - 1, degree));
   const auto matrix =
       change_basis::cached<T>(change_basis::Kind::lagrange_to_bernstein, degree, variant);
@@ -345,7 +345,7 @@ void lagrange_extraction_operators(std::span<const T> knots, int degree, double 
 template <StorageFloat T>
 void lagrange_extraction_operators(const BsplineSpace1D<T>& space, basis::LagrangeVariant variant,
                                    mdview<T, 3> out) {
-  basis::detail::check_out<T, 3>(
+  pantr::detail::check_out<T, 3>(
       out,
       detail::extraction_extents(static_cast<std::size_t>(space.num_intervals()), space.degree()));
   const auto matrix =
@@ -371,7 +371,7 @@ void cardinal_extraction_operators(std::span<const T> knots, int degree, double 
                                    mdview<T, 3> out) {
   const KnotClasses<T> cls = detail::classify_for_extraction<T>(knots, degree, tol);
   const std::size_t n_elems = cls.multiplicities.size() - 1;
-  basis::detail::check_out<T, 3>(out, detail::extraction_extents(n_elems, degree));
+  pantr::detail::check_out<T, 3>(out, detail::extraction_extents(n_elems, degree));
   const auto matrix = change_basis::cached<T>(change_basis::Kind::cardinal_to_bernstein, degree,
                                               basis::LagrangeVariant::equispaces);
   detail::bezier_extraction_core<T>(knots, degree, tol, cls.multiplicities, out.data_handle());
@@ -395,7 +395,7 @@ void cardinal_extraction_operators(std::span<const T> knots, int degree, double 
 template <StorageFloat T>
 void cardinal_extraction_operators(const BsplineSpace1D<T>& space, mdview<T, 3> out) {
   const auto n_elems = static_cast<std::size_t>(space.num_intervals());
-  basis::detail::check_out<T, 3>(out, detail::extraction_extents(n_elems, space.degree()));
+  pantr::detail::check_out<T, 3>(out, detail::extraction_extents(n_elems, space.degree()));
   const auto matrix = change_basis::cached<T>(change_basis::Kind::cardinal_to_bernstein,
                                               space.degree(), basis::LagrangeVariant::equispaces);
   // The space's own classes, as the Bézier overload reads them, and its own cardinal flags.

@@ -5,6 +5,7 @@
 #include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/basis/lagrange_variant.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/ndarray.hpp"
@@ -153,8 +154,8 @@ void tabulate_lagrange_1d_kernel(int degree, LagrangeVariant variant, std::span<
 template <StorageFloat T>
 void tabulate_lagrange_1d(int degree, LagrangeVariant variant, std::span<const T> pts,
                           mdview<T, 2> out) {
-  detail::check_degree(degree);
-  detail::check_out<T, 2>(out, {pts.size(), static_cast<std::size_t>(degree) + 1});
+  pantr::detail::check_degree(degree);
+  pantr::detail::check_out<T, 2>(out, {pts.size(), static_cast<std::size_t>(degree) + 1});
   detail::tabulate_lagrange_1d_kernel<T>(degree, variant, pts, out);
 }
 
@@ -168,7 +169,7 @@ void tabulate_lagrange_1d(int degree, LagrangeVariant variant, std::span<const T
 template <StorageFloat T>
 [[nodiscard]] NdArray<T> tabulate_lagrange_1d(int degree, LagrangeVariant variant,
                                               std::span<const T> pts) {
-  detail::check_degree(degree);
+  pantr::detail::check_degree(degree);
   NdArray<T> out({pts.size(), static_cast<std::size_t>(degree) + 1}, for_overwrite);
   detail::tabulate_lagrange_1d_kernel<T>(degree, variant, pts, out.template view<2>());
   return out;

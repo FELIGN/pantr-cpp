@@ -9,7 +9,9 @@
 #include "pantr/config.hpp"
 #include "pantr/version.hpp"
 
+#include "pantr/core/bernstein_kernels.hpp"
 #include "pantr/core/binomial.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/exact_rational.hpp"
 #include "pantr/core/format.hpp"

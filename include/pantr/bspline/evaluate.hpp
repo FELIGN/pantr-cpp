@@ -24,12 +24,12 @@
 ///    Bernstein recurrence there. Derivatives take the tabulated scheme.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/bspline/bspline.hpp"
 #include "pantr/bspline/detail/basis_kernels.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/binomial.hpp"
+#include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
@@ -1029,7 +1029,7 @@ struct [[nodiscard]] DerivativeValues {
 template <StorageFloat T, StorageFloat P>
 void evaluate(const Bspline<T>& b, mdview<const P, 2> pts, mdview<T, 2> out) {
   detail::check_columns(b.dim(), pts.extent(1));
-  basis::detail::check_out<T, 2>(out, {pts.extent(0), b.cp_size()});
+  pantr::detail::check_out<T, 2>(out, {pts.extent(0), b.cp_size()});
   detail::evaluate_into<T, P>(b, detail::make_point_set<P>(pts), out.data_handle());
 }
 
@@ -1082,7 +1082,7 @@ template <StorageFloat T, StorageFloat P>
 template <StorageFloat T, StorageFloat P>
 void evaluate(const Bspline<T>& b, const quad::PointsLattice<P>& lattice, mdview<T, 2> out) {
   detail::check_lattice_dim(b.dim(), lattice.dim());
-  basis::detail::check_out<T, 2>(out, {lattice.num_points(), b.cp_size()});
+  pantr::detail::check_out<T, 2>(out, {lattice.num_points(), b.cp_size()});
   detail::evaluate_into<T, P>(b, detail::make_point_set<P>(lattice), out.data_handle());
 }
 
@@ -1159,7 +1159,7 @@ template <StorageFloat T, StorageFloat P>
                                         std::span<const int> orders, mdview<T, 2> out) {
   detail::check_orders(b.dim(), orders);
   detail::check_columns(b.dim(), pts.extent(1));
-  basis::detail::check_out<T, 2>(out, {pts.extent(0), b.rank()});
+  pantr::detail::check_out<T, 2>(out, {pts.extent(0), b.rank()});
   return detail::derivatives_into<T, P>(b, detail::make_point_set<P>(pts), orders,
                                         out.data_handle());
 }
@@ -1221,7 +1221,7 @@ template <StorageFloat T, StorageFloat P>
                                         std::span<const int> orders, mdview<T, 2> out) {
   detail::check_orders(b.dim(), orders);
   detail::check_lattice_dim(b.dim(), lattice.dim());
-  basis::detail::check_out<T, 2>(out, {lattice.num_points(), b.rank()});
+  pantr::detail::check_out<T, 2>(out, {lattice.num_points(), b.rank()});
   return detail::derivatives_into<T, P>(b, detail::make_point_set<P>(lattice), orders,
                                         out.data_handle());
 }

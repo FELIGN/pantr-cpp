@@ -97,16 +97,6 @@ void register_partition_graph(nb::module_& m) {
   def_space_graph<double>(m);
   def_space_graph<float>(m);
   m.def(
-      "coupling_graph_from_incidence",
-      [](std::int64_t n_cells, std::int64_t n_dofs, const I64Vec& cell_ptr, const I64Vec& dofs,
-         const std::optional<F64Vec>& cell_weights) {
-        return graph_views(partition::coupling_graph_from_incidence(
-            n_cells, n_dofs, span_of(cell_ptr), span_of(dofs), optional_span(cell_weights)));
-      },
-      nb::arg("n_cells"), nb::arg("n_dofs"), nb::arg("cell_ptr"), nb::arg("dofs"),
-      nb::arg("cell_weights").none(),
-      "The coupling graph of a cell -> DOF incidence in CSR form, as coupling_graph returns it.");
-  m.def(
       "partition_graph_spectral",
       [](std::int64_t num_vertices, const I64Vec& xadj, const I64Vec& adjncy,
          const I64Vec& edge_weights, const F64Vec& vertex_weights, std::int64_t n_parts,

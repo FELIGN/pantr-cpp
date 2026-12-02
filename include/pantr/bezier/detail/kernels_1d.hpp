@@ -11,8 +11,8 @@
 /// None of these kernels validates anything.
 #pragma once
 
-#include "pantr/basis/bernstein.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/bernstein_kernels.hpp"
 #include "pantr/core/binomial.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/scalar.hpp"
@@ -80,7 +80,7 @@ void evaluate_1d_kernel(mdview<const T, 2> ctrl, std::span<const T> pts, mdview<
           } else if (u > mirror_threshold) {
             const double one_minus_u = 1.0 - u;
             // b = B_{0,p}(1 - u) = u^p = B_{p,p}(u): pairs with ctrl(p).
-            double b = basis::detail::int_power(u, static_cast<int>(p));
+            double b = pantr::detail::int_power(u, static_cast<int>(p));
             for (std::size_t r = 0; r < rank; ++r) {
               out(j, r) = static_cast<T>(b * static_cast<double>(ctrl(p, r)));
             }
@@ -97,7 +97,7 @@ void evaluate_1d_kernel(mdview<const T, 2> ctrl, std::span<const T> pts, mdview<
             }
           } else {
             const double one_minus_u = 1.0 - u;
-            double b = basis::detail::int_power(one_minus_u, static_cast<int>(p));  // B_{0,p}
+            double b = pantr::detail::int_power(one_minus_u, static_cast<int>(p));  // B_{0,p}
             for (std::size_t r = 0; r < rank; ++r) {
               out(j, r) = static_cast<T>(b * static_cast<double>(ctrl(0, r)));
             }
@@ -143,9 +143,9 @@ void evaluate_derivatives_1d_kernel(mdview<const T, 2> ctrl, std::span<const T> 
   const std::size_t rank = ctrl.extent(1);
   const int degree = static_cast<int>(ord) - 1;
   const auto nd1 = static_cast<std::size_t>(n_deriv) + 1;
-  // The table costs `(p + 1)^2 (n_deriv + 2)` (basis::detail::bernstein_derivatives_ops_per_point),
+  // The table costs `(p + 1)^2 (n_deriv + 2)` (pantr::detail::bernstein_derivatives_ops_per_point),
   // and the contraction one multiply-add per table entry and column.
-  const double ops = basis::detail::bernstein_derivatives_ops_per_point(degree, n_deriv) +
+  const double ops = pantr::detail::bernstein_derivatives_ops_per_point(degree, n_deriv) +
                      2.0 * static_cast<double>(nd1 * ord * rank);
   parallel::parallel_for(pts.size(), parallel::WorkEstimate{ops},
                          [&](std::size_t begin, std::size_t end) {
@@ -153,7 +153,7 @@ void evaluate_derivatives_1d_kernel(mdview<const T, 2> ctrl, std::span<const T> 
                            std::vector<T> ndu(ord * ord);
                            std::vector<T> a(2 * nd1);
                            for (std::size_t j = begin; j < end; ++j) {
-                             basis::detail::bernstein_derivatives_point<T>(
+                             pantr::detail::bernstein_derivatives_point<T>(
                                  degree, pts[j], n_deriv, table.data(), ndu.data(), a.data());
                              for (std::size_t r = 0; r < rank; ++r) {
                                T acc = static_cast<T>(0);
