@@ -2820,25 +2820,21 @@ TEST_CASE_TEMPLATE("QuasiInterpolation: periodic spaces are reproduced", T, floa
     }
     check_qi_reproduces<T>({Dir{knots, 4, true}}, 1, 125);
   }
-  SUBCASE("discontinuous (C-1) periodic spaces, degrees 1 to 3") {
-    // Every knot repeated degree + 1 times: each function lives on one interval, and the abscissa
-    // of the one ending at the domain's end wraps to the domain's start.
-    for (const int p : {1, 2, 3}) {
-      for (const int n : {2, 3, 7, 11}) {
-        INFO("degree " << p << ", " << n << " intervals");
-        check_qi_reproduces<T>(
-            {Dir{bs::uniform_periodic_knots<double>(n, p, -1, 0.0, 1.0), p, true}}, 1,
-            static_cast<unsigned>(300 + 20 * p + n));
-      }
-    }
-    // Cubic, 3 intervals, on [0.7, 1.7] and [0.9, 1.9]: the abscissa of function 0, the mean of
+  SUBCASE("discontinuous (C-1) interior knots of a periodic space, and a C0 seam") {
+    // A periodic space holds its seam at most `degree` times, but an interior knot `degree + 1`
+    // times: there a function lives on one side of the knot only.
+    // Quadratic, the cycle 0, 0.3 (thrice), 0.7 on [0, 1].
+    const std::vector<double> quadratic = {-0.7, -0.3, 0.0, 0.3, 0.3, 0.3, 0.7, 1.0, 1.3, 1.3};
+    check_qi_reproduces<T>({Dir{quadratic, 2, true}}, 1, 301);
+    // Cubic, 3 intervals, C0, on [0.7, 1.7] and [0.9, 1.9]: the abscissa of function 0, the mean of
     // three copies of the start, rounds below it (0.7 in `double`, 0.9 in `float`) and wraps to the
-    // last interval, so only the cyclic right neighbour holds the function. Bug caught: the right
-    // neighbour not wrapped past the last interval (a refusal of a valid space).
+    // last interval, which holds the function, since at C0 it straddles the seam. With the seam
+    // repeated `degree + 1` times, which a periodic space no longer holds, only the cyclic right
+    // neighbour held it; this case does not reach that search.
     for (const double start : {0.7, 0.9}) {
       INFO("cubic on [" << start << ", " << start + 1.0 << "]");
       check_qi_reproduces<T>(
-          {Dir{bs::uniform_periodic_knots<double>(3, 3, -1, start, start + 1.0), 3, true}}, 1, 127);
+          {Dir{bs::uniform_periodic_knots<double>(3, 3, 0, start, start + 1.0), 3, true}}, 1, 127);
     }
   }
   SUBCASE("quadratic whose knots past the domain are not the images of its own") {

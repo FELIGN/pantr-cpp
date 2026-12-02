@@ -668,6 +668,11 @@ class Bspline:
                 is periodic with a seam that is not C^1 (seam multiplicity at least
                 the degree). The derivative is discontinuous at the seam, so it has
                 no periodic form.
+            ValueError: If the B-spline is not rational, ``keep_degree=False``, and the
+                differentiated direction is periodic of degree 2 or more with a C^0
+                seam (seam multiplicity equal to the degree): the derivative's seam is
+                discontinuous, which no periodic space of positive degree holds, and
+                its space refuses it (see :class:`BsplineSpace1D`).
 
         Example:
             >>> import numpy as np
@@ -721,12 +726,22 @@ class Bspline:
                 at each end. Elevation is Piegl and Tiller A5.9, which assumes those
                 runs: without the closing one its segment walk reads past the
                 control points, and without the opening one it returns a different
-                function. A periodic direction is converted to its open form first
-                and is unaffected, unless the conversion refuses it (see
-                :meth:`to_open_bspline`).
+                function. A periodic direction is converted to its open form first,
+                which refuses what :meth:`to_open_bspline` refuses, and is not held
+                to clamped runs.
+            ValueError: If a direction to be elevated is periodic of degree 0. Its
+                elevated form repeats the seam ``increment + 1`` times, above the new
+                degree, a discontinuous seam that no periodic space holds, so closing
+                it again refuses it; elevate :meth:`to_open_bspline` instead.
             ValueError: If a knot of a direction to be elevated repeats more than
                 ``degree + 1`` times (a space of degree 0 accepts one; A5.9 cannot
                 walk it).
+            ValueError: If a periodic direction to be elevated has a knot vector that is
+                not periodic (its seam repeated a different number of times at the
+                two ends, or knots past the domain that are not the images of its
+                own) and its result, closed again as :meth:`to_periodic` closes it,
+                does not match at the seam ("Function values do not match at the
+                domain endpoints").
 
         References:
             Degree elevation of spline curves :cite:p:`piegl1997nurbs`.
@@ -797,6 +812,18 @@ class Bspline:
                 control weight to zero or below.
             ValueError: If a direction to be reduced is not periodic and its knot
                 vector is not clamped.
+            ValueError: As :meth:`to_open_bspline`, for a periodic direction to be
+                reduced, which is converted to open form first.
+            ValueError: If a direction to be reduced is periodic and the reduction
+                reaches degree 0, where a periodic knot vector has no ghost knots and
+                the periodic form is the open one; reduce :meth:`to_open_bspline`
+                instead.
+            ValueError: If a periodic direction to be reduced has a knot vector that is
+                not periodic (its seam repeated a different number of times at the
+                two ends, or knots past the domain that are not the images of its
+                own) and its result, closed again as :meth:`to_periodic` closes it,
+                does not match at the seam ("Function values do not match at the
+                domain endpoints").
         """
         if isinstance(degree_decrements, int):
             decrements = (degree_decrements,) * self.dim
@@ -846,7 +873,23 @@ class Bspline:
             ValueError: If the sequence length does not match ``dim`` (multi-dim case).
             ValueError: If all directions have empty or ``None`` knot arrays.
             ValueError: If any knot lies outside its direction's domain.
-            ValueError: If any insertion would exceed maximum multiplicity.
+            ValueError: If any insertion would exceed maximum multiplicity. Inserting
+                a knot at a domain end (the seam) of a periodic direction of positive
+                degree always exceeds it, whatever the seam's multiplicity: the
+                direction is refined in its open form, which holds ``degree + 1``
+                copies of each end.
+            ValueError: As :meth:`to_open_bspline`, for a periodic direction with knots
+                to insert, which is converted to open form first.
+            ValueError: If a direction with knots to insert is periodic of degree 0,
+                where a periodic knot vector has no ghost knots, so the refined
+                direction cannot be closed again; insert into
+                :meth:`to_open_bspline` instead.
+            ValueError: If a periodic direction to be refined has a knot vector that is
+                not periodic (its seam repeated a different number of times at the
+                two ends, or knots past the domain that are not the images of its
+                own) and its result, closed again as :meth:`to_periodic` closes it,
+                does not match at the seam ("Function values do not match at the
+                domain endpoints").
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.
@@ -1308,6 +1351,10 @@ class Bspline:
                 the knot insertion that brings an operand to Bezier form
                 ("Inserting these knots would exceed the maximum multiplicity",
                 the operand's ``degree + 1``).
+            ValueError: If a direction is periodic in both operands, of degree 0 in
+                one and positive in the other: the product's seam is discontinuous,
+                which no periodic space of positive degree holds, and its space
+                refuses it (see :class:`BsplineSpace1D`).
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
 

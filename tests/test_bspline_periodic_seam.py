@@ -121,13 +121,12 @@ def _check_open_piece(f: Bspline, piece: Bspline, lo: float, hi: float) -> None:
     np.testing.assert_allclose(got, _reference(f, pts), atol=_ATOL, rtol=0.0)
 
 
-# Each case: the cycle, the degree, and the copies of the seam in the cycle. With ``p + 1`` copies
-# (``p1-double``) nothing is inserted and only the ghost knots are trimmed.
+# Each case: the cycle, the degree, and the copies of the seam in the cycle, at most ``p``: a seam
+# of ``p + 1`` copies is refused at construction (``TestSeamAboveDegree``).
 _SEAM_CASES = [
     pytest.param([0.0, 0.0, 0.25, 0.5, 0.75], 2, 2, id="p2-double"),
     pytest.param([0.0, 0.0, 0.25, 0.5, 0.75], 3, 2, id="p3-double"),
     pytest.param([0.0, 0.0, 0.0, 0.25, 0.5, 0.75], 3, 3, id="p3-triple"),
-    pytest.param([0.0, 0.0, 0.25, 0.5, 0.75], 1, 2, id="p1-double"),
 ]
 
 
@@ -168,8 +167,7 @@ class TestRepeatedSeamKnot:
         _check_open_piece(f, left, 0.0, 0.5)
         _check_open_piece(f, right, 0.5, 1.0)
 
-    # ``p1-double`` is left out: converting back refuses a seam with ``degree + 1`` copies.
-    @pytest.mark.parametrize(("cycle", "degree", "copies"), _SEAM_CASES[:3])
+    @pytest.mark.parametrize(("cycle", "degree", "copies"), _SEAM_CASES)
     def test_callers_that_open_the_direction(
         self, cycle: list[float], degree: int, copies: int
     ) -> None:
@@ -231,6 +229,130 @@ class TestDegreeZeroRepeat:
             f.elevate_degree(1)
 
 
+class TestSeamAboveDegree:
+    """Issue #95: a periodic space of degree >= 1 holds its seam knot at most ``degree`` times.
+
+    A seam of ``degree + 1`` copies is discontinuous (C^-1), which no periodic form represents:
+    every operation that re-closes the periodic knot vector refused such a space after the
+    constructor had accepted it. The constructor refuses it now, and so does the uniform periodic
+    knot factory at ``continuity=-1``. Degree 0, where a space does not limit a repeat, is not
+    concerned.
+    """
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_a_seam_of_degree_plus_one_copies_is_refused_at_construction(self, degree: int) -> None:
+        """The reproduction's space, ``[0] * (p + 1) + [0.5]`` per period, is refused."""
+        knots = _periodic_knots([0.0] * (degree + 1) + [0.5], degree)
+        prefix = (
+            f"a periodic space of degree {degree} repeats its seam knot 0.0 {degree + 1} times,"
+            f" more than degree = {degree}"
+        )
+        with pytest.raises(ValueError, match=re.escape(prefix)) as info:
+            BsplineSpace1D(knots, degree, True, False)
+        assert "to_open_bspline" in str(info.value)
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_the_last_domain_knot_is_the_seam_too(self, degree: int) -> None:
+        """A vector whose first domain knot holds ``p`` copies and its last ``p + 1`` is refused."""
+        knots = _periodic_knots([0.0] * degree + [0.5], degree)
+        end = len(knots) - degree - 1
+        assert knots[end] == 1.0
+        knots = np.insert(knots, end, 1.0)
+        prefix = f"repeats its seam knot 1.0 {degree + 1} times, more than degree = {degree}"
+        with pytest.raises(ValueError, match=re.escape(prefix)):
+            BsplineSpace1D(knots, degree, True, False)
+
+    def test_copies_within_the_tolerance_count_as_one_seam_knot(self) -> None:
+        """Unsnapped copies of the seam within the tolerance are counted as one knot class."""
+        knots = np.array([-0.5, 0.0, 1e-15, 0.5, 1.0, 1.0 + 1e-15, 1.5])
+        with pytest.raises(ValueError, match=re.escape("repeats its seam knot 0.0 2 times")):
+            BsplineSpace1D(knots, 1, True, False)
+
+    def test_a_stored_state_is_refused_too(self) -> None:
+        """A pickled state of such a space no longer loads: ``_from_state`` is held to it too."""
+        knots = _periodic_knots([0.0, 0.0, 0.5], 1)
+        with pytest.raises(ValueError, match=re.escape("repeats its seam knot 0.0 2 times")):
+            BsplineSpace1D._from_state(knots, 1, True, 1e-15)
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_a_seam_of_degree_copies_constructs(self, degree: int) -> None:
+        """Control: the same period with ``p`` copies of the seam is a periodic space."""
+        space = BsplineSpace1D(_periodic_knots([0.0] * degree + [0.5], degree), degree, True)
+        assert space.periodic
+        assert space.num_basis == degree + 1
+
+    def test_degree_zero_is_not_limited(self) -> None:
+        """Control: at degree 0 a seam of one copy is above the degree and still constructs."""
+        space = BsplineSpace1D(_periodic_knots([0.0, 0.5], 0), 0, True)
+        assert space.periodic
+        assert space.num_basis == 2
+
+    def test_the_boundary_refusal_above_degree_zero_does_not_mention_degree_zero(self) -> None:
+        """Elevating a degree-0 periodic spline asks degree 1 for a seam of 2 copies.
+
+        The re-closing refuses it at degree 1, so its message must not explain degree 0.
+        """
+        f = _periodic([0.0, 0.25, 0.5, 0.75], 0, snap=True)
+        with pytest.raises(
+            ValueError, match=re.escape("boundary multiplicity in [1, degree] = [1, 1], got 2.")
+        ) as info:
+            f.elevate_degree(1)
+        assert "At degree 0" not in str(info.value)
+        assert "to_open_bspline" in str(info.value)
+
+    def test_the_boundary_refusal_at_degree_zero_keeps_its_explanation(self) -> None:
+        """Control: reducing a degree-1 periodic spline to degree 0 still explains degree 0."""
+        f = _periodic([0.0, 0.25, 0.5, 0.75], 1, snap=True)
+        with pytest.raises(
+            ValueError, match=re.escape("boundary multiplicity in [1, degree] = [1, 0], got 1.")
+        ) as info:
+            f.reduce_degree(1)
+        assert "At degree 0 that range is empty" in str(info.value)
+
+    @pytest.mark.parametrize(
+        ("degree", "seam_copies"), [(p, m) for p in (1, 2, 3) for m in range(1, p + 1)]
+    )
+    @pytest.mark.parametrize("end", [0.0, 1.0])
+    def test_a_knot_at_the_seam_exceeds_the_multiplicity_of_the_open_form(
+        self, degree: int, seam_copies: int, end: float
+    ) -> None:
+        """Inserting at a domain end refuses at any seam multiplicity, as ``insert_knots`` says.
+
+        The direction is refined in its open form, which holds ``degree + 1`` copies of each end,
+        so one more is ``degree + 2`` whatever the periodic seam held.
+        """
+        f = _periodic([0.0] * seam_copies + [0.25, 0.5, 0.75], degree, snap=True)
+        message = (
+            f"exceed the maximum multiplicity of {degree + 1}. "
+            f"Maximum multiplicity found: {degree + 2}."
+        )
+        with pytest.raises(ValueError, match=re.escape(message)):
+            f.insert_knots([end])
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(lambda f: f.elevate_degree(1), id="elevate_degree"),
+            pytest.param(lambda f: f.reduce_degree(1), id="reduce_degree"),
+            pytest.param(lambda f: f.insert_knots([0.45]), id="insert_knots"),
+        ],
+    )
+    def test_a_seam_repeated_unequally_at_the_two_ends_does_not_close(
+        self, call: Callable[[Bspline], object]
+    ) -> None:
+        """A seam once at the start and twice at the end, each within the degree, constructs.
+
+        The vector is not periodic, so the result of each re-closing operation does not match at
+        the seam, as their ``Raises`` sections say.
+        """
+        space = BsplineSpace1D(
+            np.array([-0.2, -0.1, 0.0, 0.3, 0.6, 1.0, 1.0, 1.1, 1.2]), 2, periodic=True
+        )
+        f = Bspline(BsplineSpace([space]), np.arange(1.0, space.num_basis + 1.0).reshape(-1, 1))
+        with pytest.raises(ValueError, match="Function values do not match at the domain"):
+            call(f)
+
+
 _NEAR_START = [0.0, 1e-15, 0.25, 0.5, 0.75]
 """A cycle whose second knot is within the tolerance of the domain start."""
 
@@ -263,6 +385,7 @@ class TestNearSeamKnot:
             pytest.param(lambda f: f.split(0, 0.5), id="split"),
             pytest.param(lambda f: f.insert_knots([0.375]), id="insert_knots"),
             pytest.param(lambda f: f.elevate_degree(1), id="elevate_degree"),
+            pytest.param(lambda f: f.reduce_degree(1), id="reduce_degree"),
             pytest.param(lambda f: f.derivative(keep_degree=True), id="derivative"),
         ],
     )

@@ -245,7 +245,11 @@ class BsplineSpace1D:
                 wherever it lies (first, interior, last or external knot): at the last
                 knot the basis would not sum to one at the right endpoint, and anywhere
                 else the space would hold an identically zero basis function. Degree 0
-                is not limited.
+                is not limited. And, for a periodic space of positive degree, if the
+                seam knot (the first or the last domain knot) repeats more than
+                ``degree`` times: the seam would be discontinuous, which no periodic
+                knot vector represents; use the open form, as
+                :meth:`~pantr.bspline.Bspline.to_open_bspline` returns.
             TypeError: If knots cannot be converted to a numpy array.
         """
         if degree < 0:

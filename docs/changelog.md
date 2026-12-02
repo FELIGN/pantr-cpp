@@ -32,6 +32,20 @@
   the build finds is this release's wheel (see the distributed guide on build isolation).
 
 ### Rejected where it used to be accepted
+- **A periodic `BsplineSpace1D` of degree 1 or more whose seam knot repeats `degree + 1`
+  times** (a discontinuous, C^-1, seam) raises `ValueError` at construction, naming the seam knot
+  and its count and pointing to the open form (a non-periodic space, as `to_open_bspline`
+  returns). The previous release built it, and then `reduce_degree`, `elevate_degree` and
+  `insert_knots` refused it with a message about degree 0. For the same reason
+  `create_uniform_periodic_knots` (and `create_uniform_space` with `periodic=True`) refuses
+  `continuity=-1` at degree 1 or more; at degree 0, where `-1` is the default and the seam is one
+  knot, nothing changes. A pickle of such a space no longer loads. The refusal of a periodic knot
+  vector's boundary multiplicity explains degree 0 only at degree 0, and calls a multiplicity
+  above a positive degree a discontinuous seam (as when elevating a periodic spline of degree 0).
+  Two operations whose periodic result would carry such a seam are refused by its space now,
+  where the previous release returned it: the non-rational `derivative()` of a periodic
+  direction of degree 2 or more with a C^0 seam, and `multiply` of two periodic directions one
+  of which has degree 0 and the other a positive degree.
 - **`quasi_interpolate_bspline` on a space with a function that has no knot interval of the
   domain in its support** (an interior knot repeated more than `degree + 1` times, which only a
   space of degree 0 now holds, or a function lying wholly before or after the domain) raises

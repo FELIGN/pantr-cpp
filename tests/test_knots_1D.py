@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -17,6 +18,7 @@ from pantr.bspline import (
     create_cardinal_knots,
     create_uniform_open_knots,
     create_uniform_periodic_knots,
+    create_uniform_space,
 )
 from pantr.bspline._bspline_knots import _get_knots_ends_and_dtype
 from pantr.tolerance import get_strict
@@ -385,6 +387,29 @@ class TestCreateUniformPeriodicKnotVector:
         with pytest.raises(ValueError, match="Continuity must be between"):
             create_uniform_periodic_knots(2, 2, continuity=2)
 
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    def test_discontinuous_seam_is_refused_above_degree_zero(self, degree: int) -> None:
+        """Issue #95: ``continuity=-1`` repeats the seam ``degree + 1`` times, a C^-1 seam.
+
+        No periodic space of degree >= 1 holds one, so the factory refuses it, pointing to the
+        open form; :func:`create_uniform_space` reaches the same refusal.
+        """
+        message = (
+            f"Continuity must be between 0 and {degree - 1} for a periodic knot vector of degree"
+            f" {degree}, got -1"
+        )
+        with pytest.raises(ValueError, match=re.escape(message)) as info:
+            create_uniform_periodic_knots(4, degree, continuity=-1)
+        assert "to_open_bspline" in str(info.value)
+        with pytest.raises(ValueError, match=re.escape(message)):
+            create_uniform_space(degree, 4, continuity=-1, periodic=True)
+
+    def test_degree_zero_default_continuity_is_kept(self) -> None:
+        """Control: at degree 0 the default continuity is -1, a seam of one copy, as before."""
+        knots = create_uniform_periodic_knots(4, 0, continuity=-1)
+        nptest.assert_allclose(knots, [0.0, 0.25, 0.5, 0.75, 1.0])
+        assert BsplineSpace1D(knots, 0, periodic=True).num_basis == 4
+
 
 class TestUniformPeriodicKnotsArePeriodic:
     """The knot vector is the periodic continuation of its interior knots, for every continuity.
@@ -400,13 +425,14 @@ class TestUniformPeriodicKnotsArePeriodic:
     ) -> None:
         """``K[i + n m] = K[i] + L`` within four roundings, for ``n`` 1-8, ``p`` 0-6, ``c`` < ``p``.
 
-        The images of one ``linspace`` knot differ by the rounding of one subtraction and of the
-        interval multiple: ``4 eps max|K|``.
+        ``c = -1`` is a periodic continuity at degree 0 alone (issue #95). The images of one
+        ``linspace`` knot differ by the rounding of one subtraction and of the interval multiple:
+        ``4 eps max|K|``.
         """
         eps = float(np.finfo(dtype).eps)
         for n in range(1, 9):
             for p in range(7):
-                for c in range(-1, p):
+                for c in range(-1 if p == 0 else 0, p):
                     knots = create_uniform_periodic_knots(n, p, c, dtype=dtype)
                     shift = n * (p - c)
                     bound = 4.0 * eps * float(np.max(np.abs(knots)))

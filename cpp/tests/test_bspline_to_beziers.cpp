@@ -301,23 +301,27 @@ TEST_CASE_TEMPLATE("to_bezier: periodic and unclamped single elements go through
   }
 }
 
-TEST_CASE_TEMPLATE("to_bezier: a periodic single element goes through open form, at any degree", T,
-                   double, float) {
+TEST_CASE_TEMPLATE("to_bezier: a periodic single element goes through open form", T, double,
+                   float) {
   // One interval, periodic: the knots hold `2 degree + 2` entries, so the space needs a closure of
   // multiplicity `degree + 1` to have `degree + 1` functions, and the stored control points are the
   // open form's in number. What this case pins is the path: the periodic spline is converted to
   // open form, and the Bézier shares the converted spline's points (its shape is the converted
-  // spline's, which here equals the stored one, so a stored-shape mix-up cannot show).
+  // spline's, which here equals the stored one, so a stored-shape mix-up cannot show). Above
+  // degree 0 that closure is a discontinuous seam, which no periodic space holds, so the space of
+  // one periodic element exists at degree 0 alone.
   struct Case {
     const char* name;
     std::vector<double> knots;
     int degree;
   };
+  for (const int p : {1, 2, 3}) {
+    CAPTURE(p);
+    CHECK_THROWS_AS(static_cast<void>(make_spline<T>({{clamped(p, {}), p, true}}, 2, false, 5U)),
+                    pantr::value_error);
+  }
   const std::vector<Case> cases = {
       {"degree 0", {0.0, 1.0}, 0},
-      {"degree 1", {0.0, 0.0, 1.0, 1.0}, 1},
-      {"degree 2", {0.0, 0.0, 0.0, 1.0, 1.0, 1.0}, 2},
-      {"degree 3", clamped(3, {}), 3},
   };
   for (const Case& c : cases) {
     CAPTURE(c.name);
