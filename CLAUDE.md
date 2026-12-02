@@ -81,12 +81,21 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 
 The local suite passing is necessary but not sufficient. Known traps:
 
-- **`make pre-pull-request` does not run the clang-format check; CI's lint job does.** Run it
-  yourself on C++ changes, as `ci.yaml` does: `git ls-files -- 'include/*.hpp' 'cpp/*.cpp' ... |
-  xargs clang-format --dry-run --Werror` (the full pattern list is in the "clang-format check"
-  step). It must be the `clang-format==18.1.8` the `dev` extra pins (`pyproject.toml`): an env
-  built before that pin resolves `clang-format` to whatever system one is on `PATH`, whose output
-  differs by major version, so the local check passes and CI fails. `clang-format --version` first.
+- **`make pre-pull-request` runs CI's clang-format check and compiles the C++ tests with Clang,
+  but only CI builds with MSVC and with Clang at the x86-64-v3 and scalar ISA settings.** `make
+  clang-format-check` checks the files of `ci.yaml`'s "clang-format check" step (its pattern list
+  is copied in the `Makefile`: change both) with the `clang-format` the `dev` extra pins
+  (`pyproject.toml`), and refuses any other version, since the output differs by major version. An
+  env built before that pin resolves `clang-format` to whatever system one is on `PATH`: rerun
+  `make install`, or install the pinned one into a venv and pass
+  `CLANG_FORMAT=<venv>/bin/clang-format`. `make cpp-clang` configures `clang-release` with
+  `CLANG_CXX` (default `clang++`; CI uses Clang 18, and the gate prints the version without
+  enforcing it) and `-DPANTR_WARNINGS_AS_ERRORS=ON` passed explicitly, then checks the cache holds
+  it, and builds without running the tests. Naming another compiler than the cached one (a
+  symlink to the same binary, such as `clang++-18`, included) makes CMake delete the cache and
+  re-run without the `-D` options, so that run stops at the check and a second run passes. In a
+  worktree, `CPP_CMAKE_ARGS` passes the `FETCHCONTENT_SOURCE_DIR_*` of the paragraph on older
+  commits above to both C++ presets.
 - **mypy runs on a Python matrix (3.12, 3.13, 3.14)** while the installed *numpy stub* version is
   whatever is local. Be defensive with numpy typing: never a bare `np.ndarray`, and wrap the result
   of `np.einsum` / `np.tensordot` with `np.asarray(..., dtype=np.float64)` where the dtype matters —

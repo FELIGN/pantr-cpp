@@ -1,4 +1,4 @@
-.PHONY: help ext stubs stubs-check cpp test doctest coverage clean install ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check pre-pull-request docs
+.PHONY: help ext stubs stubs-check cpp cpp-clang clang-format-check test doctest coverage clean install ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check pre-pull-request docs
 
 help:
 	@echo "Commands:"
@@ -6,6 +6,8 @@ help:
 	@echo "  stubs     : regenerate the committed type stubs of the extension modules."
 	@echo "  stubs-check: fail when the committed stubs differ from the current build's."
 	@echo "  cpp       : build and run the C++ test suite (gcc-release preset)."
+	@echo "  cpp-clang : compile the C++ test suite with Clang, warnings as errors (clang-release preset)."
+	@echo "  clang-format-check: check the C++ sources' formatting with the pinned clang-format."
 	@echo "  test      : run the test suite."
 	@echo "  doctest   : run the docstring examples in src/pantr."
 	@echo "  coverage  : generate a coverage report."
@@ -18,7 +20,7 @@ help:
 	@echo "  import-lint: check import boundaries (core must not import pantr.mpi)."
 	@echo "  dependency-check: no numba or threadpoolctl; scipy only in its boundary modules."
 	@echo "  docs      : build the documentation."
-	@echo "  pre-pull-request: build the extension, check its stubs, run the C++ suite, then lint, format, format check, type check, import lint, tests, coverage, and docs."
+	@echo "  pre-pull-request: check the C++ formatting, compile the C++ suite with Clang, build the extension, check its stubs, build and run the C++ suite with GCC, then lint, format, format check, type check, import lint, tests, coverage, and docs."
 
 # Build the compiled extension and install it into src/pantr, where pytest.ini's `pythonpath = src`
 # finds it: no editable install, so every worktree runs its own build (design/packaging.md). The
@@ -66,11 +68,65 @@ stubs-check: stubs
 	git diff --exit-code -- $(STUB_PATHS)
 	test -z "$$(git ls-files --others --exclude-standard -- $(STUB_PATHS))"
 
-# The C++ suite under the release preset (the sanitizer and Clang presets: CLAUDE.md).
+# Extra configure arguments for the C++ presets of `cpp` and `cpp-clang`, e.g. the
+# FETCHCONTENT_SOURCE_DIR_* of another checkout's fetched dependencies in a worktree (CLAUDE.md).
+CPP_CMAKE_ARGS ?=
+
+# The C++ suite under the release preset (the sanitizer presets: CLAUDE.md).
 cpp:
-	cmake --preset gcc-release
+	cmake --preset gcc-release $(CPP_CMAKE_ARGS)
 	cmake --build --preset gcc-release
 	ctest --preset gcc-release
+
+# The C++ suite compiled with Clang under warnings as errors, as CI's baseline-ISA clang leg builds
+# it, so a warning only Clang emits (-Wdouble-promotion, say) fails here rather than in CI. CI's
+# x86-64-v3 and scalar clang legs, which compile the other SIMD paths, are not reproduced. Compiling
+# is what catches the warnings, so the tests are not run. The preset sets PANTR_WARNINGS_AS_ERRORS
+# and the configure passes it again, but when the compiler named differs from the cached one (even
+# a symlink to the same binary) CMake deletes the cache and re-runs without the command-line
+# definitions, leaving it OFF (#24): the cache check after the configure stops the gate then, and
+# a second run configures with it ON. CLANG_CXX names the compiler (CI uses
+# clang 18); its version is printed, not enforced. A machine without it stops with a message.
+CLANG_CXX ?= clang++
+cpp-clang:
+	@command -v $(CLANG_CXX) >/dev/null 2>&1 || { \
+	  echo "cpp-clang: no $(CLANG_CXX) on PATH. The gate compiles the C++ tests with Clang, as CI does."; \
+	  echo "Install Clang 18 (conda install -c conda-forge clangxx=18, or the system packages), or"; \
+	  echo "name the compiler: make pre-pull-request CLANG_CXX=clang++-18."; \
+	  exit 1; }
+	$(CLANG_CXX) --version | head -n 1
+	cmake --preset clang-release -DCMAKE_CXX_COMPILER=$(CLANG_CXX) -DPANTR_WARNINGS_AS_ERRORS=ON \
+	  $(CPP_CMAKE_ARGS)
+	@grep -q '^PANTR_WARNINGS_AS_ERRORS:BOOL=ON$$' build/clang-release/CMakeCache.txt || { \
+	  echo "cpp-clang: build/clang-release/CMakeCache.txt does not hold PANTR_WARNINGS_AS_ERRORS=ON:"; \
+	  grep '^PANTR_WARNINGS_AS_ERRORS:' build/clang-release/CMakeCache.txt; \
+	  echo "A change of compiler resets the cache without the -D options; run the target again."; \
+	  exit 1; }
+	cmake --build --preset clang-release
+
+# The formatting check of CI's lint job: the same files (the "clang-format check" step of
+# .github/workflows/ci.yaml; keep the patterns in step) and the clang-format the dev extra pins
+# (pyproject.toml), since its output differs between versions. Another version refuses rather than
+# checks. CLANG_FORMAT names the binary, e.g. one installed into a virtual environment.
+CLANG_FORMAT ?= clang-format
+CLANG_FORMAT_PATTERNS = 'include/*.h' 'include/*.hpp' 'cpp/*.h' 'cpp/*.hpp' 'cpp/*.cpp' \
+  'bindings/*.h' 'bindings/*.hpp' 'bindings/*.cpp' 'providers/*.h' 'providers/*.hpp' \
+  'providers/*.cpp'
+clang-format-check:
+	@pin="$$(python tools/requirements.py dev | sed -n 's/^clang-format==//p')"; \
+	[ -n "$$pin" ] || { \
+	  echo "clang-format-check: the dev extra (pyproject.toml) pins no clang-format==<version>."; \
+	  exit 1; }; \
+	got="$$($(CLANG_FORMAT) --version 2>/dev/null)"; \
+	if ! printf '%s\n' "$$got" | grep -Eq "version $$pin([^0-9.]|$$)"; then \
+	  echo "clang-format-check: '$(CLANG_FORMAT)' is \"$${got:-not found}\", but CI checks with clang-format==$$pin."; \
+	  echo "Get that version into a virtual environment and point the gate at it:"; \
+	  echo "  python -m venv <dir> && <dir>/bin/pip install clang-format==$$pin"; \
+	  echo "  make pre-pull-request CLANG_FORMAT=<dir>/bin/clang-format"; \
+	  echo "(or pip install clang-format==$$pin into this environment, ahead of any system one on PATH)."; \
+	  exit 1; \
+	fi
+	git ls-files -- $(CLANG_FORMAT_PATTERNS) | xargs $(CLANG_FORMAT) --dry-run --Werror
 
 # Run the test suite. PYTEST_WORKERS defaults to 8, not auto:
 # pytest-xdist sizes `auto` from os.cpu_count(), which ignores the process affinity mask,
@@ -146,4 +202,4 @@ docs:
 	$(MAKE) -C docs html SPHINXOPTS="$(SPHINXOPTS)"
 
 # Aggregate target to run all checks before creating a pull request
-pre-pull-request: ext stubs-check cpp ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check test doctest coverage docs
+pre-pull-request: clang-format-check cpp-clang ext stubs-check cpp ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check test doctest coverage docs
