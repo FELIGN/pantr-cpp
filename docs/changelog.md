@@ -1503,7 +1503,12 @@
   domain test, the refusals at construction (a domain whose in-domain knots are all within the
   tolerance has no interval; a knot class of more than `degree + 1` knots) and the equal-length
   test of the cardinal flags. A snapped space stores one value per class, so both readings
-  coincide and its results do not change.
+  coincide and its results do not change. Where an unsnapped space's first or last `degree + 1`
+  knots are within the tolerance but unequal, that end now reads as not open: `to_open_bspline()`
+  converts the curve instead of refusing it as already open, and `multiply`, `create_ruled` and
+  `make_compat` give different results there (`multiply` by a curve on the same space comes closer
+  to the pointwise product, by other partners it varies, and either reading can exceed
+  `8 (p + 1) u max|P|` on such clusters).
 - **`insert_knots` at a periodic seam is served while the seam stays within the degree** (issue
   #106). A periodic direction whose seam repeats `m <= degree - 1` times takes one more copy, a
   value at either end of the domain being one copy of the seam, and the result is the same
