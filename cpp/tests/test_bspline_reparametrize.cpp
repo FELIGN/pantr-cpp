@@ -237,9 +237,11 @@ TEST_CASE_TEMPLATE("reversed: a periodic direction with a repeated seam knot", T
         CHECK(rdom.second == dom.second);
         CHECK(r->space().spaces()[0].periodic());
         CHECK(r->shape()[0] == b.shape()[0]);
-        // The same curve as the reversed opened spline.
+        // The same curve as the reversed opened spline, whose control points come from knot
+        // insertion (ratios that are not dyadic), so within the conservative tier, not exactly.
         const bs::Bspline<T> via_open = bs::reversed<T>(bs::to_open_bspline<T>(b), 0);
-        CHECK(bspline_test::exact_difference<T>(*r, via_open) == 0.0);
+        CHECK(bspline_test::exact_difference<T>(*r, via_open) <=
+              bspline_test::tier_tolerance<T>(b));
         // Reversing twice restores the knots and the control points (the data is dyadic).
         const bs::Bspline<T> rr = bs::reversed<T>(*r, 0);
         CHECK(bspline_test::knots_of<T>(rr, 0) == bspline_test::knots_of<T>(b, 0));
