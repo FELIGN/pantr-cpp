@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -292,6 +293,73 @@ template <StorageFloat T>
   return (floor > *tol_deviation) ? floor : *tol_deviation;
 }
 
+/// Get how far the two end values of a periodic spline may sit apart because its stored knots are
+/// periodic only to rounding: `32 degree E M / h`, in control-point units.
+///
+/// A periodic space stores `knots[i + n] = knots[i] + L` (`n = num_basis`, `L` the domain length)
+/// only to the space's tolerance, since a knot far from the origin carries the rounding of its
+/// absolute coordinate, about one unit in the last place of the offset. The spline over such knots
+/// has `f(a) != f(b)` however its control points are wrapped, and the conversion back to periodic
+/// form (`to_periodic_1d`, after the refinement or the elevation of the open form) sees that as an
+/// open seam: its end control points are `f(a)` and `f(b)`, and the budget of
+/// `seam_deviation_budget`, a round-off floor in the control points alone, does not know the
+/// knots. The deviation is inherent to the stored knots, not arithmetic of the conversion: the open
+/// form's end control points equal the exact end values over the stored knots to `1e-17` in the
+/// measured case.
+///
+/// **Bound.** Let `E = max_i |knots[i + n] - knots[i] - L|`, `h` the smallest gap between distinct
+/// knots (those further apart than the space's tolerance) and `M` the control-point magnitude. Take
+/// the exactly periodic knots that agree with the stored ones around `a`; the value at `a` over
+/// them is the stored one, and the value at `b` over them equals it. The stored knots around `b`
+/// differ from the periodic ones by at most `E`, so each de Boor ratio
+/// `(x - u_i) / (u_j - u_i)` (`x`, `u_i`, `u_j` all knots there) changes by at most `8 E / h`:
+/// numerator and denominator each move by `2 E`, the ratio is at most 1, and the denominator is
+/// at least `h - 2 E`, which is at least `h / 2` where `E <= h / 4`; where `E > h / 4` the bound
+/// below exceeds `8 degree M` and holds trivially, a spline of control points of magnitude `M`
+/// being at most `M` in modulus. One de Boor level is a convex combination, so a change `d` of its
+/// ratio moves it by at most `d * 2 M`, and the `degree` levels add. `f(b)` moves by at most
+/// `degree * 8 E / h * 2 M`. The reference could as well agree with the stored knots around `b`,
+/// so `f(a)` is as likely to be the one that moves; the allowance takes twice that move, a margin
+/// admitted as one, and is `32 degree E M / h`. It is an upper bound for every input, loose by a
+/// constant, not a fit: the measurement belongs to the test that exercises it, which shows a
+/// seam open by `1e-6 M` still refused beside it.
+///
+/// Norm and error: the sup norm of the control points, and the **forward** error of the spline's
+/// value at the two ends, which for a conversion that moves the ends not at all (the first and
+/// last rows of the reduction are unit vectors) is the gap of the two end control points.
+///
+/// Args:
+///     space (const BsplineSpace1D<T>&): A periodic space.
+///     ctrl (std::span<const T>): Its stored control points, flat.
+///
+/// Returns:
+///     double: The allowance, in control-point units; zero where the knots are exactly periodic.
+///     Not negative; NaN where the control points hold NaN, as `control_point_magnitude`.
+template <StorageFloat T>
+[[nodiscard]] double periodic_knot_allowance(const BsplineSpace1D<T>& space,
+                                             std::span<const T> ctrl) {
+  const std::span<const T> knots = space.knots();
+  const auto period = static_cast<std::size_t>(space.num_basis());
+  const auto [lo, hi] = space.domain();
+  const double length = static_cast<double>(hi) - static_cast<double>(lo);
+  double defect = 0.0;
+  for (std::size_t i = 0; i + period < knots.size(); ++i) {
+    const double gap = static_cast<double>(knots[i + period]) - static_cast<double>(knots[i]);
+    defect = (std::max)(defect, std::abs(gap - length));
+  }
+  const double tol = space.tolerance();
+  double h_min = std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i + 1 < knots.size(); ++i) {
+    const double gap = static_cast<double>(knots[i + 1]) - static_cast<double>(knots[i]);
+    if (gap > tol) {
+      h_min = (std::min)(h_min, gap);
+    }
+  }
+  // A space has two distinct knots at least, so `h_min` is finite; infinity would give zero.
+  return 32.0 * static_cast<double>(space.degree()) * defect * control_point_magnitude<T>(ctrl) /
+         h_min;
+}
+
 namespace detail {
 
 /// The `double` row-major rows of the periodic change of basis, one at a time.
@@ -404,6 +472,11 @@ class PeriodicChange {
 ///         test keeps its derived floor, because an approximate caller does not thereby move the
 ///         two end control points (the reduction operator's first and last rows are exact unit
 ///         vectors, so the boundary points arrive bit for bit unchanged). Defaults to no value.
+///     knot_allowance (double): Added to both budgets, in control-point units, not negative:
+///         `periodic_knot_allowance` of the periodic space the open form came from, for a caller
+///         that refined or elevated a periodic spline whose stored knots are periodic only to
+///         rounding. The open form of such a spline is not exactly periodic, by that much. Zero for
+///         an open form given as such, which keeps its seam test as it was. Defaults to zero.
 ///
 /// Returns:
 ///     KnotsAndCtrl<T>: The periodic knot vector (ghost knots included) and the periodic control
@@ -419,7 +492,8 @@ class PeriodicChange {
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> to_periodic_1d(std::span<const T> open_knots, int degree,
                                              mdview<const T, 2> ctrl, long long m_bdy, double tol,
-                                             std::optional<double> tol_deviation = std::nullopt) {
+                                             std::optional<double> tol_deviation = std::nullopt,
+                                             double knot_allowance = 0.0) {
   using ColMatrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic>;
   const int p = degree;
   const auto pu = static_cast<std::size_t>(p);
@@ -451,7 +525,7 @@ template <StorageFloat T>
     }
   }
   if (m_left == p + 1 && m_right == p + 1) {
-    const double c0_tol = seam_deviation_budget<T>(ctrl_flat);
+    const double c0_tol = seam_deviation_budget<T>(ctrl_flat) + knot_allowance;
     std::vector<T> diff(cols);
     for (std::size_t r = 0; r < cols; ++r) {
       diff[r] = static_cast<T>(ctrl(0, r) - ctrl(n_open - 1, r));
@@ -556,7 +630,8 @@ template <StorageFloat T>
       per_flat[i * cols + j] = ctrl_per(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
     }
   }
-  const double residual_tol = closure_deviation_budget<T>(ctrl_flat, per_flat, tol_deviation);
+  const double residual_tol =
+      closure_deviation_budget<T>(ctrl_flat, per_flat, tol_deviation) + knot_allowance;
   if (residual > residual_tol) {
     throw value_error("Residual " + py_format_exp(residual, 2) + " exceeds tolerance " +
                       py_format_exp(residual_tol, 2) +

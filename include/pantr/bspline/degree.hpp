@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -832,8 +833,13 @@ template <StorageFloat T>
               detail::degree_elevate_kernel<T>(p, open.ctrl.template view<2>(), open.knots, inc);
           // Convert back to periodic. Degree elevation increases every knot multiplicity by
           // `inc`, so `m_bdy_new = m_bdy + inc`.
-          KnotsAndCtrl<T> per = to_periodic_1d<T>(
-              elevated.knots, p + inc, elevated.ctrl.template view<2>(), m_bdy + inc, tol);
+          // The stored knots are periodic to rounding, so the open form's seam is open by as much
+          // (`periodic_knot_allowance`).
+          const double allowance = periodic_knot_allowance<T>(
+              space, std::span<const T>(flat.data_handle(), flat.extent(0) * flat.extent(1)));
+          KnotsAndCtrl<T> per =
+              to_periodic_1d<T>(elevated.knots, p + inc, elevated.ctrl.template view<2>(),
+                                m_bdy + inc, tol, std::nullopt, allowance);
           return {BsplineSpace1D<T>(std::span<const T>(per.knots), p + inc, true),
                   std::move(per.ctrl)};
         }

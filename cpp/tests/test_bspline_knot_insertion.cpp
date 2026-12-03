@@ -716,6 +716,82 @@ TEST_CASE("to_periodic: the budgets are the conservative tier times the magnitud
         static_cast<double>(pantr::tolerance::get_conservative<float>()));
 }
 
+TEST_CASE(
+    "periodic_knot_allowance: zero for exact knots, an upper bound on the seam gap otherwise") {
+  const std::vector<double> net = {-2.645487450979539,  -1.8692509416647929, 0.6080829130314829,
+                                   1.4067418536557301,  0.81913899529762,    0.8817397837044753,
+                                   0.02424519493729997, -0.6639941433448656, -0.1447436490984641,
+                                   0.903088589276971,   -0.5947862241469354};
+  const double length = 0.015914817195152864;
+  const double magnitude = bs::control_point_magnitude<double>(sp(net));
+  // Dyadic knots are exactly periodic: nothing to allow for (an exactly representable case).
+  {
+    const std::vector<double> exact = bs::uniform_periodic_knots<double>(8, 2, 1, 0.0, 1.0);
+    const std::vector<double> cp = values(8, 1);
+    CHECK(bs::periodic_knot_allowance<double>(bs::BsplineSpace1D<double>(sp(exact), 2, true),
+                                              sp(cp)) == 0.0);
+  }
+  double allowance_far = 0.0;
+  for (const double start : {0.0, 1e3, 99999.98545362042}) {
+    CAPTURE(start);
+    const std::vector<double> knots =
+        bs::uniform_periodic_knots<double>(11, 2, 1, start, start + length);
+    const bs::BsplineSpace1D<double> space(sp(knots), 2, true);
+    const double allowance = bs::periodic_knot_allowance<double>(space, sp(net));
+    // The oracle: the exact gap between the end values of the spline over the stored knots.
+    const ExactNet input = exact_net(knots, 2, net, 1);
+    const auto [lo, hi] = space.domain();
+    Rational gap = exact_curve(input, oracle::exact(lo), net.size())[0] -
+                   exact_curve(input, oracle::exact(hi), net.size())[0];
+    if (gap < 0) {
+      gap = -gap;
+    }
+    CHECK(static_cast<double>(gap) <= allowance);
+    // Metamorphic: the allowance scales with the control-point magnitude (a power of two is exact).
+    std::vector<double> doubled = net;
+    for (double& v : doubled) {
+      v *= 2.0;
+    }
+    CHECK(bs::periodic_knot_allowance<double>(space, sp(doubled)) == 2.0 * allowance);
+    // Short of the `1e-6 max|ctrl|` of a seam that is genuinely open.
+    CHECK(allowance < 1e-6 * magnitude);
+    allowance_far = allowance;
+  }
+  CHECK(allowance_far > 0.0);
+}
+
+TEST_CASE("to_periodic: a seam open by 1e-6 max|ctrl| is refused with the knot allowance") {
+  const std::vector<double> net = {-2.645487450979539,  -1.8692509416647929, 0.6080829130314829,
+                                   1.4067418536557301,  0.81913899529762,    0.8817397837044753,
+                                   0.02424519493729997, -0.6639941433448656, -0.1447436490984641,
+                                   0.903088589276971,   -0.5947862241469354};
+  const double length = 0.015914817195152864;
+  const double magnitude = bs::control_point_magnitude<double>(sp(net));
+  for (const double start : {0.0, 99999.98545362042}) {
+    CAPTURE(start);
+    const std::vector<double> knots =
+        bs::uniform_periodic_knots<double>(11, 2, 1, start, start + length);
+    const bs::BsplineSpace1D<double> space(sp(knots), 2, true);
+    const double allowance = bs::periodic_knot_allowance<double>(space, sp(net));
+    const double tol = space.tolerance();
+    const bs::KnotsAndCtrl<double> open = bs::to_open_1d<double>(
+        sp(knots), 2, mdview<const double, 2>(net.data(), net.size(), 1), true, tol);
+    std::vector<double> cp(open.ctrl.flat().begin(), open.ctrl.flat().end());
+    const auto convert = [&](const std::vector<double>& c) {
+      return bs::to_periodic_1d<double>(sp(open.knots), 2,
+                                        mdview<const double, 2>(c.data(), c.size(), 1), 2, tol,
+                                        std::nullopt, allowance);
+    };
+    // The control: with the end control points equal the conversion at C^0 succeeds.
+    cp.back() = cp.front();
+    CHECK_NOTHROW(static_cast<void>(convert(cp)));
+    // The ends differ by 1e-6 max|ctrl|: refused as not periodic, allowance and all.
+    cp.back() = cp.front() + 1e-6 * magnitude;
+    CHECK_THROWS_WITH_AS(static_cast<void>(convert(cp)),
+                         doctest::Contains("The B-spline is not periodic"), pantr::value_error);
+  }
+}
+
 TEST_CASE("to_periodic: the ghost knots of a vector with fewer entries than ghosts") {
   // A tile of one entry and three ghosts per side: the left loop takes three passes and keeps
   // them in the order they were made (a vector no space accepts; see build_periodic_knot_vector).
