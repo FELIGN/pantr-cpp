@@ -178,12 +178,12 @@ inline constexpr double norm_tol = 1e-14;
 
 /// Count the knots of a direction's two end knot classes.
 ///
-/// The classes are the space's own (`classify_knots` at the space's tolerance), so the counts are
-/// those of whole classes: the classes up to the one holding the first domain knot, and from the
-/// one holding the last.
+/// The classes are those of `classify_knots` at `tol`, so the counts are those of whole classes:
+/// the classes up to the one holding the first domain knot, and from the one holding the last.
 ///
 /// Args:
 ///     space (const bspline::BsplineSpace1D<T>&): The direction.
+///     tol (double): The absolute tolerance the knots are grouped at.
 ///
 /// Returns:
 ///     std::array<std::int64_t, 2>: The number of knots at or before the domain's start, and at or
@@ -192,10 +192,10 @@ inline constexpr double norm_tol = 1e-14;
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
-[[nodiscard]] std::array<std::int64_t, 2> end_knot_classes(
-    const bspline::BsplineSpace1D<T>& space) {
+[[nodiscard]] std::array<std::int64_t, 2> end_knot_classes(const bspline::BsplineSpace1D<T>& space,
+                                                           double tol) {
   const bspline::KnotClassification<T> cls =
-      bspline::classify_knots<T>(space.knots(), space.degree(), space.tolerance());
+      bspline::classify_knots<T>(space.knots(), space.degree(), tol);
   const std::vector<std::int64_t>& mult = cls.classes.multiplicities;
   std::array<std::int64_t, 2> out = {0, 0};
   for (std::size_t c = 0; c < mult.size(); ++c) {
@@ -350,14 +350,21 @@ template <StorageFloat T>
   }
   // Equal shapes still allow end classes that differ, such as (3, 2) and (2, 3) knots at or before
   // the start and at or after the end: the result is built on the first's knots, so its second end
-  // face would be the second's points on another basis. Each space's classes are its own (at its
-  // own tolerance), and the comparison of their counts is exact. Equal counts do not compare the
-  // values of the knots, which the check after this loop does.
+  // face would be the second's points on another basis. Both spaces' classes are taken at one
+  // tolerance, the first input's rounded to `T`, the one `make_compat` groups the classes of both
+  // with: at each its own, one knot vector stored at two tolerances would have different classes.
+  // The comparison of the counts is exact. Equal counts do not compare the values of the knots,
+  // which the check after this loop does.
   const bspline::BsplineSpace<T> space1 = b1.space();
   const bspline::BsplineSpace<T> space2 = b2.space();
+  const auto first_tolerance = [&space1](std::size_t a) {
+    return static_cast<double>(static_cast<T>(space1.spaces()[a].tolerance()));
+  };
   for (std::size_t a = 0; a < b1.dim(); ++a) {
-    const std::array<std::int64_t, 2> e1 = detail::end_knot_classes<T>(space1.spaces()[a]);
-    const std::array<std::int64_t, 2> e2 = detail::end_knot_classes<T>(space2.spaces()[a]);
+    const std::array<std::int64_t, 2> e1 =
+        detail::end_knot_classes<T>(space1.spaces()[a], first_tolerance(a));
+    const std::array<std::int64_t, 2> e2 =
+        detail::end_knot_classes<T>(space2.spaces()[a], first_tolerance(a));
     if (e1 != e2) {
       throw value_error(
           "ruled requires B-splines with the same end knot classes after making them compatible, "
@@ -369,15 +376,14 @@ template <StorageFloat T>
   }
   // Equal end classes still allow other values of the knots outside the domain, which the basis on
   // the domain depends on (`first_basis_knot_gap`): the result is built on the first's knots, so
-  // its second end face would be the second's points on another basis. The tolerance is the first
-  // input's, rounded to `T`, the one `make_compat` groups the classes of both with, so one knot
-  // never counts as the same for `make_compat` and as another for this check. Both inputs have one
-  // degree (`make_compat`), one net shape (checked above) and no periodic direction (`make_compat`
-  // opens it), so their knot vectors have one length.
+  // its second end face would be the second's points on another basis. The tolerance is the one of
+  // the loop above, so one knot never counts as the same for `make_compat` and as another for this
+  // check. Both inputs have one degree (`make_compat`), one net shape (checked above) and no
+  // periodic direction (`make_compat` opens it), so their knot vectors have one length.
   for (std::size_t a = 0; a < b1.dim(); ++a) {
     const bspline::BsplineSpace1D<T>& dir1 = space1.spaces()[a];
     const bspline::BsplineSpace1D<T>& dir2 = space2.spaces()[a];
-    const double knot_tol = static_cast<double>(static_cast<T>(dir1.tolerance()));
+    const double knot_tol = first_tolerance(a);
     const std::optional<std::size_t> gap = detail::first_basis_knot_gap<T>(dir1, dir2, knot_tol);
     if (gap.has_value()) {
       const std::size_t i = *gap;

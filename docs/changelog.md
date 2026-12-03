@@ -287,7 +287,10 @@
   net shape; the previous release built the result on the first input's knots, so its second end
   face was the second input's control points on another basis, without an error. The knots are
   compared pairwise within the first input's knot tolerance, the one `make_compat` groups classes
-  with, so knots that differ by no more than it are accepted as before.
+  with, so knots that differ by no more than it are accepted as before. The end knot classes of
+  both inputs are counted at that tolerance too: the previous release counted each input's at its
+  own stored tolerance, so one knot vector stored at two tolerances (`[-1, 0, 1e-9, 1, 1]` at 1e-2
+  and at 1e-12, degree 1) was refused as having different end classes.
 
 ### Changed
 - **The B-spline refinements and modifications and the CAD constructions release the GIL when
