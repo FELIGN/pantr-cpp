@@ -341,3 +341,87 @@ class TestRuled:
         np.testing.assert_array_equal(r.space.spaces[0].knots, first.space.spaces[0].knots)
         nets = [cp_up, self._END_CLASS_CP] if swap else [self._END_CLASS_CP, cp_up]
         np.testing.assert_array_equal(r.control_points, np.stack(nets, axis=1))
+
+    _BASIS_CP = np.array([[0.0, 0.0], [1.0, 2.0], [2.0, 0.0], [3.0, 1.0]])
+    """The control points of issue #69's curves, small integers so that every array is exact."""
+    _BASIS_SHIFT = np.array([0.0, 3.0])
+    """The offset of the second curve's control points."""
+    _ON_DOMAIN = (0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0)
+    """A degree-2 knot vector with no knot outside the domain, counting ``(3, 3)`` end knots."""
+    _OFF_DOMAIN = (-1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0)
+    """A degree-2 knot vector with the same end counts as ``_ON_DOMAIN`` and another basis."""
+
+    @staticmethod
+    def _degree2_curve(knots: tuple[float, ...], cp: npt.NDArray[np.float64]) -> Bspline:
+        """Build a degree-2 curve on the given knots.
+
+        Args:
+            knots (tuple[float, ...]): The knot vector.
+            cp (npt.NDArray[np.float64]): Control points of shape ``(n, rank)``.
+
+        Returns:
+            Bspline: The curve.
+        """
+        return Bspline(BsplineSpace([BsplineSpace1D(np.array(knots, dtype=np.float64), 2)]), cp)
+
+    @pytest.mark.parametrize("swap", [False, True], ids=["in-order", "swapped"])
+    def test_ruled_refuses_other_knots_outside_the_domain(self, swap: bool) -> None:
+        """Test that equal end counts on knots outside the domain that differ are refused (#69).
+
+        Both knot vectors count ``(3, 3)`` and give nets of one shape, but their bases on the
+        domain differ, and the result used to take the first input's knots, so its ``t = 1`` edge
+        was not the second input.
+        """
+        a = self._degree2_curve(self._ON_DOMAIN, self._BASIS_CP)
+        b = self._degree2_curve(self._OFF_DOMAIN, self._BASIS_CP + self._BASIS_SHIFT)
+        message = "same basis on the domain after making them compatible.* in direction 0"
+        with pytest.raises(ValueError, match=message):
+            create_ruled(*((b, a) if swap else (a, b)))
+
+    def test_ruled_names_the_direction_of_the_other_basis(self) -> None:
+        """Test that the refusal names direction 1 where only that direction's basis differs."""
+        net = self._net(2, 4)
+        plain = BsplineSpace1D(np.array([0.0, 0.0, 1.0, 1.0]), 1)
+        on = BsplineSpace1D(np.array(self._ON_DOMAIN), 2)
+        off = BsplineSpace1D(np.array(self._OFF_DOMAIN), 2)
+        s1 = Bspline(BsplineSpace([plain, on]), net)
+        s2 = Bspline(BsplineSpace([plain, off]), net + np.array([0.0, 0.0, 5.0]))
+        with pytest.raises(ValueError, match="same basis on the domain.* in direction 1"):
+            create_ruled(s1, s2)
+
+    def test_ruled_same_basis_stacks_the_nets(self) -> None:
+        """Test that the control, the second input on the first's knots, is stacked exactly (#69).
+
+        The data are small integers, so the arrays are exact, and the result is the one returned
+        before the basis was compared.
+        """
+        a = self._degree2_curve(self._ON_DOMAIN, self._BASIS_CP)
+        b = self._degree2_curve(self._ON_DOMAIN, self._BASIS_CP + self._BASIS_SHIFT)
+        r = create_ruled(a, b)
+        np.testing.assert_array_equal(r.space.spaces[0].knots, self._ON_DOMAIN)
+        np.testing.assert_array_equal(r.space.spaces[1].knots, [0.0, 0.0, 1.0, 1.0])
+        np.testing.assert_array_equal(
+            r.control_points, np.stack([a.control_points, b.control_points], axis=1)
+        )
+
+    @pytest.mark.parametrize("swap", [False, True], ids=["in-order", "swapped"])
+    def test_ruled_accepts_one_knot_vector_at_two_stored_tolerances(self, swap: bool) -> None:
+        """Test that one knot vector at two stored tolerances is accepted (#69).
+
+        ``[-1, 0, 1e-9, 1, 1]`` at degree 1 with the stored tolerance 1e-2 has an end class of
+        three knots before and at the start, with 1e-12 two. Classified each at its own tolerance,
+        the end classes differed and the pair was refused; ``make_compat`` groups both at the first
+        input's, so the classes are counted at that one. The data are small integers, so the
+        arrays are exact.
+        """
+        knots = np.array([-1.0, 0.0, 1e-9, 1.0, 1.0])
+        loose = BsplineSpace1D._from_state(knots, 1, False, 1e-2)
+        tight = BsplineSpace1D._from_state(knots, 1, False, 1e-12)
+        cp_up = self._END_CLASS_CP + self._END_CLASS_SHIFT
+        a = Bspline(BsplineSpace([loose]), self._END_CLASS_CP)
+        b = Bspline(BsplineSpace([tight]), cp_up)
+        first, second = (b, a) if swap else (a, b)
+        r = create_ruled(first, second)
+        np.testing.assert_array_equal(r.space.spaces[0].knots, knots)
+        nets = [cp_up, self._END_CLASS_CP] if swap else [self._END_CLASS_CP, cp_up]
+        np.testing.assert_array_equal(r.control_points, np.stack(nets, axis=1))

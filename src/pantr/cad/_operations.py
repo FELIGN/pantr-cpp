@@ -89,12 +89,14 @@ def create_ruled(bspline1: Bspline, bspline2: Bspline) -> Bspline:
     point.  The result takes the first input's knots, so inputs whose end
     knot classes (the number of knots at or before the domain's start, and
     at or after its end) differ in any direction are refused too, even when
-    their nets have one shape.  Knots that differ in value within one class
-    are accepted, as :func:`make_compat` leaves them.  Equal counts need not
-    be equal bases when knots lie outside the domain: at degree 2,
+    their nets have one shape.  The inputs must also define one basis on the
+    domain: the knots ``knots[1]`` to ``knots[-2]``, which a basis on the
+    domain reads, are compared pairwise within the first input's knot
+    tolerance (the one :func:`make_compat` groups classes with), and inputs
+    that differ in one are refused.  At degree 2,
     ``[0, 0, 0, 0.5, 1, 1, 1]`` and ``[-1, -0.5, 0, 0.5, 1, 1.5, 2]`` both
-    count ``(3, 3)`` and have different bases on the domain, so such a pair
-    is not detected and the second end face differs from *bspline2*.
+    count ``(3, 3)`` and differ at ``knots[1]``.  Knots that differ by no
+    more than the tolerance are accepted, as :func:`make_compat` leaves them.
 
     Args:
         bspline1: First boundary (curve or surface, dim <= 2).
@@ -113,6 +115,10 @@ def create_ruled(bspline1: Bspline, bspline2: Bspline) -> Bspline:
         ValueError: If the nets have one shape but the end knot classes differ
             in a direction after :func:`make_compat`; the message names the
             direction and both classes.
+        ValueError: If the end knot classes agree but the knots ``knots[1]`` to
+            ``knots[-2]`` differ by more than the first input's knot tolerance
+            in a direction after :func:`make_compat`; the message names the
+            direction, the knot and both values.
 
     Example:
         >>> from pantr.cad import create_circle, create_ruled
