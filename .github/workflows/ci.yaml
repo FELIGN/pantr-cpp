@@ -66,6 +66,8 @@ jobs:
             'bindings/*.h' 'bindings/*.hpp' 'bindings/*.cpp' 'providers/*.h' 'providers/*.hpp' \
             'providers/*.cpp' \
             | xargs clang-format --dry-run --Werror
+      - name: No C++ name the Windows SDK headers define as a macro
+        run: python tools/check_msvc_macros.py
       - name: The C ABI header compiles as C
         run: gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c include/pantr/mpi/comm_capsule.h
 

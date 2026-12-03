@@ -1,4 +1,4 @@
-.PHONY: help ext stubs stubs-check cpp cpp-clang clang-format-check test doctest coverage clean install ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check pre-pull-request docs
+.PHONY: help ext stubs stubs-check cpp cpp-clang clang-format-check msvc-macro-check test doctest coverage clean install ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check pre-pull-request docs
 
 help:
 	@echo "Commands:"
@@ -8,6 +8,7 @@ help:
 	@echo "  cpp       : build and run the C++ test suite (gcc-release preset)."
 	@echo "  cpp-clang : compile the C++ test suite with Clang, warnings as errors (clang-release preset)."
 	@echo "  clang-format-check: check the C++ sources' formatting with the pinned clang-format."
+	@echo "  msvc-macro-check: no C++ name that the Windows SDK headers define as a macro (near, far, min, max)."
 	@echo "  test      : run the test suite."
 	@echo "  doctest   : run the docstring examples in src/pantr."
 	@echo "  coverage  : generate a coverage report."
@@ -20,7 +21,7 @@ help:
 	@echo "  import-lint: check import boundaries (core must not import pantr.mpi)."
 	@echo "  dependency-check: no numba or threadpoolctl; scipy only in its boundary modules."
 	@echo "  docs      : build the documentation."
-	@echo "  pre-pull-request: check the C++ formatting, compile the C++ suite with Clang, build the extension, check its stubs, build and run the C++ suite with GCC, then lint, format, format check, type check, import lint, tests, coverage, and docs."
+	@echo "  pre-pull-request: check the C++ formatting and Windows macro names, compile the C++ suite with Clang, build the extension, check its stubs, build and run the C++ suite with GCC, then lint, format, format check, type check, import lint, tests, coverage, and docs."
 
 # Build the compiled extension and install it into src/pantr, where pytest.ini's `pythonpath = src`
 # finds it: no editable install, so every worktree runs its own build (design/packaging.md). The
@@ -128,6 +129,12 @@ clang-format-check:
 	fi
 	git ls-files -- $(CLANG_FORMAT_PATTERNS) | xargs $(CLANG_FORMAT) --dry-run --Werror
 
+# Only CI's msvc job compiles with the Windows SDK headers, whose macros `near`, `far`, `min` and
+# `max` break code GCC and Clang accept; this finds them before the push
+# (tools/check_msvc_macros.py, over the files of CLANG_FORMAT_PATTERNS).
+msvc-macro-check:
+	python tools/check_msvc_macros.py
+
 # Run the test suite. PYTEST_WORKERS defaults to 8, not auto:
 # pytest-xdist sizes `auto` from os.cpu_count(), which ignores the process affinity mask,
 # so on a shared many-core machine it starts far more workers than the CPUs allowed. CI
@@ -202,4 +209,4 @@ docs:
 	$(MAKE) -C docs html SPHINXOPTS="$(SPHINXOPTS)"
 
 # Aggregate target to run all checks before creating a pull request
-pre-pull-request: clang-format-check cpp-clang ext stubs-check cpp ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check test doctest coverage docs
+pre-pull-request: clang-format-check msvc-macro-check cpp-clang ext stubs-check cpp ruff-lint ruff-format ruff-format-check type-check import-lint dependency-check test doctest coverage docs
