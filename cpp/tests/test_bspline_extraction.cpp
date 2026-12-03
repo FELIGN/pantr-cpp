@@ -26,13 +26,16 @@
 
 #include <pantr/basis/lagrange_variant.hpp>
 #include <pantr/bspline/bspline.hpp>
+#include <pantr/bspline/evaluate.hpp>
 #include <pantr/bspline/extraction.hpp>
+#include <pantr/bspline/to_beziers.hpp>
 #include <pantr/change_basis.hpp>
 #include <pantr/core/errors.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <span>
@@ -41,6 +44,7 @@
 namespace bs = pantr::bspline;
 namespace oracle = bspline_oracle;
 using bspline_test::bernstein_exact;
+using bspline_test::bezier_exact;
 using bspline_test::clamped;
 using bspline_test::message_of;
 using bspline_test::periodic_knots;
@@ -577,6 +581,188 @@ TEST_CASE_TEMPLATE(
     bs::lagrange_structural_identity_mask<T>(space, variant, std::span<bool>(got.get(), n));
     for (std::size_t i = 0; i < n; ++i) {
       CHECK(got[i]);
+    }
+  }
+}
+
+namespace {
+
+/// A space built without snapping whose knots hold a cluster closer than its tolerance, and the
+/// parameters across the cluster. `evaluate` reads the stored knots value by value, so across the
+/// cluster the function moves from one control point to the next; extraction must read them the
+/// same way, one piece per stored interval.
+struct UnsnappedCluster {
+  const char* name;
+  std::vector<double> knots;
+  int degree;
+  std::vector<double> cps;
+  double lo;
+  double hi;
+};
+
+std::vector<UnsnappedCluster> unsnapped_clusters() {
+  return {
+      {"degree 1, a pair at the domain start",
+       {-1.0, 0.0, 1e-15, 1.0, 2.0},
+       1,
+       {3, 1, 5},
+       0.0,
+       1e-15},
+      {"degree 2, three knots at the domain start",
+       {-2.0, -1.0, 0.0, 5e-16, 1e-15, 1.0, 2.0, 3.0},
+       2,
+       {4, -3, 2, 6, 1},
+       0.0,
+       1e-15},
+      {"degree 1, an interior pair",
+       {0.0, 0.0, 0.5, 0.5 + 4e-16, 1.0, 1.0},
+       1,
+       {0, 1, 2, 3},
+       0.5,
+       0.5 + 4e-16},
+  };
+}
+
+/// The distinct stored values of the domain `knots[degree] .. knots[size - degree - 1]`: the ends
+/// of the pieces when the knots are read as stored.
+std::vector<double> stored_breaks(const std::vector<double>& knots, int degree) {
+  const auto p = static_cast<std::size_t>(degree);
+  std::vector<double> out;
+  for (std::size_t i = p; i < knots.size() - p; ++i) {
+    if (out.empty() || knots[i] != out.back()) {
+      out.push_back(knots[i]);
+    }
+  }
+  return out;
+}
+
+/// The parameters checked in `[lo, hi]`: every stored break there, and the points a half and
+/// nine tenths of the way across each stored interval inside it.
+std::vector<double> cluster_parameters(const std::vector<double>& breaks, double lo, double hi) {
+  std::vector<double> out;
+  for (std::size_t i = 0; i < breaks.size(); ++i) {
+    if (breaks[i] < lo || breaks[i] > hi) {
+      continue;
+    }
+    out.push_back(breaks[i]);
+    if (i + 1 < breaks.size() && breaks[i + 1] <= hi) {
+      const double w = breaks[i + 1] - breaks[i];
+      out.push_back(breaks[i] + 0.5 * w);
+      out.push_back(breaks[i] + 0.9 * w);
+    }
+  }
+  return out;
+}
+
+/// The piece covering `u`: the last break at or left of it, the last piece at the end.
+std::size_t piece_of(std::span<const double> breaks, double u) {
+  std::size_t i = 0;
+  while (i + 2 < breaks.size() && breaks[i + 1] <= u) {
+    ++i;
+  }
+  return i;
+}
+
+/// The exact Lagrange basis on the `degree + 1` equispaced nodes `k / degree` of `[0, 1]` at `s`.
+std::vector<Rational> equispaced_lagrange_exact(int degree, const Rational& s) {
+  std::vector<Rational> out;
+  for (int k = 0; k <= degree; ++k) {
+    Rational l = 1;
+    for (int m = 0; m <= degree; ++m) {
+      if (m != k) {
+        l *= (s - Rational(m, degree)) / (Rational(k, degree) - Rational(m, degree));
+      }
+    }
+    out.push_back(l);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "extraction of an unsnapped space reads the stored knots: a piece per stored interval, "
+    "agreeing with evaluate inside a sub-tolerance cluster") {
+  // #107. The interval queries are held to the stored distinct values, taken from the knot vector
+  // here rather than from the space. The values are held to `evaluate`, which reads the stored
+  // knots value by value (an exact Cox-de Boor agrees with it, #107's reproduction), at every
+  // parameter of the cluster, each on the piece the space's own breaks say covers it. Each piece is
+  // evaluated exactly from its stored control points (the Bernstein, Lagrange or cardinal basis in
+  // rationals), so the only rounding is the extraction's and `evaluate`'s. Bound: #107's
+  // `8 (p + 1) u max|P|`.
+  using pantr::basis::LagrangeVariant;
+  for (const UnsnappedCluster& c : unsnapped_clusters()) {
+    CAPTURE(c.name);
+    const bs::BsplineSpace1D<double> space(std::span<const double>(c.knots), c.degree, false,
+                                           false);
+    REQUIRE(std::equal(space.knots().begin(), space.knots().end(), c.knots.begin(), c.knots.end()));
+    REQUIRE(c.hi - c.lo < space.tolerance());
+    const bs::Bspline<double> crv(
+        bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
+        std::span<const double>(c.cps), false);
+    const auto order = static_cast<std::size_t>(c.degree) + 1;
+    const std::vector<double> breaks = stored_breaks(c.knots, c.degree);
+    const std::size_t n_pieces = breaks.size() - 1;
+
+    // The interval queries count and index the stored intervals.
+    CHECK(static_cast<std::size_t>(space.num_intervals()) == n_pieces);
+    const std::span<const double> uk = space.unique_knots_and_multiplicity(true).first;
+    CHECK(std::equal(uk.begin(), uk.end(), breaks.begin(), breaks.end()));
+    const auto first = space.first_basis_per_interval();
+    CHECK(first.size() == n_pieces);
+    for (std::size_t i = 0; i < (std::min)(n_pieces, first.size()); ++i) {
+      // The functions non-zero on `[breaks[i], breaks[i + 1])` start at `k - degree`, `k` the last
+      // position of `breaks[i]`.
+      std::size_t k = 0;
+      while (k + 1 < c.knots.size() && c.knots[k + 1] <= breaks[i]) {
+        ++k;
+      }
+      CHECK(first[i] == static_cast<std::int64_t>(k) - c.degree);
+    }
+
+    // The pieces, operators and flags the space returns, one per interval it counts.
+    const auto n_int = static_cast<std::size_t>(space.num_intervals());
+    std::unique_ptr<bool[]> flags(new bool[n_int]);
+    space.cardinal_intervals(std::span<bool>(flags.get(), n_int));
+    const bs::BezierDecomposition<double> dec = bs::to_beziers<double>(crv);
+    REQUIRE(dec.beziers.size() == n_int);
+    NdArray<double> lag({n_int, order, order}, pantr::for_overwrite);
+    bs::lagrange_extraction_operators<double>(space, LagrangeVariant::equispaces, lag.view<3>());
+    NdArray<double> card({n_int, order, order}, pantr::for_overwrite);
+    bs::cardinal_extraction_operators<double>(space, card.view<3>());
+    std::vector<Rational> unit;  // -p, ..., p + 1: the cardinal basis is its central interval's
+    for (int k = -c.degree; k <= c.degree + 1; ++k) {
+      unit.emplace_back(k);
+    }
+
+    const double bound = 8.0 * static_cast<double>(c.degree + 1) * unit_roundoff<double>() *
+                         oracle::max_abs_control_point<double>(crv);
+    for (const double u : cluster_parameters(breaks, c.lo, c.hi)) {
+      CAPTURE(u);
+      const double want =
+          bs::evaluate<double, double>(crv, pantr::mdview<const double, 2>(&u, 1, 1)).data()[0];
+      const std::size_t i = piece_of(uk, u);
+      const Rational a = oracle::exact(uk[i]);
+      const Rational s = (oracle::exact(u) - a) / (oracle::exact(uk[i + 1]) - a);
+      const std::vector<Rational> s_vec = {s};
+      CHECK(std::abs(static_cast<double>(bezier_exact<double>(dec.beziers[i], s_vec)[0]) - want) <=
+            bound);
+      // The Lagrange and cardinal operators map their bases to the B-splines of the piece:
+      // `value = sum_j P_{first + j} sum_k C[j][k] basis_k(s)`.
+      const std::vector<Rational> lagrange = equispaced_lagrange_exact(c.degree, s);
+      oracle::BasisAt cardinal(unit, c.degree, s, static_cast<std::size_t>(c.degree));
+      Rational by_lagrange = 0;
+      Rational by_cardinal = 0;
+      for (std::size_t j = 0; j < order; ++j) {
+        const Rational cp = oracle::exact(c.cps[static_cast<std::size_t>(first[i]) + j]);
+        for (std::size_t k = 0; k < order; ++k) {
+          by_lagrange += cp * oracle::exact(lag.data()[(i * order + j) * order + k]) * lagrange[k];
+          by_cardinal +=
+              cp * oracle::exact(card.data()[(i * order + j) * order + k]) * cardinal.deriv(k, 0);
+        }
+      }
+      CHECK(std::abs(static_cast<double>(by_lagrange) - want) <= bound);
+      CHECK(std::abs(static_cast<double>(by_cardinal) - want) <= bound);
     }
   }
 }

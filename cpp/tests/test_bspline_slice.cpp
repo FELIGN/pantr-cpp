@@ -790,3 +790,56 @@ TEST_CASE("slice: refusals and their messages") {
   CHECK(message_of([&] { (void)bs::boundary_point<double>(curve, 0, -1); }) ==
         "side must be 0 or 1, got -1.");
 }
+
+TEST_CASE(
+    "slice and evaluate agree beside an unsnapped start cluster that is open only within the "
+    "tolerance") {
+  // #107. The first `degree + 1` knots lie within the tolerance of each other without being equal,
+  // in a space built without snapping, with `degree + 1` functions. Read as stored, the start is
+  // not one knot repeated `degree + 1` times, so the space is no Bézier piece: `evaluate` takes the
+  // Cox-de Boor recurrence on the stored knots, as the slice does. Taken as one within the
+  // tolerance, `evaluate` took the Bernstein form on `[knots[p], knots[n]]` instead, which differs
+  // from the stored function by up to `(p - 1) w` near the start, `w` the cluster's width. Oracle:
+  // `evaluate` at `u = 1e-6`, within #107's `8 (p + 1) u max|P|`. The cluster's shapes: equally
+  // spaced over `1e-15` and over `1.7e-15`, and a spike (the first `p` knots at 0, then
+  // `1.7e-15`). A cluster of equal knots (the control) is a Bézier piece.
+  struct Shape {
+    const char* name;
+    double width;
+    bool spike;
+  };
+  const std::vector<Shape> shapes = {{"equal 1e-15", 1e-15, false},
+                                     {"equal 1.7e-15", 1.7e-15, false},
+                                     {"spike", 1.7e-15, true},
+                                     {"equal knots", 0.0, false}};
+  for (const Shape& shape : shapes) {
+    for (int degree = 2; degree <= 5; ++degree) {
+      CAPTURE(shape.name);
+      CAPTURE(degree);
+      const auto p = static_cast<std::size_t>(degree);
+      std::vector<double> knots;
+      for (std::size_t j = 0; j <= p; ++j) {
+        const double fraction =
+            shape.spike ? (j == p ? 1.0 : 0.0) : static_cast<double>(j) / static_cast<double>(p);
+        knots.push_back(fraction * shape.width);
+      }
+      knots.insert(knots.end(), p + 1, 1.0);
+      const bs::BsplineSpace1D<double> space(sp(knots), degree, false, false);
+      REQUIRE(knots[p] - knots[0] <= space.tolerance());
+      CHECK(space.has_bezier_like_knots() == (shape.width == 0.0));
+      std::vector<double> cps;
+      for (std::size_t i = 0; i <= p; ++i) {
+        cps.push_back(i % 2 == 0 ? 1.0 : -1.0);
+      }
+      const bs::Bspline<double> crv(
+          bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}), sp(cps), false);
+      const double u = 1e-6;
+      const double by_evaluate =
+          bs::evaluate<double, double>(crv, pantr::mdview<const double, 2>(&u, 1, 1)).data()[0];
+      const double by_slice = bs::slice_point<double>(crv, 0, u).data()[0];
+      const double agree = 8.0 * static_cast<double>(degree + 1) * unit_roundoff<double>() *
+                           oracle::max_abs_control_point<double>(crv);
+      CHECK(std::abs(by_slice - by_evaluate) <= agree);
+    }
+  }
+}
