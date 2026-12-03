@@ -8,22 +8,20 @@ itself inflicts on a thread. The assertion compares the largest gap with half th
 The margin, derived. Let ``D`` be a try's duration. A held GIL leaves a gap of about ``D``, which is
 not under ``D / 2``, so it fails on every try, whatever else the machine does. A released call
 passes when the ticker's stall ``S`` in the call is under ``D / 2``. ``S`` is the machine's: a
-loaded or shared host deschedules a sleeping thread for ten milliseconds and more (the macOS wheel
-runners show 10 to 14 ms, a Linux server under foreign jobs up to 16 ms), which a margin taken
-against the 1 ms wake period alone does not allow for. So ``S`` is measured in the same session,
-on a control that certainly does not hold the GIL, a sleeping call under the same ticker
-(``_control_stall``, the largest gap of several tries), and a try tells only if ``D`` is at least
-``_STALL_MARGIN * S`` (``_floor``): then ``D / 2``, the threshold, is at least twice the stall the
-control showed. The factor is a heuristic, not derived: the control is one finite sample of a stall
-with a tail, so it leaves a margin over that sample and bounds nothing. Where ``S`` is small the
-floor is ``_MIN_DURATION``, below which the gap and the wake period are not an order of magnitude
-apart. How long a call takes depends on the machine, by far
-more for one bound by memory, whose speed follows the cache, so no fixed input is long enough on
-every machine: each case builds its input at a scale, starts at one where the call is already
-above the work at which the binding releases the GIL (``gil_release_min_ops`` in
-``bindings/src/arrays.hpp``), or builds a high-degree exact reduction operator the process table
-does not hold yet, and is grown on the machine that runs it until the call is long enough to tell,
-which is at least the floor ``S`` sets.
+loaded or shared host deschedules a sleeping thread for many wake periods (the CI runners of #109
+do), which a margin taken against the 1 ms wake period alone does not allow for. So ``S`` is
+measured in the same session, on a control that certainly does not hold the GIL, a sleeping call
+under the same ticker (``_control_stall``, the largest gap of several tries), and a try tells only
+if ``D`` is at least ``_STALL_MARGIN * S`` (``_floor``): then ``D / 2``, the threshold, is at least
+twice the stall the control showed. The factor is a heuristic, not derived: the control is one
+finite sample of a stall with a tail, so it leaves a margin over that sample and bounds nothing.
+Where ``S`` is small the floor is ``_MIN_DURATION``, below which the gap and the wake period are not
+an order of magnitude apart. How long a call takes depends on the machine, by far more for one bound
+by memory, whose speed follows the cache, so no fixed input is long enough on every machine: each
+case builds its input at a scale, starts at one where the call is already above the work at which
+the binding releases the GIL (``gil_release_min_ops`` in ``bindings/src/arrays.hpp``), or builds a
+high-degree exact reduction operator the process table does not hold yet, and is grown on the
+machine that runs it until the call is long enough to tell, which is at least the floor ``S`` sets.
 The cases cover the Bezier operations that reach the thread pool, the reductions and fits that run
 exact or dense solves, the grids' serial passes over their cells, and the B-spline refinements,
 modifications and CAD constructions. ``l2_project_bspline`` releases it too but is absent: its
@@ -875,7 +873,7 @@ def test_the_results_destruction_is_not_timed() -> None:
 
     The result's destruction runs under the GIL: a bare ``call()`` destroys it inside the window,
     where a call that releases the GIL meanwhile is charged a gap that is not its own. Bug caught:
-    the ``derivative`` case's 3 to 12 ms gap on Linux, which was the destruction of its result.
+    part of the ``derivative`` case's gap on Linux was the destruction of its result.
     """
     items = 10_000_000
     t0 = time.perf_counter()
@@ -936,7 +934,7 @@ def _gil_stalls(burst: float, rest: float) -> Iterator[None]:
 def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil() -> None:
     """A call that releases the GIL passes where the ticker is stalled as the CI runners stall it.
 
-    The stalls are 13 ms bursts every 17 ms, the size of those the macOS wheel job showed, held by a
+    The stalls are bursts of the size #109 reports for the macOS wheel job, held by a
     thread that has nothing to do with the call: a sleeping call releases the GIL throughout, so
     every gap is the stall's.
     """
