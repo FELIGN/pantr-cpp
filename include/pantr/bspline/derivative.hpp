@@ -93,6 +93,42 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
   }
 }
 
+/// Refuse the derivative of a periodic direction whose seam the derivative cannot hold.
+///
+/// The derivative of degree `p >= 2` has degree `p - 1` and keeps the seam multiplicity, which a
+/// periodic space holds at most `degree` times (`check_periodic_seam`): a seam of `p` copies (a
+/// `C^0` seam) would become discontinuous, so it is refused here, by name, before the result's
+/// space is built and refuses it with a message about a space the caller never made. At `p = 1` the
+/// derivative has degree 0, which does not limit a seam. A non-periodic direction is not concerned.
+/// Either seam class counts, as the space's own check reads both.
+///
+/// Args:
+///     space (const BsplineSpace1D<T>&): The space of the direction differentiated.
+///     direction (std::size_t): That direction, for the message.
+///
+/// Raises:
+///     value_error: The direction is periodic, of degree 2 or more, with a seam of `degree`
+///         copies; the message names the direction, the seam multiplicity and the degree, and
+///         points to the open form.
+template <StorageFloat T>
+void check_periodic_derivative_seam(const BsplineSpace1D<T>& space, std::size_t direction) {
+  const int p = space.degree();
+  if (!space.periodic() || p < 2) {
+    return;
+  }
+  const std::span<const std::int64_t> mults = space.unique_knots_and_multiplicity(true).second;
+  const std::int64_t m = (std::max)(mults.front(), mults.back());
+  if (m < p) {
+    return;
+  }
+  throw value_error("Cannot differentiate a periodic B-spline in direction " +
+                    std::to_string(direction) + " whose seam is not C^1 (seam multiplicity " +
+                    std::to_string(m) + " >= degree " + std::to_string(p) +
+                    "): its derivative is discontinuous at the seam and has no periodic "
+                    "representation. Differentiate the open form instead: to_open_bspline, then "
+                    "derivative.");
+}
+
 /// A hodograph's knots and control points with every knot copy past `degree + 1` dropped, each with
 /// its basis function.
 ///
@@ -161,11 +197,14 @@ template <StorageFloat T>
 ///     Bspline<T>: The derivative: degree `p - 1` in `direction`, the other degrees unchanged.
 ///
 /// Raises:
-///     value_error: `direction` is out of range; the degree there is 0; or `b` is rational.
+///     value_error: `direction` is out of range; the degree there is 0; `b` is rational; or the
+///         direction is periodic, of degree 2 or more, with a seam of `degree` copies (a `C^0`
+///         seam), whose derivative would be discontinuous there and has no periodic form.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> derivative_nonrational(const Bspline<T>& b, long long direction) {
   detail::check_derivative_request(b, direction, "derivative_nonrational");
   const auto dir = static_cast<std::size_t>(direction);
+  detail::check_periodic_derivative_seam<T>(b.space().spaces()[dir], dir);
   return detail::map_directions<T>(
       b, [&](std::size_t d) { return d == dir; },
       [&](std::size_t /*d*/, const BsplineSpace1D<T>& space,

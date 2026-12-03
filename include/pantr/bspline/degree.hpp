@@ -844,6 +844,50 @@ template <StorageFloat T>
       });
 }
 
+namespace detail {
+
+/// Refuse the reduction of a periodic direction whose reduced space would have too few functions.
+///
+/// The reduced periodic space keeps `max(1, m - dec)` copies of the seam and of each interior
+/// breakpoint of multiplicity `m` (`coarsen_knots_after_reduction`, and the seam in
+/// `reduce_degree`), and a periodic space has as many basis functions as the knots of one period,
+/// the seam counted once (`num_basis` of the vector `to_periodic_1d` builds, its seam copies
+/// numbering `m_bdy`). A space needs at least `degree + 1` of them (the construction check of
+/// `BsplineSpace1D`), so a shortfall is refused here, naming the reduction and the count, before
+/// anything is reduced. The count is at least the seam's one copy, so a reduction to degree 0 never
+/// meets this and keeps its own refusal (`check_boundary_multiplicity`).
+///
+/// Args:
+///     new_degree (int): The degree after reduction.
+///     dec (int): The decrement, `> 0`.
+///     m_bdy (std::int64_t): The seam multiplicity of the original.
+///     interior_mults (std::span<const std::int64_t>): The multiplicities of its interior
+///         breakpoints, those in the domain between the seam's two ends.
+///     direction (std::size_t): The direction, for the message.
+///
+/// Raises:
+///     value_error: The reduced space would have fewer than `new_degree + 1` basis functions.
+inline void check_periodic_reduction_size(int new_degree, int dec, std::int64_t m_bdy,
+                                          std::span<const std::int64_t> interior_mults,
+                                          std::size_t direction) {
+  std::int64_t count = (std::max)(std::int64_t{1}, m_bdy - dec);
+  for (const std::int64_t m : interior_mults) {
+    count += (std::max)(std::int64_t{1}, m - dec);
+  }
+  if (count > new_degree) {
+    return;
+  }
+  throw value_error("Cannot reduce the degree of a periodic B-spline in direction " +
+                    std::to_string(direction) + " by " + std::to_string(dec) +
+                    ": the reduced space, of degree " + std::to_string(new_degree) +
+                    ", would have " + std::to_string(count) + " basis functions, fewer than the " +
+                    std::to_string(new_degree + 1) +
+                    " (degree + 1) a periodic space needs. Reduce the open form instead: "
+                    "to_open_bspline, then reduce_degree.");
+}
+
+}  // namespace detail
+
 /// Reduce the degree of a B-spline.
 ///
 /// Decomposes to Bézier segments, reduces each segment, and coarsens the knot vector to restore the
@@ -877,8 +921,9 @@ template <StorageFloat T>
 ///     value_error: Invalid decrements (the number does not match the dimension; one is negative;
 ///         none is positive; one exceeds the degree); one is not periodic and its knot vector is
 ///         not clamped; one is periodic and `to_open_1d` refuses it (a knot distinct from the seam
-///         within `tol` of it); or a rational result has a control weight that is not strictly
-///         positive.
+///         within `tol` of it); one is periodic and its reduced space would have fewer than
+///         `degree + 1` basis functions (`detail::check_periodic_reduction_size`); or a rational
+///         result has a control weight that is not strictly positive.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> reduce_degree(const Bspline<T>& b, std::span<const long long> decrements) {
   if (decrements.size() != b.dim()) {
@@ -929,6 +974,7 @@ template <StorageFloat T>
 
         if (space.periodic()) {
           const std::int64_t m_bdy = orig_mults[0];
+          detail::check_periodic_reduction_size(new_degree, dec, m_bdy, interior_mults, d);
           KnotsAndCtrl<T> open = to_open_1d<T>(space.knots(), p, flat, true, tol);
           // Neither clause can fail here: `to_open_1d` writes both end runs, and the interior runs
           // are the space's, which the construction check bounds (see the open path below). The

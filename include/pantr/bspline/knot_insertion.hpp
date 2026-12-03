@@ -199,6 +199,49 @@ void check_piece_end(std::span<const T> piece, T end, std::string_view what, dou
   }
 }
 
+/// The knots to insert into a periodic direction, split into those at its seam and the rest.
+///
+/// Attributes:
+///     seam (std::int64_t): How many of the values lie at the seam, at either end of the domain.
+///     rest (std::vector<T>): The other values, in their order.
+template <StorageFloat T>
+struct SeamSplit {
+  std::int64_t seam{};
+  std::vector<T> rest;
+};
+
+/// Split the values to insert into a periodic direction into those at its seam and the rest.
+///
+/// A value is at the seam when it is within `tol` of the domain start `a` or of the domain end `b`,
+/// as the multiplicity count of `compute_inserted_knot_vector` reads it: the two ends are one knot
+/// of a periodic space, and each value there is one more copy of it. The open form, through which
+/// a periodic direction is refined, already holds `degree + 1` copies of each end and takes no
+/// more, so the seam values are not inserted there: they raise the seam multiplicity of the
+/// periodic result, which the open form does not change.
+///
+/// Args:
+///     new_knots (std::span<const T>): The values to insert.
+///     a (T): The domain start.
+///     b (T): The domain end.
+///     tol (double): Absolute parametric tolerance.
+///
+/// Returns:
+///     SeamSplit<T>: The seam values counted, and the others.
+template <StorageFloat T>
+[[nodiscard]] SeamSplit<T> split_seam_knots(std::span<const T> new_knots, T a, T b, double tol) {
+  SeamSplit<T> out;
+  for (const T v : new_knots) {
+    const bool at_a = static_cast<double>(std::abs(static_cast<T>(v - a))) <= tol;
+    const bool at_b = static_cast<double>(std::abs(static_cast<T>(v - b))) <= tol;
+    if (at_a || at_b) {
+      ++out.seam;
+    } else {
+      out.rest.push_back(v);
+    }
+  }
+  return out;
+}
+
 }  // namespace detail
 
 /// Convert a single parametric direction to an open (clamped) knot vector.
@@ -392,7 +435,9 @@ template <StorageFloat T>
 /// Insert knots in the directions of a B-spline.
 ///
 /// The control points are updated so that the new B-spline represents the same geometry. A
-/// periodic direction is converted to open form, refined and converted back.
+/// periodic direction is converted to open form, refined and converted back; values at its seam
+/// are not inserted in the open form, which holds the seam already, and raise the seam
+/// multiplicity of the periodic result.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline.
@@ -405,7 +450,9 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: `new_knots.size() != dim` ("new_knots sequence length ..."); every direction is
-///         skipped; or as `compute_inserted_knot_vector` for a direction.
+///         skipped; as `compute_inserted_knot_vector` for a direction; or a periodic direction of
+///         positive degree gets values at its seam that raise its seam multiplicity above the
+///         degree (each value within `tol` of either domain end is one more copy of the seam).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> insert_knots(const Bspline<T>& b,
                                       std::span<const std::span<const T>> new_knots) {
@@ -436,10 +483,20 @@ template <StorageFloat T>
     BsplineSpace1D<T> refined_space = space;
     if (space.periodic()) {
       const NdArray<T> flat = bezier::detail::flatten_along_axis<T>(current, shape, d);
-      const long long m_bdy = space.unique_knots_and_multiplicity(true).second[0];
+      const auto [lo, hi] = space.domain();
+      const detail::SeamSplit<T> split = detail::split_seam_knots<T>(new_knots[d], lo, hi, tol);
+      const long long m_bdy = space.unique_knots_and_multiplicity(true).second[0] + split.seam;
+      // Degree 0 has no seam rule (`check_periodic_seam`): `to_periodic_1d` refuses it below, with
+      // its own message.
+      if (p > 0 && m_bdy > p) {
+        detail::refuse_seam_above_degree<T>(lo, m_bdy, p,
+                                            "insert_knots: with the inserted seam knots, ");
+      }
       KnotsAndCtrl<T> open = to_open_1d<T>(space.knots(), p, flat.template view<2>(), true, tol);
       KnotsAndCtrl<T> refined =
-          insert_knots_1d<T>(open.knots, p, open.ctrl.template view<2>(), new_knots[d], tol);
+          split.rest.empty()
+              ? std::move(open)
+              : insert_knots_1d<T>(open.knots, p, open.ctrl.template view<2>(), split.rest, tol);
       KnotsAndCtrl<T> per =
           to_periodic_1d<T>(refined.knots, p, refined.ctrl.template view<2>(), m_bdy, tol);
       refined_space = BsplineSpace1D<T>(std::span<const T>(per.knots), p, true);
