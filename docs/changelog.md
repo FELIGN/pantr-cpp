@@ -1480,6 +1480,14 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`Bspline.reverse` of a periodic direction whose seam knot is repeated** (issue #128) returns the
+  reversed spline. Such a space may start its domain on any copy of the seam knot and ends it on the
+  first copy, and reflecting the knots reversed the order of the copies, so the reflected domain
+  ended on a later copy, which the space refuses: `reverse` raised `ValueError` about a knot vector
+  the caller had not built ("Keep only knots[0] to knots[8]"). The reflected knots are now moved by
+  the number of copies after the domain start, and the control points rolled with them. A space
+  whose domain starts on the last copy, as the periodic knot vectors the library builds do, is
+  reversed as before.
 - **`insert_knots` at a periodic seam is served while the seam stays within the degree** (issue
   #106). A periodic direction whose seam repeats `m <= degree - 1` times takes one more copy, a
   value at either end of the domain being one copy of the seam, and the result is the same

@@ -8,6 +8,7 @@
 
 #include "pantr/bezier/detail/net_ops.hpp"
 #include "pantr/bspline/bspline.hpp"
+#include "pantr/bspline/knots.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
@@ -22,14 +23,60 @@
 
 namespace pantr::bspline {
 
+namespace detail {
+
+/// The number of knots a reflected periodic knot vector is moved by, so that its domain starts on
+/// the same copy of the seam knot as the original's and ends on the first copy of it.
+///
+/// The domain of a periodic space starts on copy `c` of its start knot (`knots[degree]`, counted
+/// from the first copy) and ends on the first copy of its end knot. Reflecting the vector reverses
+/// the order of the copies, so the reflected domain would end on copy `m - 1 - c` of the end knot,
+/// `m` the multiplicity of the seam, and the space would be refused unless `c = m - 1`. Moving the
+/// reflected vector `m - 1 - c` knots towards its start (its periodic continuation filling the
+/// gap) restores the layout.
+///
+/// Args:
+///     knots (std::span<const T>): The knot vector of a periodic space.
+///     degree (int): Its degree.
+///     tol (double): The space's tolerance, with which its knot classes were cut.
+///
+/// Returns:
+///     std::size_t: `m - 1 - c`, zero when the domain starts on the last copy of its start knot.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::size_t reflected_seam_shift(std::span<const T> knots, int degree, double tol) {
+  const KnotClassification<T> cls = classify_knots<T>(knots, degree, tol);
+  std::size_t before = 0;
+  for (std::size_t k = 0; k < cls.lo_class; ++k) {
+    before += static_cast<std::size_t>(cls.classes.multiplicities[k]);
+  }
+  const std::size_t copy_of_start = static_cast<std::size_t>(degree) - before;
+  const auto copies_of_end = static_cast<std::size_t>(cls.classes.multiplicities[cls.hi_class]);
+  return copies_of_end - 1 - copy_of_start;
+}
+
+}  // namespace detail
+
 /// Reverse the orientation of one parametric direction.
 ///
 /// The knot vector is reflected about the middle of the domain, `a + b - knots` read backwards, so
 /// the domain is unchanged, and the control points are flipped along the direction. A periodic
 /// direction stores the first `n_stored` of its `n_full` wrapped control points; the full
 /// sequence, reversed, then needs a cyclic shift of `n_full - n_stored` as well, which is applied.
-/// The control points are copied, and each knot is one subtraction in `T` from the sum of the
-/// domain ends.
+///
+/// A periodic space whose seam knot is repeated needs one more step. Its domain ends on the first
+/// copy of the seam knot (the constructor refuses a later one) and starts on any copy of it, but
+/// reflection reverses the order of the copies, so the reflected vector is moved by `s` knots
+/// towards its start, `s` the number of copies of the seam knot after the domain start
+/// (`detail::reflected_seam_shift`); its first `s` knots, which the reflection leaves no knot for,
+/// continue the vector periodically (the knot one period, `n_stored` knots, later, less the domain
+/// length), and the control points are rolled by the same `s`. Where the domain starts on the last
+/// copy of the seam knot, as the library's own periodic vectors do, `s` is zero.
+///
+/// The control points are copied. Each knot is one subtraction in `T` from the sum of the domain
+/// ends, and each of the `s` continued ones a second subtraction of the domain length.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline.
@@ -49,18 +96,31 @@ template <StorageFloat T>
   const std::span<const T> knots = old_space.knots();
   const auto [lo, hi] = old_space.domain();
   const T sum = lo + hi;
+  const T length = hi - lo;
+  const std::size_t n_stored = b.shape()[d];
+  std::size_t moved = 0;
+  if (old_space.periodic()) {
+    moved = detail::reflected_seam_shift<T>(knots, old_space.degree(), old_space.tolerance());
+  }
+  // The reflected knot `i` is `sum - knots[size - 1 - i + moved]`; past the end of the vector
+  // (`moved` of them) the knots continue periodically, `knots[j] = knots[j - n_stored] + length`.
   std::vector<T> reflected(knots.size());
   for (std::size_t i = 0; i < knots.size(); ++i) {
-    reflected[i] = sum - knots[knots.size() - 1 - i];
+    const std::size_t j = knots.size() - 1 - i + moved;
+    if (j < knots.size()) {
+      reflected[i] = sum - knots[j];
+    } else {
+      const T wrapped = sum - knots[j - n_stored];
+      reflected[i] = wrapped - length;
+    }
   }
   std::vector<BsplineSpace1D<T>> spaces = whole.spaces();
   spaces[d] =
       BsplineSpace1D<T>(std::span<const T>(reflected), old_space.degree(), old_space.periodic());
   std::size_t shift = 0;
   if (old_space.periodic()) {
-    const std::size_t n_stored = b.shape()[d];
     const std::size_t n_full = knots.size() - static_cast<std::size_t>(old_space.degree()) - 1;
-    shift = (n_full - n_stored) % n_stored;
+    shift = (n_full - n_stored + moved) % n_stored;
   }
   return Bspline<T>(BsplineSpace<T>(std::move(spaces)),
                     bezier::detail::flip_along_axis<T>(b.control_points(), b.shape(), d, shift),
