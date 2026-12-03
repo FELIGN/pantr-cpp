@@ -49,7 +49,13 @@ template <StorageFloat U, StorageFloat T>
 }
 
 /// Convert one direction to another storage type: the knots cast, the degree and the periodicity
-/// kept, the space (its tolerance included) built from the cast knots as the constructor does.
+/// kept.
+///
+/// A narrowing cast builds the space from the cast knots as the constructor does, so
+/// its tolerance is that of `U` and snapping may merge knots the cast brought together. A widening
+/// cast keeps the stored knots and the source's tolerance (`BsplineSpace1D::from_state`): the cast
+/// is exact, so the knots are the source's, carrying its rounding, and judged under the finer
+/// tolerance of `U` a periodic float space would have no period.
 template <StorageFloat U, StorageFloat T>
 [[nodiscard]] BsplineSpace1D<U> astype_space_1d(const BsplineSpace1D<T>& s) {
   const std::span<const T> knots = s.knots();
@@ -58,7 +64,12 @@ template <StorageFloat U, StorageFloat T>
   for (const T k : knots) {
     cast.push_back(convert_value<U>(k));
   }
-  return BsplineSpace1D<U>(std::span<const U>(cast), s.degree(), s.periodic());
+  if constexpr (sizeof(U) > sizeof(T)) {
+    return BsplineSpace1D<U>::from_state(std::span<const U>(cast), s.degree(), s.periodic(),
+                                         s.tolerance());
+  } else {
+    return BsplineSpace1D<U>(std::span<const U>(cast), s.degree(), s.periodic());
+  }
 }
 
 }  // namespace detail
@@ -66,10 +77,12 @@ template <StorageFloat U, StorageFloat T>
 /// Convert a B-spline to another storage type.
 ///
 /// The knots and the control points are cast to `U`; the degrees, the periodicity and the
-/// rationality are kept. Each direction's space is rebuilt from its cast knots as the space
-/// constructor does (so its tolerance is that of `U`, and snapping may merge knots a narrowing
-/// cast brought together). Widening is exact. The same type returns `b` itself, sharing its
-/// representation.
+/// rationality are kept. A narrowing cast rebuilds each direction's space from its cast knots as
+/// the space constructor does (so its tolerance is that of `U`, and snapping may merge knots the
+/// cast brought together). A widening cast is exact and keeps each direction's tolerance, and its
+/// knots as stored: the widened space equals the source's, since a periodic space whose knots are
+/// periodic up to the rounding of the narrower type has no period under the finer tolerance of
+/// `U`. The same type returns `b` itself, sharing its representation.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline.
