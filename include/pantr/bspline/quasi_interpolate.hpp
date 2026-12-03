@@ -152,14 +152,14 @@ void llm_weight_row(const BsplineSpace1D<T>& space, std::size_t j, std::span<con
 /// break; the end interval for an abscissa outside the domain) when that interval lies in the
 /// function's support, and otherwise the nearest interval that does, distance counted in intervals
 /// (the left one first at equal distance; cyclically, in a periodic space, while a non-periodic
-/// space's search does not wrap). Where a periodic space's knots past the domain are
-/// the periodic images of its own, the abscissa misses the support only at a break of multiplicity
-/// at least `degree + 1` bounding it: the function ending there and the one starting there both
-/// have the mean of `degree` copies of the break as their abscissa, which lands on the break or
-/// rounds to either side of it, and the support of such a function is the single interval on the
-/// other side, a neighbour. Where they are not images, the wrapped abscissa can lie farther away.
-/// Membership is read from each interval's block (its first function at a probe point inside the
-/// interval), not from the comparison of the abscissa with the breaks.
+/// space's search does not wrap). The knots past a periodic space's domain are the periodic images
+/// of its own (the constructor refuses a vector that is not), so there the abscissa misses the
+/// support only at a break of multiplicity at least `degree + 1` bounding it: the function ending
+/// there and the one starting there both have the mean of `degree` copies of the break as their
+/// abscissa, which lands on the break or rounds to either side of it, and the support of such a
+/// function is the single interval on the other side, a neighbour. Membership is read from each
+/// interval's block (its first function at a probe point inside the interval), not from the
+/// comparison of the abscissa with the breaks.
 ///
 /// Raises:
 ///     value_error: A function has no interval of the domain in its support (a function lying
@@ -205,9 +205,9 @@ template <StorageFloat T>
     const auto above = static_cast<std::size_t>(it - breaks.begin());
     std::size_t mu = above == 0 ? 0 : (std::min)(above - 1, n_intervals - 1);
     if (!holds(mu, j)) {
-      // The abscissa is on, or rounded across, a break bounding the support, or (non-image ghost
-      // knots) wrapped away from it (see the docstring): take the nearest interval that holds the
-      // function, the left one first at equal distance, wrapping in a periodic space.
+      // The abscissa is on, or rounded across, a break bounding the support (see the docstring):
+      // take the nearest interval that holds the function, the left one first at equal distance,
+      // wrapping in a periodic space.
       const bool periodic = space.periodic();
       bool found = false;
       for (std::size_t d = 1; d < n_intervals && !found; ++d) {
