@@ -426,6 +426,34 @@ def test_mixed_make_compat_refuses_knots_that_round_to_one_float32() -> None:
 
 
 @pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("delta", [1e-7, 4e-7])
+def test_mixed_make_compat_merges_at_the_double_tolerance_whatever_the_first_type(
+    delta: float, swap: bool
+) -> None:
+    """The float32 knot ``0.3`` and the double knot ``0.3 + delta`` are two knots, in either order.
+
+    The merge tolerance is the double tolerance of the first curve's knots, ``8 eps`` of the knot
+    scale 1, about ``1.8e-15``, whichever type the first curve has: both inputs are widened to
+    double with the tolerance the space constructor gives the cast knots, as before a widening
+    kept the source tolerance. The two knots are further apart than that, so each curve receives
+    the other's knot. The result for the float32 curve is the two knots narrowed to float32,
+    which that space's own tolerance (about ``9.5e-7``) snaps to the first, ``0.3`` rounded to
+    float32; the double curve keeps both. Oracle: those two derivations, the same in both orders.
+    """
+    f32_knot = float(np.float32(0.3))
+    f32_curve = _curve(
+        np.zeros((4, 2)), degree=2, knots=[0.0] * 3 + [0.3] + [1.0] * 3, dtype=np.float32
+    )
+    f64_curve = _curve(np.zeros((4, 2)), degree=2, knots=[0.0] * 3 + [0.3 + delta] + [1.0] * 3)
+
+    out = make_compat(*((f64_curve, f32_curve) if swap else (f32_curve, f64_curve)))
+
+    interior = [o.space.spaces[0].knots[3:-3].tolist() for o in out]
+    expected_f32, expected_f64 = [f32_knot, f32_knot], [f32_knot, 0.3 + delta]
+    assert interior == ([expected_f64, expected_f32] if swap else [expected_f32, expected_f64])
+
+
+@pytest.mark.parametrize("swap", [False, True])
 def test_mixed_make_compat_at_degree_0_refuses_knots_that_round_to_one_float32(
     swap: bool,
 ) -> None:

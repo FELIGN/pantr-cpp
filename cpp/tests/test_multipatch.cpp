@@ -20,6 +20,7 @@
 
 #include <pantr/bspline/bspline.hpp>
 #include <pantr/bspline/convert.hpp>
+#include <pantr/bspline/knot_factories.hpp>
 #include <pantr/core/errors.hpp>
 #include <pantr/core/format.hpp>
 #include <pantr/multipatch/detect.hpp>
@@ -859,6 +860,41 @@ TEST_CASE(
   CHECK(mp::detail::detect_interfaces<double>(view(p), one_loose, 1e-12).empty());
 }
 
+TEST_CASE("detect: patches converted from float disagree where their interior knots disagree") {
+  // The detail overload the binding uses: a float patch is widened to double (`astype` keeps its
+  // float tolerance) and graded at the float tier. Interior knots 0.25 and 0.75 are far above the
+  // knot resolution of either type, and the shared edge's control points agree, so the knots alone
+  // decide. Oracle: the contract that patches disagreeing in interior knots share no interface,
+  // and the control case of equal knots, which is one.
+  const double strict_f = static_cast<double>(pantr::tolerance::get_strict<float>());
+  const double strict_d = static_cast<double>(pantr::tolerance::get_strict<double>());
+  const std::vector<double> float_float = {strict_f, strict_f};
+  const std::vector<double> float_double = {strict_f, strict_d};
+  const std::vector<double> double_float = {strict_d, strict_f};
+  const std::vector<Dir> quarter = {dir3(), Dir{clamped(2, {0.25}), 2}};
+  const std::vector<Dir> three_quarters = {dir3(), Dir{clamped(2, {0.75}), 2}};
+  const bs::Bspline<float> first_f = lattice<float>(quarter, {0.0, 0.0});
+  const bs::Bspline<float> second_f = lattice<float>(three_quarters, {1.0, 0.0});
+  const std::vector<mp::Interface> one = {iface(0, 1, 1, 0, {1}, {false})};
+
+  const std::vector<bs::Bspline<double>> both_float = {bs::astype<double>(first_f),
+                                                       bs::astype<double>(second_f)};
+  CHECK(mp::detail::detect_interfaces<double>(view(both_float), float_float, std::nullopt).empty());
+  const std::vector<bs::Bspline<double>> float_first = {
+      bs::astype<double>(first_f), lattice<double>(three_quarters, {1.0, 0.0})};
+  CHECK(
+      mp::detail::detect_interfaces<double>(view(float_first), float_double, std::nullopt).empty());
+  const std::vector<bs::Bspline<double>> float_second = {lattice<double>(quarter, {0.0, 0.0}),
+                                                         bs::astype<double>(second_f)};
+  CHECK(mp::detail::detect_interfaces<double>(view(float_second), double_float, std::nullopt)
+            .empty());
+
+  const std::vector<bs::Bspline<double>> equal_knots = {bs::astype<double>(first_f),
+                                                        lattice<double>(quarter, {1.0, 0.0})};
+  CHECK(mp::detail::detect_interfaces<double>(view(equal_knots), float_double, std::nullopt) ==
+        one);
+}
+
 TEST_CASE("detect: the result does not depend on the number of threads") {
   // A grid of unit boxes, 5 per side: 125 patches, 750 sides, so the loop is above the work model's
   // threshold and runs on the pool. The interfaces follow from the construction: each patch meets
@@ -1126,6 +1162,82 @@ TEST_CASE("astype: widening is exact and round-trips") {
       CHECK(kd[i] == static_cast<double>(kf[i]));
     }
   }
+}
+
+namespace {
+
+// A periodic float spline of the uniform layout `uniform_periodic_knots` builds, control points
+// 0, 1, ...; its knots carry float rounding, which a periodic space of float tolerance accepts.
+bs::Bspline<float> uniform_periodic_float_spline(long long n, long long p, long long c, double a,
+                                                 double b) {
+  const std::vector<float> knots =
+      bs::uniform_periodic_knots<float>(n, p, c, static_cast<float>(a), static_cast<float>(b));
+  const bs::BsplineSpace1D<float> space(std::span<const float>(knots), static_cast<int>(p), true);
+  std::vector<float> cp(static_cast<std::size_t>(space.num_basis()));
+  for (std::size_t i = 0; i < cp.size(); ++i) {
+    cp[i] = static_cast<float>(i);
+  }
+  return bs::Bspline<float>(bs::BsplineSpace<float>({space}), std::span<const float>(cp), false);
+}
+
+}  // namespace
+
+TEST_CASE("astype: widening a periodic float space keeps the source tolerance") {
+  // The knots of a float periodic space are periodic up to float rounding, `8 eps_f scale`; judged
+  // under the double tolerance they have no period. Oracle: the source's own tolerance and knots,
+  // and the closed-form count n (p - c) of functions.
+  const bs::Bspline<float> smallest = uniform_periodic_float_spline(3, 1, 0, 0.0, 1.0);
+  const bs::Bspline<double> widened = bs::astype<double>(smallest);
+  const bs::BsplineSpace1D<double> wide = widened.space().spaces()[0];
+  const bs::BsplineSpace1D<float> source = smallest.space().spaces()[0];
+  CHECK(wide.periodic());
+  CHECK(wide.num_basis() == 3);
+  CHECK(wide.tolerance() == source.tolerance());
+  CHECK(wide.tolerance() > bs::knot_tolerance<double>(wide.knots()));
+}
+
+TEST_CASE("astype: every uniform float periodic layout widens to the same space") {
+  // Degrees 0 to 4, every continuity, 1 to 6 intervals, on two domains: the layouts with at least
+  // p + 1 functions are spaces.
+  std::size_t widened_count = 0;
+  for (const std::pair<double, double>& domain : {std::pair{0.0, 1.0}, std::pair{-1.3, 2.9}}) {
+    for (long long p = 0; p <= 4; ++p) {
+      for (long long c = (p == 0 ? -1 : 0); c <= p - 1; ++c) {
+        for (long long n = 1; n <= 6; ++n) {
+          if (n * (p - c) < p + 1) {
+            continue;
+          }
+          CAPTURE(domain.first);
+          CAPTURE(p);
+          CAPTURE(c);
+          CAPTURE(n);
+          const bs::Bspline<float> f =
+              uniform_periodic_float_spline(n, p, c, domain.first, domain.second);
+          const bs::Bspline<double> d = bs::astype<double>(f);
+          const bs::BsplineSpace1D<float> source = f.space().spaces()[0];
+          const bs::BsplineSpace1D<double> wide = d.space().spaces()[0];
+          CHECK(wide.periodic());
+          CHECK(wide.num_basis() == source.num_basis());
+          CHECK(wide.tolerance() == source.tolerance());
+          REQUIRE(wide.knots().size() == source.knots().size());
+          for (std::size_t i = 0; i < source.knots().size(); ++i) {
+            CHECK(wide.knots()[i] == static_cast<double>(source.knots()[i]));
+          }
+          ++widened_count;
+        }
+      }
+    }
+  }
+  CHECK(widened_count == 98);
+}
+
+TEST_CASE("astype: narrowing and the same type keep the tolerance of the target type") {
+  const std::vector<Dir> dirs = {Dir{clamped(2, {0.1}), 2}};
+  const bs::Bspline<double> b = bspline_test::make_spline<double>(dirs, 1, false, 5);
+  const bs::Bspline<float> f = bs::astype<float>(b);
+  const bs::BsplineSpace1D<float> space = f.space().spaces()[0];
+  CHECK(space.tolerance() == bs::knot_tolerance<float>(space.knots()));
+  CHECK(bs::astype<double>(b).space().spaces()[0].tolerance() == b.space().spaces()[0].tolerance());
 }
 
 TEST_CASE("astype: the same type is the same value, and a value beyond the range is refused") {

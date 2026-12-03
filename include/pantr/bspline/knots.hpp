@@ -228,6 +228,10 @@ template <StorageFloat T>
 /// Number of basis functions: `size - degree - 1`, less `regularity + 1` for a periodic space,
 /// where the regularity at the domain start is `degree` minus the first domain knot's multiplicity.
 ///
+/// For a periodic space this is the number of knots from the first copy of the domain start to the
+/// domain end, which is the period `S` in knots only where the domain ends on the first copy of
+/// its end knot (`check_periodic_structure` refuses a vector that does not).
+///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
@@ -409,6 +413,91 @@ void check_no_class_exceeds_degree_plus_one(const KnotClasses<T>& classes, int d
                       std::to_string(degree) + ": a knot may repeat at most degree + 1 = " +
                       std::to_string(degree + 1) + " times.");
   }
+}
+
+/// Refuse a periodic knot vector that has no period, or whose domain does not end on the first
+/// copy of its end knot.
+///
+/// The period in knots `S` is the number of knots in `[a, b)`, `a` and `b` the domain ends: the
+/// multiplicities of the classes from the one holding `a` up to, not including, the one holding
+/// `b`. A periodic vector satisfies `knots[i + S] = knots[i] + (b - a)` for every `i` with `i + S`
+/// in the vector, ghost knots included, and its `num_basis` is `S` only where the domain end
+/// `knots[size - degree - 1]` is the first copy of `b`, since `num_basis` counts the knots from the
+/// first copy of `a` to the domain end. A later copy counts the copies before it as well, one basis
+/// function too many per copy, and the wrapped spline jumps at the seam.
+///
+/// The shift is compared under `tol`, the tolerance that classes and snapping use (`8 eps scale`).
+/// That vectors built by the library's routes pass is observed, not derived. A knot built by the
+/// usual routes is within `2 eps scale` of its exact value (`knot_merge_safety`), so each of the
+/// differences `knots[i + S] - knots[i]` and `b - a` is within `4 eps scale` of the exact length,
+/// and the two differ by at most `8 eps scale`, which is all of `tol`; the comparison's own
+/// rounding (the differences are formed in double: up to about `eps scale` for `double` knots,
+/// far below the tolerance for `float` ones) comes on top, so the bound does not close. The check
+/// spends the margin `knot_merge_safety` admits over its derived bound for a pair of knots, on a
+/// combination of four. What backs it is observation: the layouts of `uniform_periodic_knots` over
+/// the degrees, continuities, interval counts and domains of `TestUniformPeriodicLayouts`
+/// (`tests/test_bspline_periodic_structure.py`) and of the widening cases of
+/// `cpp/tests/test_multipatch.cpp` are all accepted. An exact comparison refuses those layouts,
+/// whose knots carry that rounding.
+///
+/// Args:
+///     knots (std::span<const T>): The knot vector as the space stores it, non-decreasing.
+///     degree (int): The degree, `>= 0`.
+///     classes (const KnotClasses<T>&): The vector's knot classes, all of them.
+///     domain_classes (std::pair<std::size_t, std::size_t>): The indices of the classes of the
+///         first and of the last domain knot, the first below the second (the domain has an
+///         interval).
+///     tol (double): The space's absolute parametric tolerance.
+///
+/// Raises:
+///     value_error: `knots[i + S] - knots[i]` is not the domain length within `tol` for some `i`,
+///         naming the first such pair; or the domain end is a later copy of its knot than the
+///         first, naming the copy, the count the space would have and the knots to keep.
+template <StorageFloat T>
+void check_periodic_structure(std::span<const T> knots, int degree, const KnotClasses<T>& classes,
+                              std::pair<std::size_t, std::size_t> domain_classes, double tol) {
+  const auto spell = [](double x) {
+    return std::same_as<T, float> ? py_repr_f32(static_cast<float>(x)) : py_repr(x);
+  };
+  std::size_t before = 0;
+  for (std::size_t c = 0; c < domain_classes.first; ++c) {
+    before += static_cast<std::size_t>(classes.multiplicities[c]);
+  }
+  std::size_t period = 0;
+  for (std::size_t c = domain_classes.first; c < domain_classes.second; ++c) {
+    period += static_cast<std::size_t>(classes.multiplicities[c]);
+  }
+  const std::size_t domain_end = knots.size() - static_cast<std::size_t>(degree) - 1;
+  const double length = static_cast<double>(knots[domain_end]) -
+                        static_cast<double>(knots[static_cast<std::size_t>(degree)]);
+  for (std::size_t i = 0; i + period < knots.size(); ++i) {
+    const double gap =
+        static_cast<double>(knots[i + period]) - static_cast<double>(knots[i]) - length;
+    if (std::abs(gap) <= tol) {
+      continue;
+    }
+    throw value_error(
+        "a periodic space needs knots[i + " + std::to_string(period) + "] = knots[i] + " +
+        spell(length) + " (the period in knots and the domain length) up to the tolerance " +
+        py_format(tol, 3, false) + ", but knots[" + std::to_string(i + period) +
+        "] = " + spell(static_cast<double>(knots[i + period])) + " and knots[" + std::to_string(i) +
+        "] + " + spell(length) + " = " + spell(static_cast<double>(knots[i]) + length) +
+        " differ by " + py_format(std::abs(gap), 3, false) + ".");
+  }
+  const std::size_t first_copy = before + period;
+  if (domain_end == first_copy) {
+    return;
+  }
+  const std::size_t earlier = domain_end - first_copy;
+  throw value_error(
+      "the domain of a periodic space must end on the first copy of its end knot, which closes "
+      "the period, but the domain end knots[" +
+      std::to_string(domain_end) + "] = " + spell(static_cast<double>(knots[domain_end])) +
+      " is copy " + std::to_string(earlier + 1) + " of it (the first is knots[" +
+      std::to_string(first_copy) + "]), so the space would count " +
+      std::to_string(period + earlier) + " basis functions for a period of " +
+      std::to_string(period) + " knots. Keep only knots[0] to knots[" +
+      std::to_string(first_copy + static_cast<std::size_t>(degree)) + "].");
 }
 
 }  // namespace pantr::bspline

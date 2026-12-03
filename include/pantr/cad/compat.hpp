@@ -459,9 +459,47 @@ inline void check_narrowed_multiplicity(const bspline::Bspline<float>& b) {
   }
 }
 
+/// Widen a B-spline of either storage type to `double`, for the mixed-precision `make_compat`.
+///
+/// A `double` B-spline is returned as it is. A `float` one is cast by `bspline::astype`, which
+/// keeps the tolerance of each `float` space, and every non-periodic direction is then rebuilt from
+/// the cast knots as the space constructor does, so its tolerance is the `double` tolerance of
+/// those knots: the merge, the elevation and the insertion of `make_compat<double>` then group
+/// knots at that tolerance whatever type the B-spline had. A periodic direction keeps the `float`
+/// tolerance, since its knots are periodic up to `float` rounding, which the `double` tolerance of
+/// the same knots would refuse (`check_periodic_structure`); `make_compat<double>` opens it where
+/// its axis is selected, and the open space it builds has the `double` tolerance of its own knots.
+///
+/// Args:
+///     b (const AnyBspline&): The B-spline.
+///
+/// Returns:
+///     bspline::Bspline<double>: The widened B-spline; a `float` one shares its control-point
+///     buffer with the cast one.
+///
+/// Raises:
+///     value_error: As the space constructor, for the cast knots of a non-periodic direction.
+[[nodiscard]] inline bspline::Bspline<double> widen_to_double(const AnyBspline& b) {
+  const bspline::Bspline<double>* const as_double = std::get_if<bspline::Bspline<double>>(&b);
+  if (as_double != nullptr) {
+    return *as_double;
+  }
+  const bspline::Bspline<double> wide =
+      bspline::astype<double>(std::get<bspline::Bspline<float>>(b));
+  const bspline::BsplineSpace<double> whole = wide.space();
+  std::vector<bspline::BsplineSpace1D<double>> spaces = whole.spaces();
+  for (bspline::BsplineSpace1D<double>& space : spaces) {
+    if (!space.periodic()) {
+      space = bspline::BsplineSpace1D<double>(space.knots(), space.degree(), false);
+    }
+  }
+  return bspline::Bspline<double>(bspline::BsplineSpace<double>(std::move(spaces)),
+                                  wide.rep()->data, wide.size(), wide.cp_size(), wide.rational());
+}
+
 /// Make B-splines of either storage type compatible, the way a mixed-precision binding needs it.
 ///
-/// Every input is converted to `double` (`bspline::astype`), made compatible there with
+/// Every input is converted to `double` (`widen_to_double`), made compatible there with
 /// `cad::make_compat<double>` (so the merge tolerance is the converted first B-spline's, a
 /// `double` tolerance, whatever type the first had), and each result is cast back to the storage
 /// type of the input at its position; an input the compatibility left unchanged is returned as
@@ -492,7 +530,7 @@ inline void check_narrowed_multiplicity(const bspline::Bspline<float>& b) {
   std::vector<bspline::Bspline<double>> widened;
   widened.reserve(bsplines.size());
   for (const AnyBspline& b : bsplines) {
-    widened.push_back(std::visit([](const auto& v) { return bspline::astype<double>(v); }, b));
+    widened.push_back(widen_to_double(b));
   }
   const std::vector<bspline::Bspline<double>> made =
       cad::make_compat<double>(std::span<const bspline::Bspline<double>>(widened), axes);

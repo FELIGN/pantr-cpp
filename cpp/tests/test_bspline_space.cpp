@@ -308,6 +308,130 @@ TEST_CASE("space1d: a periodic seam may repeat degree times, not more, at positi
   CHECK(constant.num_basis() == 2);
 }
 
+TEST_CASE("space1d: a periodic domain must end on the first copy of its end knot") {
+  // Period 3 (K[i + 3] = K[i] + 1), degree 2, domain [0, 1]: knots[2] = 0 and the copies of 1 at
+  // knots[4] and knots[5]. Ending the domain on the second copy counts 4 functions for a period
+  // of 3 knots, so the spline would jump at the seam.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<double>(
+          sp(std::vector<double>{-0.5, 0, 0, 0.5, 1, 1, 1.5, 2}), 2, true, false)),
+      doctest::Contains("the domain end knots[5] = 1.0 is copy 2 of it (the first is knots[4]), "
+                        "so the space would count 4 basis functions for a period of 3 knots."
+                        " Keep only knots[0] to knots[6]."),
+      pantr::value_error);
+  // The control: the same vector with the domain end on the first copy is a space of 3 functions.
+  const bs::BsplineSpace1D<double> first_copy(sp(std::vector<double>{-0.5, 0, 0, 0.5, 1, 1, 1.5}),
+                                              2, true, false);
+  CHECK(first_copy.num_basis() == 3);
+  // Degree 3, the seam three times: the second of three copies of 1 at knots[9..11].
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<double>(
+          sp(std::vector<double>{-0.5, -0.5, -0.5, 0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1, 1.5, 1.5}), 3,
+          true, false)),
+      doctest::Contains("the domain end knots[10] = 1.0 is copy 2 of it (the first is knots[9]), "
+                        "so the space would count 7 basis functions for a period of 6 knots."
+                        " Keep only knots[0] to knots[12]."),
+      pantr::value_error);
+  const bs::BsplineSpace1D<double> thrice(
+      sp(std::vector<double>{-0.5, -0.5, -0.5, 0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1, 1.5}), 3, true,
+      false);
+  CHECK(thrice.num_basis() == 6);
+  // Float, and snapping on: the refusal does not depend on either.
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::BsplineSpace1D<float>(
+                           sp(std::vector<float>{-0.5F, 0, 0, 0.5F, 1, 1, 1.5F, 2}), 2, true)),
+                       doctest::Contains("the domain end knots[5] = 1.0 is copy 2 of it"),
+                       pantr::value_error);
+}
+
+TEST_CASE("space1d: a periodic knot vector with no period is refused, naming the knot pair") {
+  // Domain [3, 11] at degree 2 (knots[2] and knots[5]), the period 3 knots, the length 8: knots[3]
+  // is 4, and knots[0] + 8 = 8.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<double>(
+          sp(std::vector<double>{0, 1, 3, 4, 10, 11, 12, 13}), 2, true, false)),
+      doctest::Contains("a periodic space needs knots[i + 3] = knots[i] + 8.0 (the period in "
+                        "knots and the domain length) up to the tolerance"),
+      pantr::value_error);
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::BsplineSpace1D<double>(
+                           sp(std::vector<double>{0, 1, 3, 4, 10, 11, 12, 13}), 2, true, false)),
+                       doctest::Contains("but knots[3] = 4.0 and knots[0] + 8.0 = 8.0 differ by "),
+                       pantr::value_error);
+  // Seam 0 once and seam 1 twice: the ghost knots are not images of the domain knots. The first
+  // pair that fails is knots[3] = 0.3 against knots[0] + 1 = 0.8.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<double>(
+          sp(std::vector<double>{-0.2, -0.1, 0, 0.3, 0.6, 1, 1, 1.1, 1.2}), 2, true)),
+      doctest::Contains("but knots[3] = 0.3 and knots[0] + 1.0 = 0.8 differ by "),
+      pantr::value_error);
+  // The failing pair may lie in the ghost knots after the domain: only knots[7] is moved.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<double>(
+          sp(std::vector<double>{-0.5, 0, 0.25, 0.5, 1, 1.25, 1.5, 1.75}), 2, true)),
+      doctest::Contains("but knots[7] = 1.75 and knots[4] + 1.0 = 2.0 differ by "),
+      pantr::value_error);
+  // A vector that is not periodic is a space once it is not asked to be one.
+  CHECK_NOTHROW(static_cast<void>(
+      bs::BsplineSpace1D<double>(sp(std::vector<double>{0, 1, 3, 4, 10, 11, 12, 13}), 2)));
+}
+
+TEST_CASE("space1d: the periodicity of the knots is compared under the space's own tolerance") {
+  // Cardinal knots -2..6 at degree 2, domain [0, 4], period 4. A ghost knot moved by half the
+  // tolerance still images its partner; moved by twice the tolerance it does not.
+  const std::vector<double> exact = bs::cardinal_knots<double>(4, 2);
+  const double tol = bs::knot_tolerance<double>(sp(exact));
+  for (const std::size_t i : {std::size_t{0}, std::size_t{1}, exact.size() - 1}) {
+    CAPTURE(i);
+    std::vector<double> within = exact;
+    within[i] += 0.5 * tol;
+    const bs::BsplineSpace1D<double> accepted(sp(within), 2, true, false);
+    CHECK(accepted.num_basis() == 4);
+    std::vector<double> beyond = exact;
+    beyond[i] += 2.0 * tol;
+    CHECK_THROWS_AS(static_cast<void>(bs::BsplineSpace1D<double>(sp(beyond), 2, true, false)),
+                    pantr::value_error);
+  }
+}
+
+namespace {
+
+// Every layout `uniform_periodic_knots` builds on `[a, b]`, degrees 0 to 4, every continuity, 1 to
+// 6 intervals: a space of N (p - c) functions, the count of knots in [a, b), or, with fewer than
+// p + 1, none.
+template <class T>
+void check_uniform_periodic_layouts(double a, double b) {
+  for (long long p = 0; p <= 4; ++p) {
+    for (long long c = (p == 0 ? -1 : 0); c <= p - 1; ++c) {
+      for (long long n = 1; n <= 6; ++n) {
+        CAPTURE(p);
+        CAPTURE(c);
+        CAPTURE(n);
+        const std::vector<T> k =
+            bs::uniform_periodic_knots<T>(n, p, c, static_cast<T>(a), static_cast<T>(b));
+        const long long expected = n * (p - c);
+        if (expected < p + 1) {
+          CHECK_THROWS_WITH_AS(
+              static_cast<void>(bs::BsplineSpace1D<T>(sp(k), static_cast<int>(p), true)),
+              doctest::Contains("Not enough knots for the specified degree"), pantr::value_error);
+          continue;
+        }
+        const bs::BsplineSpace1D<T> s(sp(k), static_cast<int>(p), true);
+        CHECK(s.num_basis() == expected);
+      }
+    }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("space1d: every uniform periodic layout is a space, of the closed-form size") {
+  // The factory's knots satisfy K[i + N (p - c)] = K[i] + (b - a) up to rounding, which an exact
+  // comparison refuses on most domains; the oracle is the count N (p - c) of knots in [a, b).
+  check_uniform_periodic_layouts<double>(0.0, 1.0);
+  check_uniform_periodic_layouts<double>(-1.3, 2.9);
+  check_uniform_periodic_layouts<float>(0.0, 1.0);
+  check_uniform_periodic_layouts<float>(-1.3, 2.9);
+}
+
 TEST_CASE(
     "space1d: snapping merges a class onto its first knot, and a mesh it collapses is refused") {
   // Tolerance 8 eps 1 = 1.8e-15; the second 0.5 is 6 ulp (6.7e-16) above the first.

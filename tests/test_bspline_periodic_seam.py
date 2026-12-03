@@ -309,35 +309,23 @@ class TestSeamAboveDegree:
             f.reduce_degree(1)
         assert "At degree 0 that range is empty" in str(info.value)
 
-    @pytest.mark.parametrize(
-        "call",
-        [
-            pytest.param(lambda f: f.elevate_degree(1), id="elevate_degree"),
-            pytest.param(lambda f: f.reduce_degree(1), id="reduce_degree"),
-            pytest.param(lambda f: f.insert_knots([0.45]), id="insert_knots"),
-        ],
-    )
-    def test_a_seam_repeated_unequally_at_the_two_ends_does_not_close(
-        self, call: Callable[[Bspline], object]
-    ) -> None:
-        """A seam once at the start and twice at the end, each within the degree, constructs.
+    def test_a_seam_repeated_unequally_at_the_two_ends_is_refused(self) -> None:
+        """A seam once at the start and twice at the end, each within the degree, has no period.
 
-        The vector is not periodic, so the result of each re-closing operation does not match at
-        the seam, as their ``Raises`` sections say.
+        The ghost knots are not the images of the domain knots, so the space is refused at
+        construction, where the re-closing operations used to refuse it later with the values at
+        the seam (``tests/test_bspline_periodic_structure.py`` pins the message).
         """
-        space = BsplineSpace1D(
-            np.array([-0.2, -0.1, 0.0, 0.3, 0.6, 1.0, 1.0, 1.1, 1.2]), 2, periodic=True
-        )
-        f = Bspline(BsplineSpace([space]), np.arange(1.0, space.num_basis + 1.0).reshape(-1, 1))
-        with pytest.raises(ValueError, match="Function values do not match at the domain"):
-            call(f)
+        knots = np.array([-0.2, -0.1, 0.0, 0.3, 0.6, 1.0, 1.0, 1.1, 1.2])
+        with pytest.raises(ValueError, match=re.escape("a periodic space needs knots[i + 3]")):
+            BsplineSpace1D(knots, 2, periodic=True)
 
 
 _NEAR_START = [0.0, 1e-15, 0.25, 0.5, 0.75]
 """A cycle whose second knot is within the tolerance of the domain start."""
 
 _NEAR_END = [0.0, 0.25, 0.5, 0.75, 1.0 - 1e-15]
-"""A cycle whose last knot is within the tolerance of the domain end."""
+"""A cycle whose last knot is within the tolerance of the domain end, below it."""
 
 
 class TestNearSeamKnot:
@@ -350,12 +338,6 @@ class TestNearSeamKnot:
         assert knots[2] == 0.0
         assert knots[3] != 0.0
         assert abs(knots[3]) <= start.tolerance
-        end = _periodic(_NEAR_END, 2, snap=False).space.spaces[0]
-        knots = np.asarray(end.knots)
-        n = knots.size
-        assert knots[n - 3] == 1.0
-        assert knots[n - 4] != 1.0
-        assert abs(knots[n - 4] - 1.0) <= end.tolerance
 
     @pytest.mark.parametrize(
         "call",
@@ -369,22 +351,21 @@ class TestNearSeamKnot:
             pytest.param(lambda f: f.derivative(keep_degree=True), id="derivative"),
         ],
     )
-    @pytest.mark.parametrize(
-        ("cycle", "seam", "near"),
-        [
-            pytest.param(_NEAR_START, r"0\.0", r"1e-15", id="start"),
-            pytest.param(_NEAR_END, r"1\.0", r"0\.999999999999999", id="end"),
-        ],
-    )
-    def test_unsnapped_refuses_naming_the_seam(
-        self, call: Callable[[Bspline], object], cycle: list[float], seam: str, near: str
-    ) -> None:
+    def test_unsnapped_refuses_naming_the_seam(self, call: Callable[[Bspline], object]) -> None:
         """Unsnapped, every opening call refuses naming the seam and the near knot."""
-        f = _periodic(cycle, 2, snap=False)
-        with pytest.raises(ValueError, match=rf"^The seam {seam} .* distinct knot {near},") as err:
+        f = _periodic(_NEAR_START, 2, snap=False)
+        with pytest.raises(ValueError, match=r"^The seam 0\.0 .* distinct knot 1e-15,") as err:
             call(f)
         assert "snap_knots=True" in str(err.value)
         assert "multiplicity" not in str(err.value)
+
+    @pytest.mark.parametrize("snap", [False, True])
+    def test_a_near_knot_below_the_end_is_refused_at_construction(self, snap: bool) -> None:
+        """The domain end is the second copy of its knot class, so the space has no period."""
+        prefix = "the domain end knots[7] = "
+        with pytest.raises(ValueError, match=re.escape(prefix)) as err:
+            _periodic(_NEAR_END, 2, snap=snap)
+        assert "is copy 2 of it (the first is knots[6])" in str(err.value)
 
     def test_snapped_is_the_double_seam_knot(self) -> None:
         """Snapped, the pair next to the start is ``0`` twice (``p2-double``), and it opens."""

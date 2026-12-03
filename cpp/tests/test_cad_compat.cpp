@@ -362,6 +362,56 @@ TEST_CASE("make_compat: the mixed-precision overload keeps each input's storage 
         }).find("got {1, 2}.") != std::string::npos);
 }
 
+TEST_CASE("make_compat: the mixed-precision overload merges at the double tolerance of the knots") {
+  // The merge tolerance is the double tolerance of the first curve's knots, `8 eps_d` of the knot
+  // scale 1 (about 1.8e-15), whichever type the first curve has. The `float` knot 0.3 (stored as
+  // `float`, 0.30000001192...) and the `double` knot 0.3 + delta are much further apart, so each
+  // curve receives the other's knot. Narrowed to `float`, the two knots of the `float` curve are
+  // within that space's own tolerance (`8 eps_f`, about 9.5e-7) and snap to the first, so its
+  // interior knots are `[0.3f, 0.3f]`; the `double` curve keeps `[0.3f, 0.3 + delta]`. Oracle:
+  // those two derivations, in either order of the pair.
+  const double knot_f = static_cast<double>(0.3F);
+  for (const double delta : {1e-7, 4e-7}) {
+    CAPTURE(delta);
+    const bs::Bspline<float> f = curve<float>(2, {0.3}, 2, 1);
+    const bs::Bspline<double> d = curve<double>(2, {0.3 + delta}, 2, 2);
+    const std::vector<double> expected_f = clamped(2, {knot_f, knot_f});
+    const std::vector<double> expected_d = clamped(2, {knot_f, 0.3 + delta});
+    const std::vector<cad::AnyBspline> float_first = {f, d};
+    const std::vector<cad::AnyBspline> got =
+        cad::detail::make_compat(std::span<const cad::AnyBspline>(float_first), std::nullopt);
+    REQUIRE(got.size() == 2);
+    CHECK(knots_as_double(std::get<bs::Bspline<float>>(got[0]), 0) == expected_f);
+    CHECK(knots_as_double(std::get<bs::Bspline<double>>(got[1]), 0) == expected_d);
+    const std::vector<cad::AnyBspline> double_first = {d, f};
+    const std::vector<cad::AnyBspline> got2 =
+        cad::detail::make_compat(std::span<const cad::AnyBspline>(double_first), std::nullopt);
+    REQUIRE(got2.size() == 2);
+    CHECK(knots_as_double(std::get<bs::Bspline<double>>(got2[0]), 0) == expected_d);
+    CHECK(knots_as_double(std::get<bs::Bspline<float>>(got2[1]), 0) == expected_f);
+  }
+}
+
+TEST_CASE("make_compat: a float periodic input of the mixed-precision overload is accepted") {
+  // The knots `i / 3` of a periodic `float` space are periodic up to `float` rounding (about
+  // 3e-8), which the double tolerance of the same knots (about 1.8e-15) would refuse, and the
+  // `float` one (about 9.5e-7) accepts: the widening keeps the latter for the periodic direction.
+  // Oracle: the opened space is the `float` one's, with the interior knots `1/3` and `2/3`.
+  const bs::Bspline<float> per =
+      make_spline<float>({Dir{bspline_test::periodic_knots(3, 1), 1, true}}, 2, false, 1);
+  const bs::Bspline<double> open = curve<double>(1, {0.5}, 2, 2);
+  const std::vector<cad::AnyBspline> in = {per, open};
+  const std::vector<cad::AnyBspline> got =
+      cad::detail::make_compat(std::span<const cad::AnyBspline>(in), std::nullopt);
+  REQUIRE(got.size() == 2);
+  const auto& gf = std::get<bs::Bspline<float>>(got[0]);
+  CHECK_FALSE(gf.space().spaces()[0].periodic());
+  const std::vector<double> expected_f = as_stored<float>(clamped(1, {1.0 / 3.0, 0.5, 2.0 / 3.0}));
+  CHECK(knots_as_double(gf, 0) == expected_f);
+  CHECK(knots_as_double(std::get<bs::Bspline<double>>(got[1]), 0) ==
+        as_stored<float>(clamped(1, {1.0 / 3.0, 0.5, 2.0 / 3.0})));
+}
+
 TEST_CASE("remap_domain: a float end knot is the double remap rounded once to float") {
   // [0, 0.7f] onto [0.1, 0.9]. The remap is computed in double, `0.1 + 0.7f * (0.8 / 0.7f)`, which
   // is 0.9 to double precision, and rounded once: the end knot is `float(0.9)`. The Python

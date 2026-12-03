@@ -1916,9 +1916,10 @@ TEST_CASE_TEMPLATE("to_open, restrict and split: a periodic space with a repeate
 }
 
 TEST_CASE("to_open, restrict and split: an unsnapped knot within the tolerance of the seam") {
-  // Each cycle holds a knot distinct from the seam and within the space's tolerance of it (the
-  // knot vector spans 1.75, so the tolerance is about 3e-15): next to the start, or next to the
-  // end.
+  // The cycle holds a knot distinct from the seam and within the space's tolerance of it (the
+  // knot vector spans 1.75, so the tolerance is about 3e-15): next to the start. A knot next to
+  // the end, below it, would put the domain end on the second copy of its class: a space refuses
+  // that at construction (`a periodic domain must end on the first copy of its end knot`).
   struct NearCase {
     std::vector<double> cycle;
     std::size_t near_index;
@@ -1926,11 +1927,7 @@ TEST_CASE("to_open, restrict and split: an unsnapped knot within the tolerance o
     const char* message;
   };
   for (const NearCase& c :
-       {NearCase{{0.0, 1e-15, 0.25, 0.5, 0.75}, 3, 0.0, "The seam 0.0 is within the tolerance "},
-        NearCase{{0.0, 0.25, 0.5, 0.75, 1.0 - 1e-15},
-                 6,
-                 1.0,
-                 "The seam 1.0 is within the tolerance "}}) {
+       {NearCase{{0.0, 1e-15, 0.25, 0.5, 0.75}, 3, 0.0, "The seam 0.0 is within the tolerance "}}) {
     CAPTURE(c.seam);
     const std::vector<double> knots = periodic_knots(c.cycle, 2);
     const bs::BsplineSpace1D<double> ps(sp(knots), 2, true, false);
@@ -1960,6 +1957,12 @@ TEST_CASE("to_open, restrict and split: an unsnapped knot within the tolerance o
       CHECK(m.ends_with("build the space with snap_knots=True."));
     }
   }
+  // The knot next to the end, below it: the domain end is the second copy of its class.
+  const std::vector<double> below = periodic_knots({0.0, 0.25, 0.5, 0.75, 1.0 - 1e-15}, 2);
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::BsplineSpace1D<double>(sp(below), 2, true, false)),
+      doctest::Contains("the domain end knots[7] = 1.0 is copy 2 of it (the first is knots[6])"),
+      pantr::value_error);
 }
 
 TEST_CASE_TEMPLATE("insert_knots: a knot at a periodic seam raises the seam multiplicity", T,

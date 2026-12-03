@@ -101,10 +101,11 @@ class TestMultiplicityCounting:
         to 3, driving the periodic regularity correction from ``degree - 1 == 1``
         to ``-1``, and reporting ``num_basis == 8`` instead of 6.
         """
-        knots = np.array([1.0, 1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]) * base
+        # Period 6 knots, length 6 * base: the two knots below the start are the images of the
+        # two knots a ``gap`` below the end.
+        knots = np.array([1.0, 1.0, 1.0, 2.0, 3.0, 4.0, 7.0, 7.0, 7.0, 8.0, 9.0]) * base
         gap = INSIDE_LEAK * base
-        knots[0] -= gap
-        knots[1] -= gap
+        knots[[0, 1, 6, 7]] -= gap
 
         space = BsplineSpace1D(knots, 2, periodic=True, snap_knots=False)
 

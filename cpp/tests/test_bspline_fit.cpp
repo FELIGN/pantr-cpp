@@ -2698,28 +2698,26 @@ TEST_CASE("QuasiInterpolation: a function with no support in the domain is refus
   CHECK_THROWS_WITH_AS(static_cast<void>(bs::QuasiInterpolation<double>(outer)),
                        doctest::Contains("Basis function 0 has no knot interval"),
                        pantr::value_error);
-  // Periodic cubic on [0, 1] whose knots before the domain leave function 1 wholly before it: the
-  // refusal after the cyclic search, not an index error from the weight row.
-  const bs::BsplineSpace<double> periodic = space_of<double>(
-      {Dir{{-1.0, -0.5, -0.25, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.25, 1.5, 2.0}, 3, true}});
-  CHECK_THROWS_WITH_AS(static_cast<void>(bs::QuasiInterpolation<double>(periodic)),
-                       doctest::Contains("Basis function 1 has no knot interval"),
-                       pantr::value_error);
+  // A periodic cubic on [0, 1] whose knots before the domain are not the images of its own leaves
+  // function 1 wholly before it. Such a periodic space is no longer constructed: the knots have no
+  // period, so the space refuses them before any functional is built.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(space_of<double>(
+          {Dir{{-1.0, -0.5, -0.25, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.25, 1.5, 2.0}, 3, true}})),
+      doctest::Contains("but knots[5] = 0.0 and knots[1] + 1.0 = 0.5 differ by "),
+      pantr::value_error);
 }
 
-TEST_CASE("QuasiInterpolation: a missed function takes the nearest interval, the left one first") {
-  // Oracle: closed form. Periodic quadratic on [-1/16, 1] (dyadic knots): function 0's support is
-  // three intervals, its abscissa in the middle one misses it (the ghost knots are not periodic
-  // images), and both neighbours hold it, at distance one in interval count. Its points are the
-  // left one's, [-1/16, 0), at 1/4, 2/4, 3/4 of it. Bug caught: the right neighbour taken first
-  // ([13/16, 1)), which Q B = B cannot see since both intervals lie in the support.
-  const bs::QuasiInterpolation<double> qi(space_of<double>(
-      {Dir{{-1.25, -1.125, -0.0625, 0.0, 0.8125, 0.8125, 1.0, 1.0, 1.0625}, 2, true}}));
-  const NdArray<double> pts = qi.points();
-  for (std::size_t k = 0; k < 3; ++k) {
-    INFO("point " << k);
-    CHECK(pts.data()[k] == -0.0625 + 0.0625 * (static_cast<double>(k + 1) / 4.0));
-  }
+TEST_CASE("QuasiInterpolation: a periodic space whose ghost knots are not images is refused") {
+  // Periodic quadratic on [-1/16, 1] (dyadic knots) whose knots past the domain are not the
+  // periodic images of its own: function 0's abscissa wraps into an interval outside its support,
+  // which a quasi-interpolant of that space searched round to the nearest interval that holds it.
+  // The space itself is refused now, naming the first knot pair that breaks the period.
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(space_of<double>(
+          {Dir{{-1.25, -1.125, -0.0625, 0.0, 0.8125, 0.8125, 1.0, 1.0, 1.0625}, 2, true}})),
+      doctest::Contains("but knots[4] = 0.8125 and knots[0] + 1.0625 = -0.1875 differ by "),
+      pantr::value_error);
 }
 
 TEST_CASE("QuasiInterpolation: a weight row is its block's, and refused outside the block") {
@@ -2837,13 +2835,15 @@ TEST_CASE_TEMPLATE("QuasiInterpolation: periodic spaces are reproduced", T, floa
           {Dir{bs::uniform_periodic_knots<double>(3, 3, 0, start, start + 1.0), 3, true}}, 1, 127);
     }
   }
-  SUBCASE("quadratic whose knots past the domain are not the images of its own") {
+  SUBCASE("quadratic whose knots past the domain are not the images of its own is refused") {
     // Domain [1/8, 15/16], ghost knots -3/4, -1/2 and 5/4, 7/4: function 0's wrapped abscissa lies
-    // in an interval that, like both its neighbours, is outside its support. Bug caught: only the
-    // neighbours searched (a refusal of a valid space), or an interval outside the support used.
+    // in an interval that, like both its neighbours, is outside its support. The space is no
+    // longer constructed: its knots have no period.
     const std::vector<double> knots = {-0.75, -0.5,   0.125,  0.125,  0.25, 0.75,
                                        0.75,  0.8125, 0.8125, 0.9375, 1.25, 1.75};
-    check_qi_reproduces<T>({Dir{knots, 2, true}}, 1, 128);
+    CHECK_THROWS_WITH_AS(static_cast<void>(space_of<T>({Dir{knots, 2, true}})),
+                         doctest::Contains("a periodic space needs knots[i + 7] = knots[i] + "),
+                         pantr::value_error);
   }
   SUBCASE("2D, a periodic direction of 6 intervals by a clamped one") {
     check_qi_reproduces<T>(
