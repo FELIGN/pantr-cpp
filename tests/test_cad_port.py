@@ -403,12 +403,13 @@ def test_mixed_make_compat_returns_unchanged_inputs_as_the_same_objects() -> Non
 
 
 def test_mixed_make_compat_refuses_knots_that_round_to_one_float32() -> None:
-    """A double knot at ``0.3`` and its float32 rounding are one knot in the float32 space.
+    """A double knot at ``0.3`` and its float32 rounding are two knots in float64.
 
-    The float32 curve keeps its own tolerance when it is widened, under which the double knot and
-    the float32 knot are the same knot, so merging the two knot vectors gives that knot four
-    copies at degree 1. It is refused on the insertion's multiplicity bound, as the previous
-    release refused, rather than return a space no later operation accepts.
+    Each side receives the other's two copies, and on the way back to float32 the four round to
+    one value of multiplicity 4 at degree 1. The previous release inserted in float32 and refused
+    on the insertion's multiplicity bound; the port refuses at the same call, with the message of
+    the space that would hold the four knots, rather than return a space no later operation
+    accepts.
     """
     cp = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]]
     knots = [0.0, 0.0, 0.3, 0.3, 1.0, 1.0]
@@ -417,8 +418,8 @@ def test_mixed_make_compat_refuses_knots_that_round_to_one_float32() -> None:
     with pytest.raises(
         ValueError,
         match=re.escape(
-            "Inserting these knots would exceed the maximum multiplicity of 2. Maximum "
-            "multiplicity found: 4."
+            "the knot 0.3 repeats 4 times at degree 1: a knot may repeat at most degree + 1 = 2"
+            " times."
         ),
     ):
         make_compat(a, b)
