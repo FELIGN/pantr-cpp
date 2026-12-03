@@ -2,14 +2,28 @@
 
 Each long case runs one call long enough to take a visible time while a second thread wakes every
 millisecond and records when it ran. A call that holds the GIL blocks that thread for its whole
-duration; one that releases it leaves gaps of about the wake period. The assertion compares the
-largest gap with half the call's duration, a margin of an order of magnitude over the wake period
-wherever the call takes tens of milliseconds. How long a call takes depends on the machine, by far
+duration; one that releases it leaves gaps of about the wake period, plus the stall the machine
+itself inflicts on a thread. The assertion compares the largest gap with half the call's duration.
+
+The margin, derived. Let ``D`` be a try's duration. A held GIL leaves a gap of about ``D``, which is
+not under ``D / 2``, so it fails on every try, whatever else the machine does. A released call
+passes when the ticker's stall ``S`` in the call is under ``D / 2``. ``S`` is the machine's: a
+loaded or shared host deschedules a sleeping thread for ten milliseconds and more (the macOS wheel
+runners show 10 to 14 ms, a Linux server under foreign jobs up to 16 ms), which a margin taken
+against the 1 ms wake period alone does not allow for. So ``S`` is measured in the same session,
+on a control that certainly does not hold the GIL, a sleeping call under the same ticker
+(``_control_stall``, the largest gap of several tries), and a try tells only if ``D`` is at least
+``_STALL_MARGIN * S`` (``_floor``): then ``D / 2``, the threshold, is at least twice the stall the
+control showed. The factor is a heuristic, not derived: the control is one finite sample of a stall
+with a tail, so it leaves a margin over that sample and bounds nothing. Where ``S`` is small the
+floor is ``_MIN_DURATION``, below which the gap and the wake period are not an order of magnitude
+apart. How long a call takes depends on the machine, by far
 more for one bound by memory, whose speed follows the cache, so no fixed input is long enough on
 every machine: each case builds its input at a scale, starts at one where the call is already
 above the work at which the binding releases the GIL (``gil_release_min_ops`` in
 ``bindings/src/arrays.hpp``), or builds a high-degree exact reduction operator the process table
-does not hold yet, and is grown on the machine that runs it until the call is long enough to tell.
+does not hold yet, and is grown on the machine that runs it until the call is long enough to tell,
+which is at least the floor ``S`` sets.
 The cases cover the Bezier operations that reach the thread pool, the reductions and fits that run
 exact or dense solves, the grids' serial passes over their cells, and the B-spline refinements,
 modifications and CAD constructions. ``l2_project_bspline`` releases it too but is absent: its
@@ -62,9 +76,18 @@ from pantr.quad import gauss_legendre_quadrature
 
 _WAKE_PERIOD = 0.001
 _MIN_DURATION = 0.02  # below this the gap and the wake period are not an order of magnitude apart
+# A try tells only if it lasts this many times the stall measured on the control, so that the
+# threshold, half its duration, is twice that stall: a heuristic margin, not derived (see the
+# module docstring), over one finite sample of a stall with a tail.
+_STALL_MARGIN = 4
 # A long case is grown until one try lasts three times the floor: a heuristic margin, not derived,
 # so that the later tries, which a drop in the machine's load can make faster, stay above the floor.
-_TARGET_DURATION = 3 * _MIN_DURATION
+_TARGET_FACTOR = 3
+# The control: this many sleeping calls of this duration under the ticker, each long beside the
+# wake period and short beside a case's target, so that its sample of stalls is of the size of a
+# case's try: a heuristic, not derived. Their largest gap is the stall.
+_CONTROL_DURATION = 0.1
+_CONTROL_TRIES = 5
 # Growth doubles the scale at most this often: a heuristic bound, not derived, on how much faster
 # than the machine the cases were sized on another may run them. It catches a case whose call does
 # not lengthen with its scale, and bounds what the memory cap below cannot see.
@@ -91,7 +114,7 @@ def _largest_gap(call: Callable[[], object]) -> tuple[float, float]:
 
     Returns:
         tuple[float, float]: The call's duration and the longest stretch of it, in seconds, in
-        which the ticker did not run.
+        which the ticker did not run. The call's result is destroyed after both are taken.
     """
     stamps: list[float] = []
     stop = threading.Event()
@@ -106,21 +129,41 @@ def _largest_gap(call: Callable[[], object]) -> tuple[float, float]:
     try:
         time.sleep(0.02)  # the ticker is running before the call starts
         t0 = time.perf_counter()
-        call()
+        result = call()
         t1 = time.perf_counter()
     finally:
         stop.set()
         ticker.join()
+    del result  # destroyed under the GIL: after the window, which it would otherwise lengthen
     inside = [t0, *(s for s in stamps if t0 < s < t1), t1]
     return t1 - t0, max(b - a for a, b in itertools.pairwise(inside))
+
+
+def _control_stall() -> float:
+    """Measure the stall the machine inflicts on the ticker where nothing holds the GIL.
+
+    The control is a sleeping call, which releases the GIL throughout, so every gap it shows is the
+    machine's: the ticker descheduled, or woken late.
+
+    Returns:
+        float: The largest gap, in seconds, over ``_CONTROL_TRIES`` calls of ``_CONTROL_DURATION``.
+    """
+    return max(
+        _largest_gap(lambda: time.sleep(_CONTROL_DURATION))[1] for _ in range(_CONTROL_TRIES)
+    )
+
+
+def _floor(stall: float) -> float:
+    """The shortest try that tells a held GIL from a stalled ticker, given the control's stall."""
+    return max(_MIN_DURATION, _STALL_MARGIN * stall)
 
 
 def _rng() -> np.random.Generator:
     return np.random.default_rng(20261109)
 
 
-def _judge(name: str, tries: list[tuple[float, float]], tried: list[str]) -> None:
-    """Fail unless a try at least ``_MIN_DURATION`` long left the ticker a gap under half of it.
+def _judge(name: str, tries: list[tuple[float, float]], tried: list[str], stall: float) -> None:
+    """Fail unless a try at least ``_floor(stall)`` long left the ticker a gap under half of it.
 
     A held GIL blocks the ticker for the whole call on every try, so it cannot pass; a released
     one can still show a long gap when an oversubscribed machine deschedules the ticker, which is
@@ -129,20 +172,27 @@ def _judge(name: str, tries: list[tuple[float, float]], tried: list[str]) -> Non
     Args:
         name (str): The case, for the failure message.
         tries (list[tuple[float, float]]): Each try's duration and largest gap, the first of them
-            at least ``_MIN_DURATION`` long.
+            at least ``_floor(stall)`` long.
         tried (list[str]): The scales grown through, for the failure message.
+        stall (float): The stall measured on the control (``_control_stall``).
     """
-    telling = [(duration, gap) for duration, gap in tries if duration >= _MIN_DURATION]
+    floor = _floor(stall)
+    telling = [(duration, gap) for duration, gap in tries if duration >= floor]
     assert any(gap < 0.5 * duration for duration, gap in telling), (
-        f"{name}: blocked {tries}; grown through {tried}"
+        f"{name}: blocked {tries} (duration, largest gap); control stall {stall:.4f} s, floor "
+        f"{floor:.4f} s; grown through {tried}"
     )
 
 
-def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float, float], list[str]]:
-    """Double a case's scale from 1 until a try lasts ``_TARGET_DURATION``; return the call and try.
+def _grown(
+    name: str, sized: _Sized, stall: float
+) -> tuple[Callable[[], object], tuple[float, float], list[str]]:
+    """Double a case's scale from 1 until a try lasts the target; return the call and try.
+
+    The floor is ``_floor(stall)`` and the target ``_TARGET_FACTOR`` times it.
 
     Each scale's input is built and its call tried (``_largest_gap``) under ``tracemalloc``. At the
-    first scale whose try reaches ``_MIN_DURATION`` but not the target, the case is judged there
+    first scale whose try reaches the floor but not the target, the case is judged there
     (``_judge``, on that try and two more) before it grows on: a call that holds the GIL at that
     scale and releases it at a larger one, as an estimate too low would make it, still fails.
     Growing past it cannot hide a held GIL: it only lengthens the block.
@@ -150,6 +200,7 @@ def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float,
     Args:
         name (str): The case, for the failure message.
         sized (_Sized): The case.
+        stall (float): The stall measured on the control (``_control_stall``).
 
     Returns:
         tuple[Callable[[], object], tuple[float, float], list[str]]: The call at the first scale
@@ -160,6 +211,8 @@ def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float,
         pytest.fail.Exception: With each scale tried, if the doublings are spent or the next one
             would pass ``_MAX_TRACED_BYTES``.
     """
+    floor = _floor(stall)
+    target = _TARGET_FACTOR * floor
     tried: list[str] = []
     judged = False
     scale = 1
@@ -180,32 +233,31 @@ def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float,
             if not tracing:
                 tracemalloc.stop()
         tried.append(f"scale {scale}: {duration:.4f} s, {peak / 2**20:.1f} MiB")
-        if duration >= _TARGET_DURATION:
+        if duration >= target:
             return call, (duration, gap), tried
-        if duration >= _MIN_DURATION and not judged:
-            _judge(name, [(duration, gap), *(_largest_gap(call) for _ in range(2))], tried)
+        if duration >= floor and not judged:
+            _judge(name, [(duration, gap), *(_largest_gap(call) for _ in range(2))], tried, stall)
             judged = True
         del call  # the next scale's input is not built beside this one
         if 2 * peak > _MAX_TRACED_BYTES:  # the input grows about in proportion to the scale
             pytest.fail(
                 f"{name}: a doubling would pass the memory cap of {_MAX_TRACED_BYTES} bytes "
-                f"short of {_TARGET_DURATION} s; tried {tried}"
+                f"short of {target} s; tried {tried}"
             )
         scale *= 2
-    pytest.fail(
-        f"{name}: shorter than {_TARGET_DURATION} s after {_MAX_DOUBLINGS} doublings: {tried}"
-    )
+    pytest.fail(f"{name}: shorter than {target} s after {_MAX_DOUBLINGS} doublings: {tried}")
 
 
 def _check_case(name: str, sized: _Sized) -> None:
-    """Grow a case until a try is long enough to tell, and judge it on that try and two more.
+    """Measure the control's stall, grow a case until a try tells, and judge it on that try and two.
 
     Args:
         name (str): The case, for the failure message.
         sized (_Sized): The case.
     """
-    call, first, tried = _grown(name, sized)
-    _judge(name, [first, *(_largest_gap(call) for _ in range(2))], tried)
+    stall = _control_stall()
+    call, first, tried = _grown(name, sized, stall)
+    _judge(name, [first, *(_largest_gap(call) for _ in range(2))], tried, stall)
 
 
 def _untimed(call: Callable[[int], object]) -> _Sized:
@@ -750,13 +802,14 @@ def test_growth_returns_the_first_scale_long_enough() -> None:
     Unloaded, the sleeps put scale 8 first at the target; a loaded machine's longer sleeps can stop
     it earlier, so the test reads which scale that was from the log.
     """
-    call, (duration, gap), tried = _grown("sleeping", _sleeping)
+    target = _TARGET_FACTOR * _MIN_DURATION  # no stall: the floor is ``_MIN_DURATION``
+    call, (duration, gap), tried = _grown("sleeping", _sleeping, 0.0)
     scales = [int(t.split(":")[0].removeprefix("scale ")) for t in tried]
     durations = [float(t.split(": ")[1].split(" s")[0]) for t in tried]
     assert scales == [2**k for k in range(len(scales))]
-    assert all(d < _TARGET_DURATION for d in durations[:-1])
+    assert all(d < target for d in durations[:-1])
     assert call() == scales[-1] <= 8
-    assert duration >= _TARGET_DURATION
+    assert duration >= target
     assert gap < 0.5 * duration
 
 
@@ -786,7 +839,7 @@ def test_growth_judges_the_first_telling_scale() -> None:
     sys.setswitchinterval(1.0)  # longer than any try: the spinning call keeps the GIL throughout
     try:
         with pytest.raises(AssertionError, match="held: blocked"):
-            _grown("held", _held_until)
+            _grown("held", _held_until, 0.0)
     finally:
         sys.setswitchinterval(previous)
 
@@ -794,7 +847,7 @@ def test_growth_judges_the_first_telling_scale() -> None:
 def test_growth_fails_at_the_doubling_cap() -> None:
     """A case that stays short fails once the doublings are spent, naming each scale tried."""
     with pytest.raises(pytest.fail.Exception, match=rf"after {_MAX_DOUBLINGS} doublings") as info:
-        _grown("instant", _instant)
+        _grown("instant", _instant, 0.0)
     assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
     assert f"scale {2 ** (_MAX_DOUBLINGS + 1)}:" not in str(info.value)
 
@@ -802,7 +855,7 @@ def test_growth_fails_at_the_doubling_cap() -> None:
 def test_growth_fails_at_the_memory_cap() -> None:
     """A case whose input would outgrow the memory cap fails before it is built."""
     with pytest.raises(pytest.fail.Exception, match="memory cap") as info:
-        _grown("swelling", _swelling)
+        _grown("swelling", _swelling, 0.0)
     assert "scale 8:" in str(info.value)
     assert "scale 16:" not in str(info.value)
 
