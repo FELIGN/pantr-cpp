@@ -12,7 +12,12 @@ import pytest
 
 import pantr
 from pantr._ext import ext
-from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D
+from pantr.bspline import (
+    Bspline,
+    BsplineSpace,
+    BsplineSpace1D,
+    create_uniform_periodic_knots,
+)
 from pantr.multipatch import Interface, MultiPatch, detect_interfaces, match_face_cps
 
 
@@ -718,6 +723,39 @@ def test_detect_mixed_dtypes_use_the_larger_strict_tolerance_of_each_pair() -> N
     assert detect_interfaces([first64, shifted64, _f32_patch(10.0)]) == ()
     # Two float32 patches: the displacement survives rounding to float32 and is within its tier.
     assert detect_interfaces([first32, _f32_patch(1.0, gap)]) == expected
+
+
+def _periodic_ring(dtype: type[np.floating[Any]]) -> Bspline:
+    """Build a patch with a periodic degree-1 direction of 3 intervals and a linear one.
+
+    Args:
+        dtype (type[np.floating[Any]]): The storage type of the knots and control points.
+
+    Returns:
+        Bspline: The patch; the periodic knots are those of ``create_uniform_periodic_knots``.
+    """
+    knots = create_uniform_periodic_knots(3, 1, 0, (dtype(0.0), dtype(1.0)), dtype)
+    linear = BsplineSpace1D(np.array([0.0, 0.0, 1.0, 1.0], dtype=dtype), 1)
+    space = BsplineSpace([BsplineSpace1D(knots, 1, periodic=True), linear])
+    rows, cols = space.num_basis
+    x = np.linspace(0.0, 1.0, rows, endpoint=False)
+    cps = np.stack(np.broadcast_arrays(x[:, None], np.arange(cols)[None, :]), axis=-1)
+    return Bspline(space, cps.astype(dtype))
+
+
+def test_detect_mixed_dtypes_accepts_a_float32_periodic_patch() -> None:
+    """A float32 periodic patch is widened to float64 to be graded against a float64 one.
+
+    The widening keeps the float32 space's tolerance: its knots are periodic up to float32
+    rounding, which the float64 tolerance of the same knots would refuse. Oracle: the same pair
+    in float64 throughout, whose interfaces are the same four faces.
+    """
+    ring32, ring64 = _periodic_ring(np.float32), _periodic_ring(np.float64)
+    expected = detect_interfaces([ring64, ring64])
+
+    assert len(expected) == 4
+    assert detect_interfaces([ring32, ring64]) == expected
+    assert detect_interfaces([ring64, ring32]) == expected
 
 
 def test_detect_inherited_quirk_rank_columns() -> None:
