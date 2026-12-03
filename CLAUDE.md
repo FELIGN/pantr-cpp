@@ -84,7 +84,7 @@ The local suite passing is necessary but not sufficient. Known traps:
 - **`make pre-pull-request` runs CI's clang-format check and compiles the C++ tests with Clang,
   but only CI builds with MSVC and with Clang at the x86-64-v3 and scalar ISA settings.** `make
   clang-format-check` checks the files of `ci.yaml`'s "clang-format check" step (its pattern list
-  is copied in the `Makefile`: change both) with the `clang-format` the `dev` extra pins
+  is copied in the `Makefile` and in `tools/check_msvc_macros.py`: change all three) with the `clang-format` the `dev` extra pins
   (`pyproject.toml`), and refuses any other version, since the output differs by major version. An
   env built before that pin resolves `clang-format` to whatever system one is on `PATH`: rerun
   `make install`, or install the pinned one into a venv and pass
@@ -121,7 +121,8 @@ The local suite passing is necessary but not sufficient. Known traps:
   are empty macros: a variable of that name compiles locally and fails there (PR #36). `min` and
   `max` are macros too unless `NOMINMAX` is defined; pantr's own `windows.h` include
   (`include/pantr/parallel/affinity.hpp`) defines it only around itself, and a consumer may include
-  `windows.h` first without it, so spell `(std::max)(a, b)` in headers.
+  `windows.h` first without it, so spell `(std::max)(a, b)` in headers. `make msvc-macro-check`
+  (in the gate and CI's lint job) finds both before the push.
 - **A missing optional dependency skips tests silently.** If `pyvista` or `mpi4py` is absent
   locally, the tests that need them skip without complaint — install them before trusting a local
   green.
