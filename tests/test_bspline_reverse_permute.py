@@ -208,13 +208,13 @@ def _check_reversal(f: Bspline, degree: int) -> None:
         f (Bspline): A periodic B-spline on ``[0, 1]``.
         degree (int): Its degree.
     """
-    dtype = np.dtype(f.dtype).type
+    dtype = np.float32 if np.dtype(f.dtype) == np.float32 else np.float64
     tol = _rounding_budget(dtype, degree, f.control_points)
-    t = np.linspace(0.0, 1.0, 11, dtype=dtype)
+    t: npt.NDArray[np.floating] = np.asarray(np.linspace(0.0, 1.0, 11), dtype=dtype)
     r = f.reverse()
     assert r.space.spaces[0].periodic
     assert r.space.spaces[0].domain == f.space.spaces[0].domain
-    want = np.asarray(f.evaluate(dtype(1.0) - t))
+    want = np.asarray(f.evaluate(np.asarray(1.0 - t, dtype=dtype)))
     np.testing.assert_allclose(np.asarray(r.evaluate(t)), want, atol=tol, rtol=0.0)
     via_open = f.to_open_bspline().reverse()
     np.testing.assert_allclose(
