@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <functional>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -183,6 +184,89 @@ TEST_CASE_TEMPLATE("reversed: evaluates the original at the reflected parameter"
       }
     }
   }
+}
+
+namespace {
+
+/// The periodic knot vector of period 1 whose seam knot 0 has `seam` copies and whose interior
+/// knots are `1/8 .. 7/8`, with the domain `[0, 1]` starting on copy `start_copy` (from 0) of 0.
+///
+/// Knot `i` is the knot `i - degree + start_copy` of the doubly infinite sequence made of the tile
+/// `0 (seam times), 1/8, .., 7/8`, shifted by one per tile. The domain therefore ends on the first
+/// copy of 1, and `degree` knots follow it. Dyadic, so exact in float.
+std::vector<double> seam_layout_knots(int degree, int seam, int start_copy) {
+  const int period = seam + 7;
+  const int count = 2 * degree + 1 + period - start_copy;
+  std::vector<double> knots;
+  for (int i = 0; i < count; ++i) {
+    const int k = i - degree + start_copy;
+    const int tile = k >= 0 ? k / period : -((-k + period - 1) / period);
+    const int at = k - tile * period;
+    knots.push_back(static_cast<double>(tile) + (at < seam ? 0.0 : (at - seam + 1) / 8.0));
+  }
+  return knots;
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("reversed: a periodic direction with a repeated seam knot", T, double, float) {
+  // Every layout a periodic space accepts with the seam knot repeated: degrees 1 to 4, seam
+  // multiplicities 1 to the degree, the domain starting on any copy of the seam knot. Reflection
+  // reverses the order of the copies, so the reflected domain would end on a later copy of the
+  // seam knot than the first, which the constructor refuses.
+  for (int degree = 1; degree <= 4; ++degree) {
+    for (int seam = 1; seam <= degree; ++seam) {
+      for (int start_copy = 0; start_copy < seam; ++start_copy) {
+        CAPTURE(degree);
+        CAPTURE(seam);
+        CAPTURE(start_copy);
+        const bs::Bspline<T> b = make_spline<T>(
+            {{seam_layout_knots(degree, seam, start_copy), degree, true}}, 2, false, 5U);
+        const auto dom = b.space().spaces()[0].domain();
+        std::optional<bs::Bspline<T>> r;
+        REQUIRE_NOTHROW(r.emplace(bs::reversed<T>(b, 0)));
+        // r(t) = b(1 - t), exactly: the knots and the control points are dyadic.
+        const Rational sum = oracle::exact(static_cast<double>(dom.first)) +
+                             oracle::exact(static_cast<double>(dom.second));
+        const auto reflect = [&](const std::vector<Rational>& x) {
+          return std::vector<Rational>{sum - x[0]};
+        };
+        CHECK(mapped_difference<T>(*r, b, reflect, identity_values) == 0.0);
+        const auto rdom = r->space().spaces()[0].domain();
+        CHECK(rdom.first == dom.first);
+        CHECK(rdom.second == dom.second);
+        CHECK(r->space().spaces()[0].periodic());
+        CHECK(r->shape()[0] == b.shape()[0]);
+        // The same curve as the reversed opened spline.
+        const bs::Bspline<T> via_open = bs::reversed<T>(bs::to_open_bspline<T>(b), 0);
+        CHECK(bspline_test::exact_difference<T>(*r, via_open) == 0.0);
+        // Reversing twice restores the knots and the control points (the data is dyadic).
+        const bs::Bspline<T> rr = bs::reversed<T>(*r, 0);
+        CHECK(bspline_test::knots_of<T>(rr, 0) == bspline_test::knots_of<T>(b, 0));
+        const auto a = rr.control_points();
+        const auto o = b.control_points();
+        REQUIRE(a.size() == o.size());
+        for (std::size_t i = 0; i < a.size(); ++i) {
+          CHECK(a[i] == o[i]);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("reversed: the seam knot doubled, as a periodic space reported refused") {
+  // Degree 2, the domain [0, 1] starting and ending on the first copy of a doubled seam knot.
+  const std::vector<double> knots = {-0.5, -0.25, 0, 0, 0.25, 0.5, 0.75, 1, 1, 1.25};
+  const bs::Bspline<double> b = make_spline<double>({{knots, 2, true}}, 1, false, 31U);
+  REQUIRE(b.shape()[0] == 5);
+  const bs::Bspline<double> r = bs::reversed<double>(b, 0);
+  const auto reflect = [](const std::vector<Rational>& x) {
+    return std::vector<Rational>{Rational(1) - x[0]};
+  };
+  CHECK(mapped_difference<double>(r, b, reflect, identity_values) == 0.0);
+  // The seam knot is its own mirror image here: the knots come back unchanged, and the control
+  // points are the cyclic shift that the layout needs.
+  CHECK(bspline_test::knots_of<double>(r, 0) == knots);
 }
 
 TEST_CASE("reversed: refusals and their messages") {
