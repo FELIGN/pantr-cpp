@@ -194,7 +194,10 @@ class BsplineSpace1D {
   ///         than `degree + 1` times anywhere in the vector, external knots included (at the last
   ///         knot its basis would not sum to one at the right end, elsewhere it adds an
   ///         identically zero basis function); or, periodic at positive degree, the seam knot
-  ///         repeats more than `degree` times (`detail::check_periodic_seam`).
+  ///         repeats more than `degree` times (`detail::check_periodic_seam`); or, periodic, the
+  ///         knots are not periodic (`knots[i + S] = knots[i] + (b - a)` up to `tolerance()`, `S`
+  ///         the number of knots in the domain `[a, b)`) or the domain ends on a later copy of its
+  ///         end knot than the first (`check_periodic_structure`).
   BsplineSpace1D(std::span<const T> knots, int degree, bool periodic = false,
                  bool snap_knots = true)
       : rep_(build(knots, degree, periodic, snap_knots, nullptr)) {}
@@ -624,6 +627,8 @@ class BsplineSpace1D {
     check_no_class_exceeds_degree_plus_one<T>(rep->classes, degree);
     if (periodic) {
       detail::check_periodic_seam<T>(rep->classes, {rep->lo_class, rep->hi_class}, degree);
+      check_periodic_structure<T>(k, degree, rep->classes, {rep->lo_class, rep->hi_class},
+                                  rep->tol);
     }
     rep->num_basis = bspline::num_basis<T>(k, degree, periodic, rep->tol);
     // The functions non-zero on the span starting at knot index p are p - degree .. p, p the last

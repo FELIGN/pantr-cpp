@@ -49,6 +49,22 @@
   with a message that names the operation, the direction, the seam multiplicity or the operand
   degrees, and the open form as the remedy (`to_open_bspline()`, then the operation); it does not
   name a space of the result's degree that the caller never built.
+- **A periodic `BsplineSpace1D` whose knot vector has no period, or whose domain ends on a
+  later copy of its end knot than the first,** raises `ValueError` at construction. The previous
+  release built both: `[0, 1, 3, 4, 10, 11, 12, 13]` with `periodic=True`, and a vector such as
+  `[-0.5, 0, 0, 0.5, 1, 1, 1.5, 2]` of degree 2, whose domain `[0, 1]` ends on the second
+  copy of `1` and whose space counted 4 basis functions for a period of 3 knots, so its spline
+  jumped at the seam without a word (`insert_knots` and `elevate_degree` refused it later, and
+  `evaluate`, `to_open_bspline`, `restrict`, `split` and the rest did not). A periodic vector
+  satisfies `knots[i + S] = knots[i] + (b - a)` for every `i`, ghost knots included, `S` being
+  the number of knots in the domain `[a, b)`; the message names the first pair that does not.
+  A domain ending on a later copy is refused with the knots to keep (`knots[0]` to
+  `knots[e0 + degree]`, `e0` the index of the first copy), and no space the library builds
+  changes its `num_basis`. The shifted knots are compared under the space's own knot tolerance
+  (`BsplineSpace1D.tolerance`, the one that merges knots), not bitwise: the knots
+  `create_uniform_periodic_knots` builds carry rounding that an exact comparison refuses, on
+  `[0, 1]` for some layouts and on `[-1.3, 2.9]` for all of them. A pickle of such a space no
+  longer loads.
 - **`quasi_interpolate_bspline` on a space with a function that has no knot interval of the
   domain in its support** (an interior knot repeated more than `degree + 1` times, which only a
   space of degree 0 now holds, or a function lying wholly before or after the domain) raises

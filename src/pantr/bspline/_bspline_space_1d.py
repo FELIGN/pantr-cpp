@@ -249,7 +249,14 @@ class BsplineSpace1D:
                 seam knot (the first or the last domain knot) repeats more than
                 ``degree`` times: the seam would be discontinuous, which no periodic
                 knot vector represents; use the open form, as
-                :meth:`~pantr.bspline.Bspline.to_open_bspline` returns.
+                :meth:`~pantr.bspline.Bspline.to_open_bspline` returns. And, for a
+                periodic space, if the knots are not periodic: ``knots[i + S]`` must
+                equal ``knots[i] + L`` for every ``i`` (ghost knots included), ``S``
+                being the number of knots in the domain ``[a, b)`` and ``L = b - a``,
+                up to :attr:`tolerance`; or if the domain ends on a later copy of its
+                end knot than the first, which would count more than ``S`` basis
+                functions for a period of ``S`` knots. The message names the knot pair
+                that breaks the period, or the knots to keep.
             TypeError: If knots cannot be converted to a numpy array.
         """
         if degree < 0:

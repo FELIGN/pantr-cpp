@@ -38,6 +38,7 @@ value there. The quasi-interpolant adds the rounding of its local blocks (below)
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Sequence
 from fractions import Fraction
 from typing import Any
@@ -1180,14 +1181,6 @@ class TestQuasiInterpolateOracles:
             # Degree 0 with the interior knot 1/2 twice (a space of positive degree refuses such a
             # repeat): function 1 is identically zero.
             (np.array([0.0, 0.5, 0.5, 1.0]), 0, False, 1),
-            # Periodic cubic on [0, 1] whose knots before the domain leave function 1 wholly
-            # before it: refused after the cyclic search.
-            (
-                np.array([-1.0, -0.5, -0.25, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.25, 1.5, 2.0]),
-                3,
-                True,
-                1,
-            ),
         ],
     )
     def test_a_function_with_no_support_in_the_domain_is_refused(
@@ -1206,22 +1199,36 @@ class TestQuasiInterpolateOracles:
         with pytest.raises(ValueError, match=rf"Basis function {function} has no knot interval"):
             quasi_interpolate_bspline(never_sampled, space)
 
-    def test_quasi_interpolant_reproduces_a_periodic_space_with_non_image_ghost_knots(
-        self,
+    @pytest.mark.parametrize(
+        ("knots", "degree", "pair"),
+        [
+            # Periodic cubic on [0, 1] whose knots before the domain leave function 1 wholly
+            # before it.
+            (
+                [-1.0, -0.5, -0.25, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.25, 1.5, 2.0],
+                3,
+                "knots[5] = 0.0 and knots[1] + 1.0 = 0.5",
+            ),
+            # Domain [1/8, 15/16], ghost knots -3/4, -1/2 and 5/4, 7/4: function 0's wrapped
+            # abscissa lies in an interval outside its support, like both its neighbours.
+            (
+                [-0.75, -0.5, 0.125, 0.125, 0.25, 0.75, 0.75, 0.8125, 0.8125, 0.9375, 1.25, 1.75],
+                2,
+                "knots[7] = 0.8125 and knots[0] + 0.8125 = 0.0625",
+            ),
+        ],
+    )
+    def test_a_periodic_space_with_non_image_ghost_knots_is_not_a_space(
+        self, knots: list[float], degree: int, pair: str
     ) -> None:
-        """Oracle: ``Q B = B`` on a periodic quadratic whose knots past the domain are arbitrary.
+        """Oracle: the knots past the domain are not the periodic images of its own, no period.
 
-        Domain ``[1/8, 15/16]``; the ghost knots ``-3/4, -1/2`` and ``5/4, 7/4`` are not the
-        periodic images of the domain's, so function 0's wrapped abscissa lies in an interval that,
-        like both its neighbours, is outside its support. Bug caught: only the neighbours searched
-        and the space refused, or an interval outside the support used.
+        A quasi-interpolant of such a space searched round to the nearest interval that holds the
+        function; the space itself is refused at construction now, naming the first pair that
+        breaks the period.
         """
-        knots = [-0.75, -0.5, 0.125, 0.125, 0.25, 0.75, 0.75, 0.8125, 0.8125, 0.9375, 1.25, 1.75]
-        space = BsplineSpace([BsplineSpace1D(np.array(knots), 2, periodic=True)])
-        ctrl = _dyadic_ctrl((int(space.num_basis[0]), 1), seed=3)
-        spline = quasi_interpolate_bspline(_exact_sampler(space, ctrl), space)
-        got = np.asarray(spline.control_points)
-        assert float(np.max(np.abs(got - ctrl))) <= _qi_bound(space, float(np.max(np.abs(ctrl))))
+        with pytest.raises(ValueError, match=re.escape(pair)):
+            BsplineSpace1D(np.array(knots), degree, periodic=True)
 
 
 # ---------------------------------------------------------------------------
