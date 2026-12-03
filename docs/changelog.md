@@ -65,9 +65,10 @@
   `create_uniform_periodic_knots` builds carry rounding that an exact comparison refuses, on
   `[0, 1]` for some layouts and on `[-1.3, 2.9]` for all of them. A pickle of such a space no
   longer loads. A widening cast (`float32` to `float64`, as the mixed-dtype
-  `detect_interfaces` and `make_compat` do) keeps the source space's tolerance and its stored
-  knots, so a `float32` periodic space, whose knots are periodic only to `float32` rounding, still
-  converts; a narrowing cast still takes the tolerance of the target type.
+  `detect_interfaces` does) keeps the source space's tolerance and its stored knots, so a
+  `float32` periodic space, whose knots are periodic only to `float32` rounding, still converts;
+  a narrowing cast still takes the tolerance of the target type. The mixed-dtype `make_compat`
+  still merges a `float32` input's non-periodic directions at the `float64` tolerance, as before.
 - **`quasi_interpolate_bspline` on a space with a function that has no knot interval of the
   domain in its support** (an interior knot repeated more than `degree + 1` times, which only a
   space of degree 0 now holds, or a function lying wholly before or after the domain) raises
