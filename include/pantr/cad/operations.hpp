@@ -7,6 +7,7 @@
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"
+#include "pantr/bspline/detail/refine_common.hpp"
 #include "pantr/bspline/knots.hpp"
 #include "pantr/bspline/reparametrize.hpp"
 #include "pantr/bspline/space.hpp"
@@ -208,6 +209,44 @@ template <StorageFloat T>
   return out;
 }
 
+/// Find the first knot, among those a basis on the domain reads, at which two directions differ.
+///
+/// Compares `knots[1] ... knots[size - 2]` pairwise. On the span `[knots[i], knots[i + 1]]` the
+/// nonzero basis functions are computed from `knots[i - degree + 1] ... knots[i + degree]` alone
+/// (the triangular scheme of the Cox-de Boor recurrence), so over the spans of the domain, `i =
+/// degree ... size - degree - 2`, a basis of positive degree reads `knots[1]` to `knots[size - 2]`:
+/// the end knots `knots[0]` and `knots[size - 1]` never enter. At degree 0 a function is the
+/// indicator of its span, and the two end knots are the ends of the domain, which `make_compat` has
+/// already made one (its first stage remaps every input onto one domain). The step between two
+/// knots is formed in `T` and compared in double, as `classify_knots` compares the steps of its own
+/// knots.
+///
+/// Args:
+///     space1 (const bspline::BsplineSpace1D<T>&): The first direction.
+///     space2 (const bspline::BsplineSpace1D<T>&): The second direction, with as many knots.
+///     tol (double): The largest step between two knots that is no difference.
+///
+/// Returns:
+///     std::optional<std::size_t>: The index of the first knot whose step exceeds `tol`, or no
+///     value when every compared knot agrees within `tol`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): the two knot vectors have one
+///     length (one degree and one number of basis functions, neither direction periodic).
+template <StorageFloat T>
+[[nodiscard]] std::optional<std::size_t> first_basis_knot_gap(
+    const bspline::BsplineSpace1D<T>& space1, const bspline::BsplineSpace1D<T>& space2,
+    double tol) {
+  const std::span<const T> knots1 = space1.knots();
+  const std::span<const T> knots2 = space2.knots();
+  for (std::size_t i = 1; i + 1 < knots1.size(); ++i) {
+    if (std::abs(static_cast<double>(static_cast<T>(knots1[i] - knots2[i]))) > tol) {
+      return i;
+    }
+  }
+  return std::nullopt;
+}
+
 }  // namespace detail
 
 /// Construct a ruled surface or volume between two B-splines.
@@ -224,11 +263,12 @@ template <StorageFloat T>
 /// The reverse, and every other mismatch of shape or width, is refused. The result takes the first
 /// input's knots, so the compatible inputs must also agree, in every direction, in their end knot
 /// classes (the number of knots at or before the domain's start, and at or after its end), which
-/// `make_compat` does not match; inputs that differ there are refused. Knots that differ in value
-/// within one class are accepted, as `make_compat` leaves them. Equal counts need not be equal
-/// bases when knots lie outside the domain: at degree 2, `[0, 0, 0, 0.5, 1, 1, 1]` and `[-1, -0.5,
-/// 0, 0.5, 1, 1.5, 2]` both count (3, 3), and their bases on the domain differ, so such a pair is
-/// not detected and the second end face differs from the second input.
+/// `make_compat` does not match; inputs that differ there are refused. They must also define one
+/// basis on the domain: the knots `knots[1]` to `knots[size - 2]`, which a basis on the domain
+/// reads, are compared pairwise within the first input's knot tolerance (the one `make_compat`
+/// groups classes with), and inputs that differ in one are refused. At degree 2, `[0, 0, 0, 0.5, 1,
+/// 1, 1]` and `[-1, -0.5, 0, 0.5, 1, 1.5, 2]` both count (3, 3) and differ at `knots[1]`. Knots
+/// that differ by no more than the tolerance are accepted, as `make_compat` leaves them.
 ///
 /// Args:
 ///     bspline1 (const bspline::Bspline<T>&): The first boundary (a curve or a surface).
@@ -248,7 +288,10 @@ template <StorageFloat T>
 ///         knot classes only, so inputs whose end knot classes differ can reach them); nets of
 ///         one shape whose end knot classes differ in a direction ("ruled requires B-splines with
 ///         the same end knot classes after making them compatible, got (3, 2) and (2, 3) in
-///         direction 0 ..."); (checked in that order).
+///         direction 0 ..."); nets of one shape and end knot classes whose knots `knots[1]` to
+///         `knots[size - 2]` differ by more than the first input's knot tolerance in a direction
+///         ("ruled requires B-splines with the same basis on the domain after making them
+///         compatible: in direction 0, knot 1 is 0.0 and -0.5 ..."); (checked in that order).
 template <StorageFloat T>
 [[nodiscard]] bspline::Bspline<T> create_ruled(const bspline::Bspline<T>& bspline1,
                                                const bspline::Bspline<T>& bspline2) {
@@ -285,7 +328,8 @@ template <StorageFloat T>
   // numbers of basis functions can still differ; the stacking below reads one point of the second
   // per point of the first, so a difference would read out of bounds, and the NumPy
   // implementation raised (a broadcast error) there. The result takes the first's knots, which
-  // can differ in value from the second's within a knot class (see `make_compat`).
+  // can differ in value from the second's by up to the tolerance within a knot class (see
+  // `make_compat`).
   const std::size_t points = b1.size() / width;
   if (b2.size() / width2 != points) {
     throw value_error(
@@ -308,7 +352,7 @@ template <StorageFloat T>
   // the start and at or after the end: the result is built on the first's knots, so its second end
   // face would be the second's points on another basis. Each space's classes are its own (at its
   // own tolerance), and the comparison of their counts is exact. Equal counts do not compare the
-  // values of knots outside the domain, which the basis also depends on (see the docstring).
+  // values of the knots, which the check after this loop does.
   const bspline::BsplineSpace<T> space1 = b1.space();
   const bspline::BsplineSpace<T> space2 = b2.space();
   for (std::size_t a = 0; a < b1.dim(); ++a) {
@@ -321,6 +365,29 @@ template <StorageFloat T>
           std::to_string(e1[0]) + ", " + std::to_string(e1[1]) + ") and (" + std::to_string(e2[0]) +
           ", " + std::to_string(e2[1]) + ") in direction " + std::to_string(a) +
           " (knots at or before the domain's start, at or after its end).");
+    }
+  }
+  // Equal end classes still allow other values of the knots outside the domain, which the basis on
+  // the domain depends on (`first_basis_knot_gap`): the result is built on the first's knots, so
+  // its second end face would be the second's points on another basis. The tolerance is the first
+  // input's, rounded to `T`, the one `make_compat` groups the classes of both with, so one knot
+  // never counts as the same for `make_compat` and as another for this check. Both inputs have one
+  // degree (`make_compat`), one net shape (checked above) and no periodic direction (`make_compat`
+  // opens it), so their knot vectors have one length.
+  for (std::size_t a = 0; a < b1.dim(); ++a) {
+    const bspline::BsplineSpace1D<T>& dir1 = space1.spaces()[a];
+    const bspline::BsplineSpace1D<T>& dir2 = space2.spaces()[a];
+    const double knot_tol = static_cast<double>(static_cast<T>(dir1.tolerance()));
+    const std::optional<std::size_t> gap = detail::first_basis_knot_gap<T>(dir1, dir2, knot_tol);
+    if (gap.has_value()) {
+      const std::size_t i = *gap;
+      throw value_error(
+          "ruled requires B-splines with the same basis on the domain after making them "
+          "compatible: in direction " +
+          std::to_string(a) + ", knot " + std::to_string(i) + " is " +
+          bspline::detail::repr_of<T>(dir1.knots()[i]) + " and " +
+          bspline::detail::repr_of<T>(dir2.knots()[i]) + " (the knots from the second to the " +
+          "last but one are compared, within " + py_repr(knot_tol) + ").");
     }
   }
 

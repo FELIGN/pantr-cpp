@@ -276,9 +276,18 @@
   error. Inputs with equal end classes are unaffected, including knots that differ in value within
   one class. `create_coons_surface`, which builds its ruled terms with `create_ruled`, now
   refuses, with this message, opposite curves whose end classes differ while their nets keep one
-  shape; it refused them before too, when combining terms of different shapes. Equal counts with
-  knots outside the domain whose values differ (`[0, 0, 0, 0.5, 1, 1, 1]` and `[-1, -0.5, 0, 0.5,
-  1, 1.5, 2]` at degree 2) are still not detected.
+  shape; it refused them before too, when combining terms of different shapes. Inputs whose end
+  classes agree while the values of their knots differ are refused too (next entry).
+- **`create_ruled` with knots that differ after `make_compat` while the end knot classes and the
+  control nets agree** raises `ValueError` naming the direction, the knot and both values ("ruled
+  requires B-splines with the same basis on the domain after making them compatible: in direction
+  0, knot 1 is 0.0 and -0.5 ..."), issue #69. A basis on the domain reads the knots `knots[1]` to
+  `knots[-2]`, and `make_compat` matches interior knot classes only. Curves of degree 2 on
+  `[0, 0, 0, 0.5, 1, 1, 1]` and `[-1, -0.5, 0, 0.5, 1, 1.5, 2]` have the end counts (3, 3) and one
+  net shape; the previous release built the result on the first input's knots, so its second end
+  face was the second input's control points on another basis, without an error. The knots are
+  compared pairwise within the first input's knot tolerance, the one `make_compat` groups classes
+  with, so knots that differ by no more than it are accepted as before.
 
 ### Changed
 - **The B-spline refinements and modifications and the CAD constructions release the GIL when
