@@ -14,6 +14,13 @@ input's own seam defect is a measurement of the input, not of the code under tes
 elevated result is exactly periodic, so it cannot agree with the input at both ends better than
 that defect; the agreement asserted is the ``atol=1e-12`` the existing refinement and elevation
 tests assert, plus that defect.
+
+``reduce_degree`` and the derivative of a rational spline convert back the same way and are held
+to the same statement. A reduction is an approximation, so its oracle is a metamorphic relation:
+reducing the spline translated to the origin gives the same function translated back, to the
+effect of the knot defect. The derivative's oracle is the exact quotient rule over the stored
+knots, and the scale of its tolerance is the derivative's own, the conservative tier times its
+magnitude.
 """
 
 import numpy as np
@@ -49,6 +56,36 @@ _NET = (
 )
 """The first control net of ``numpy.random.default_rng(424242).standard_normal``: refused at both
 offsets ``1e3`` and ``1e5``."""
+
+_RAT_NET = (
+    0.1257302210933933,
+    -0.1321048632913019,
+    0.6404226504432821,
+    0.10490011715303971,
+    -0.535669373161111,
+    0.36159505490948474,
+    1.3040000451301372,
+    0.9470809631292422,
+    -0.7037352358069926,
+    -1.2654214710460525,
+    -0.6232744625373522,
+)
+_RAT_WEIGHTS = (
+    1.002738500170148,
+    1.8574042765875693,
+    1.0335855753054644,
+    1.729655446429944,
+    1.175655620602559,
+    1.8631789223498867,
+    1.5414612202490918,
+    1.2997118905373848,
+    1.4226872211976584,
+    1.028319671145463,
+    1.1242832764995638,
+)
+"""The first control net and weights of ``numpy.random.default_rng(0)`` (net ``standard_normal``,
+weights ``1 + random``): the derivative of the rational spline they define at the domain start
+``_FAR_START`` was refused."""
 
 _SWEEP_SEED = 424242
 _SWEEP_COUNT = 60
@@ -138,6 +175,86 @@ class TestSweep:
             lo, hi = (float(v) for v in f.space.spaces[0].domain)
             _check_agrees(f, f.insert_knots([0.5 * (lo + hi)]))
             _check_agrees(f, f.elevate_degree(1))
+
+
+class TestReduceDegree:
+    """``reduce_degree`` of a periodic spline far from the origin is not refused."""
+
+    @pytest.mark.parametrize("start", [1e3, _FAR_START])
+    def test_not_refused(self, start: float) -> None:
+        """The reproduction spline reduces to a periodic spline of degree 1."""
+        g = _periodic(start, np.array(_NET)).reduce_degree(1)
+        assert g.space.spaces[0].periodic
+        assert g.space.spaces[0].degree == 1
+
+    @pytest.mark.parametrize("start", [1e3, _FAR_START])
+    def test_commutes_with_translation(self, start: float) -> None:
+        """The reduction at ``start`` is the reduction at the origin, translated.
+
+        Observed, not proved: the two differ by the effect of the knot defect, taken here as the
+        exact end-value gap of the input plus the ``atol`` of the refinement tests.
+        """
+        f = _periodic(start, np.array(_NET))
+        f0 = _periodic(0.0, np.array(_NET))
+        lo = float(f.space.spaces[0].domain[0])
+        x = lo + np.linspace(0.0, _LENGTH, 101)[:-1]
+        x0 = x - lo  # exact: the two are within a factor 2
+        got = np.asarray(f.reduce_degree(1).evaluate(x), dtype=np.float64)
+        want = np.asarray(f0.reduce_degree(1).evaluate(x0), dtype=np.float64)
+        np.testing.assert_allclose(got, want, atol=_ATOL + _seam_defect(f), rtol=0.0)
+
+
+def _rational(start: float) -> Bspline:
+    """Build the rational periodic spline of ``_RAT_NET`` and ``_RAT_WEIGHTS`` from ``start``.
+
+    Args:
+        start (float): The domain start.
+
+    Returns:
+        Bspline: A degree 2, ``C^1`` periodic scalar rational spline, homogeneous control points.
+    """
+    knots = create_uniform_periodic_knots(
+        _INTERVALS, _DEGREE, 1, (start, start + _LENGTH), np.float64
+    )
+    space = BsplineSpace1D(knots, _DEGREE, periodic=True)
+    w = np.array(_RAT_WEIGHTS)
+    ctrl = np.stack([np.array(_RAT_NET) * w, w], axis=1)
+    return Bspline(BsplineSpace([space]), ctrl, is_rational=True)
+
+
+def _exact_derivative(f: Bspline, x: float) -> float:
+    """Evaluate the first derivative of the rational spline ``f`` at ``x``, exactly.
+
+    Args:
+        f (Bspline): A 1D rational periodic B-spline.
+        x (float): The point.
+
+    Returns:
+        float: ``f'(x)`` over the stored knots, rounded.
+    """
+    space = f.space.spaces[0]
+    value = bspline_exact.derivative(
+        [space.knots], [space.degree], f.control_points, [x], [1], rational=True
+    )[0]
+    return float(value)
+
+
+class TestRationalDerivative:
+    """The derivative of a rational periodic spline far from the origin is not refused."""
+
+    @pytest.mark.parametrize("start", [1e3, _FAR_START])
+    def test_agrees_with_the_exact_quotient_rule(self, start: float) -> None:
+        """Periodic result, equal to ``f'`` over the stored knots within its own scale."""
+        f = _rational(start)
+        d = f.derivative(0)
+        assert d.space.spaces[0].periodic
+        lo, hi = (float(v) for v in f.space.spaces[0].domain)
+        pts = np.linspace(lo, hi, 101)
+        want = np.array([_exact_derivative(f, float(x)) for x in pts])
+        got = np.asarray(d.evaluate(pts), dtype=np.float64).reshape(-1)
+        tier = 4096.0 * float(np.finfo(np.float64).eps)
+        atol = tier * float(np.max(np.abs(want))) + abs(want[0] - want[-1])
+        np.testing.assert_allclose(got, want, atol=atol, rtol=0.0)
 
 
 # The knots and control points of an open spline of degree 2 on 8 equal intervals of ``[s, s + 1]``.
