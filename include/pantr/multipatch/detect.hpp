@@ -646,10 +646,10 @@ template <StorageFloat T>
 /// The relative tolerance of a pair is `tol` when given, else the larger of its two patches'
 /// entries of `relative_per_patch`. The homogeneous `detect_interfaces` passes the strict preset of
 /// `T` for every patch; the binding passes each patch's own dtype's when it has converted patches
-/// of different dtypes to one. Each patch's knot resolution is scaled by the same entry over the
-/// strict preset of `T` (a power of two, so exactly): a `float32` patch converted to `double`
-/// carries the resolution of its `float32` knots, which the converted space's tolerance, sized for
-/// `double`, understates.
+/// of different dtypes to one. The knot resolution of a patch is its space's own tolerance over its
+/// knot span, with no entry of `relative_per_patch` in it: a `float32` patch converted to `double`
+/// (`bspline::astype`) keeps its `float32` space's tolerance, so it carries the resolution of its
+/// `float32` knots.
 ///
 /// Args:
 ///     patches (std::span<const bspline::Bspline<T>>): The patches.
@@ -679,12 +679,8 @@ template <StorageFloat T>
 
   std::vector<PatchData<T>> data;
   data.reserve(n_patches);
-  const auto strict = static_cast<double>(tolerance::get_strict<T>());
-  for (std::size_t p = 0; p < n_patches; ++p) {
-    data.push_back(make_patch_data(patches[p]));
-    for (double& r : data.back().knot_resolution) {
-      r *= relative_per_patch[p] / strict;
-    }
+  for (const bspline::Bspline<T>& patch : patches) {
+    data.push_back(make_patch_data(patch));
   }
 
   // The first pair, in the order the loop below visits them, whose second patch cannot be compared
