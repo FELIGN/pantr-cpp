@@ -1720,6 +1720,89 @@ TEST_CASE("to_open, restrict and split: an unsnapped knot within the tolerance o
   }
 }
 
+TEST_CASE_TEMPLATE("insert_knots: a knot at a periodic seam raises the seam multiplicity", T,
+                   double, float) {
+  // A periodic space holds its seam knot at most `degree` times, so a seam of `m <= p - 1` copies
+  // takes one more, whichever end of the domain names it, and the spline is the same mapping.
+  // Oracle: the exact-rational Cox-de Boor value of the input's periodic net (stored points
+  // wrapped by their count) against the result's, at 19 points of the domain; tolerance the
+  // conservative tier of `pantr::tolerance` (the knot insertion tests above), the change of basis
+  // back to periodic form being a QR solve of a system of condition well under 1e3. A second
+  // value in the same call (an interior knot) is inserted as usual.
+  const double tol = static_cast<double>(pantr::tolerance::get_conservative<T>());
+  for (const int p : {2, 3}) {
+    for (std::size_t m = 1; m < static_cast<std::size_t>(p); ++m) {
+      for (const std::vector<double>& add :
+           {std::vector<double>{0.0}, std::vector<double>{1.0}, std::vector<double>{0.0, 0.3}}) {
+        CAPTURE(p);
+        CAPTURE(m);
+        CAPTURE(add.size());
+        CAPTURE(add.back());
+        std::vector<double> cycle(m, 0.0);
+        cycle.insert(cycle.end(), {0.25, 0.5, 0.75});
+        const std::vector<double> knots = periodic_knots(cycle, p);
+        const bs::BsplineSpace1D<T> ps = space_1d<T>(knots, p, true);
+        const auto n_stored = static_cast<std::size_t>(ps.num_basis());
+        REQUIRE(n_stored == cycle.size());
+        const std::vector<double> flat = values(n_stored, 13);
+        const bs::Bspline<T> b = curve<T>(knots, p, flat, true);
+        const std::vector<T> at = cast_all<T>(add);
+        const bs::Bspline<T> refined =
+            bs::insert_knots<T>(b, std::vector<std::span<const T>>{std::span<const T>(at)});
+        const auto rs = refined.space().spaces()[0];
+        REQUIRE(rs.periodic());
+        CHECK(rs.num_basis() == ps.num_basis() + static_cast<long long>(add.size()));
+        const std::vector<double> rk(rs.knots().begin(), rs.knots().end());
+        // The seam knot 0 now has `m + 1` copies, and the interior knot, if any, one.
+        CHECK(static_cast<std::size_t>(std::count(rk.begin(), rk.end(), 0.0)) == m + 1);
+        const std::vector<double> rcp(refined.control_points().begin(),
+                                      refined.control_points().end());
+        const ExactNet before = exact_net(knots, p, flat, 1);
+        const ExactNet after = exact_net(rk, p, rcp, 1);
+        for (int j = 1; j < 20; ++j) {
+          const Rational x = oracle::exact(static_cast<double>(j) / 20.0);
+          Rational d = exact_curve(before, x, n_stored)[0] -
+                       exact_curve(after, x, static_cast<std::size_t>(rs.num_basis()))[0];
+          if (d < 0) {
+            d = -d;
+          }
+          CHECK(static_cast<double>(d) <= tol);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("insert_knots: a knot at a periodic seam of degree copies is refused by the seam rule") {
+  // At `m = p` copies one more is `p + 1`, a discontinuous (C^-1) seam, which a periodic space
+  // cannot hold: the refusal is the seam rule's (`detail::check_periodic_seam`), naming the seam
+  // knot and the count the result would have, before any knot is inserted. Both ends, degrees 1 to
+  // 3.
+  for (const int p : {1, 2, 3}) {
+    for (const double end : {0.0, 1.0}) {
+      CAPTURE(p);
+      CAPTURE(end);
+      std::vector<double> cycle(static_cast<std::size_t>(p), 0.0);
+      cycle.insert(cycle.end(), {0.25, 0.5, 0.75});
+      const std::vector<double> knots = periodic_knots(cycle, p);
+      const bs::Bspline<double> b = curve<double>(knots, p, values(cycle.size(), 14), true);
+      const std::vector<double> at = {end};
+      const std::string d = std::to_string(p);
+      const std::string want =
+          "insert_knots: with the inserted seam knots, a periodic space of degree " + d +
+          " repeats its seam knot 0.0 " + std::to_string(p + 1) +
+          " times, more than degree = " + d +
+          ": the basis is discontinuous (C^-1) at the seam, which a periodic space cannot "
+          "represent. Use the open form instead: a non-periodic space, as to_open_bspline "
+          "returns.";
+      CHECK_THROWS_WITH_AS(
+          static_cast<void>(bs::insert_knots<double>(
+              b, std::vector<std::span<const double>>{std::span<const double>(at)})),
+          want.c_str(), pantr::value_error);
+    }
+  }
+}
+
 TEST_CASE("to_open_1d: copies of a domain end outside its first or last degree + 1 knots") {
   const auto open_of = [](const std::vector<double>& k, double tol) {
     static const std::vector<double> cp = {1.0, 2.0, 3.0, 4.0, 5.0};

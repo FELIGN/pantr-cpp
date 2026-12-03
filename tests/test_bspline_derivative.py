@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -341,6 +342,97 @@ class TestNonRationalPeriodic1D:
         f_pp = f.derivative().derivative()
         assert f_pp.space.spaces[0].periodic
         assert f_pp.space.spaces[0].degree == 1  # p=3 -> p=2 -> p=1
+
+
+class TestNonRationalPeriodicC0Seam:
+    """Issue #103: the non-rational derivative of a periodic C^0 seam is refused by name.
+
+    A periodic direction of degree ``p >= 2`` whose seam repeats ``p`` times (a C^0 seam) has a
+    derivative of degree ``p - 1`` that keeps those ``p`` copies, one more than its degree. The
+    derivative refuses it before it builds the space, naming the operation, the direction, the seam
+    multiplicity and the degree, and the open form as the remedy; it used to fail inside the
+    construction of its own result, with a message about a space of degree ``p - 1`` the caller
+    never built.
+    """
+
+    _C0_QUADRATIC = (-0.5, -0.25, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.25)
+    """The periodic quadratic knot vector of the issue's reproduction: seam twice, three cells."""
+
+    @staticmethod
+    def _spline(knots: tuple[float, ...], degree: int) -> Bspline:
+        """Build a periodic scalar B-spline over ``knots``, control points ``0, 1, ...``."""
+        space = BsplineSpace1D(np.array(knots), degree, periodic=True)
+        return Bspline(
+            BsplineSpace([space]), np.arange(space.num_basis, dtype=np.float64).reshape(-1, 1)
+        )
+
+    def test_the_reproduction_is_refused_by_name(self) -> None:
+        """The issue's degree-2 curve: the message names the derivative, not a degree-1 space."""
+        f = self._spline(self._C0_QUADRATIC, 2)
+        with pytest.raises(ValueError) as info:
+            f.derivative()
+        message = str(info.value)
+        assert message == (
+            "Cannot differentiate a periodic B-spline in direction 0 whose seam is not C^1 (seam "
+            "multiplicity 2 >= degree 2): its derivative is discontinuous at the seam and has no "
+            "periodic representation. Differentiate the open form instead: to_open_bspline, then "
+            "derivative."
+        )
+        assert "a periodic space of degree" not in message
+
+    @pytest.mark.parametrize(("degree", "num_intervals"), [(2, 5), (3, 5)], ids=["p=2", "p=3"])
+    def test_the_uniform_c0_factory_is_refused_by_name(
+        self, degree: int, num_intervals: int
+    ) -> None:
+        """A uniform periodic space with ``continuity=0`` has a seam of ``p`` copies."""
+        knots = create_uniform_periodic_knots(num_intervals, degree, continuity=0)
+        space = BsplineSpace([BsplineSpace1D(knots, degree, periodic=True)])
+        f = Bspline(space, np.arange(space.num_total_basis, dtype=np.float64).reshape(-1, 1))
+        prefix = (
+            "Cannot differentiate a periodic B-spline in direction 0 whose seam is not C^1 "
+            f"(seam multiplicity {degree} >= degree {degree})"
+        )
+        with pytest.raises(ValueError, match=re.escape(prefix)) as info:
+            f.derivative()
+        assert "a periodic space of degree" not in str(info.value)
+
+    def test_the_open_form_is_the_remedy_the_message_names(self) -> None:
+        """Control: ``to_open_bspline()`` then ``derivative()`` serves the same curve."""
+        f = self._spline(self._C0_QUADRATIC, 2)
+        got = f.to_open_bspline().derivative()
+        assert not got.space.spaces[0].periodic
+        assert got.degree == (1,)
+
+    def test_only_the_differentiated_direction_is_refused(self) -> None:
+        """A surface with a periodic C^0 direction 1 is differentiated in direction 0 only."""
+        knots_open = create_uniform_open_knots(3, 2)
+        space = BsplineSpace(
+            [
+                BsplineSpace1D(knots_open, 2),
+                BsplineSpace1D(np.array(self._C0_QUADRATIC), 2, periodic=True),
+            ]
+        )
+        f = Bspline(space, np.arange(space.num_total_basis, dtype=np.float64).reshape(-1, 1))
+        assert f.derivative(0).degree == (1, 2)
+        with pytest.raises(ValueError, match="in direction 1 whose seam is not C\\^1"):
+            f.derivative(1)
+
+    def test_a_c1_seam_still_differentiates(self) -> None:
+        """Control: the issue's C^1 seam, multiplicity 1, differentiates as before."""
+        knots = (-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5)
+        f = self._spline(knots, 2)
+        got = f.derivative()
+        assert got.degree == (1,)
+        assert got.space.spaces[0].periodic
+
+    def test_a_degree_one_seam_is_not_refused(self) -> None:
+        """Control: a degree-1 direction has a degree-0 derivative, which holds any seam."""
+        knots = create_uniform_periodic_knots(4, 1)
+        space = BsplineSpace([BsplineSpace1D(knots, 1, periodic=True)])
+        f = Bspline(space, np.arange(space.num_total_basis, dtype=np.float64).reshape(-1, 1))
+        got = f.derivative()
+        assert got.degree == (0,)
+        assert got.space.spaces[0].periodic
 
 
 # ---------------------------------------------------------------------------

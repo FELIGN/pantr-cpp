@@ -310,26 +310,6 @@ class TestSeamAboveDegree:
         assert "At degree 0 that range is empty" in str(info.value)
 
     @pytest.mark.parametrize(
-        ("degree", "seam_copies"), [(p, m) for p in (1, 2, 3) for m in range(1, p + 1)]
-    )
-    @pytest.mark.parametrize("end", [0.0, 1.0])
-    def test_a_knot_at_the_seam_exceeds_the_multiplicity_of_the_open_form(
-        self, degree: int, seam_copies: int, end: float
-    ) -> None:
-        """Inserting at a domain end refuses at any seam multiplicity, as ``insert_knots`` says.
-
-        The direction is refined in its open form, which holds ``degree + 1`` copies of each end,
-        so one more is ``degree + 2`` whatever the periodic seam held.
-        """
-        f = _periodic([0.0] * seam_copies + [0.25, 0.5, 0.75], degree, snap=True)
-        message = (
-            f"exceed the maximum multiplicity of {degree + 1}. "
-            f"Maximum multiplicity found: {degree + 2}."
-        )
-        with pytest.raises(ValueError, match=re.escape(message)):
-            f.insert_knots([end])
-
-    @pytest.mark.parametrize(
         "call",
         [
             pytest.param(lambda f: f.elevate_degree(1), id="elevate_degree"),

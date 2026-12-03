@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from fractions import Fraction
 from typing import Any
 
@@ -655,6 +656,104 @@ class TestPeriodicBsplineInsertKnots:
         orig = bsp.to_open_bspline().evaluate(pts)
         ref = refined.to_open_bspline().evaluate(pts)
         np.testing.assert_allclose(orig, ref, atol=1e-12)
+
+
+def _periodic_with_seam(seam_copies: int, degree: int) -> Bspline:
+    """Build a periodic scalar B-spline of period 1 with ``seam_copies`` copies of the seam 0.
+
+    The domain knots of one period are ``0`` repeated ``seam_copies`` times, then ``0.25``,
+    ``0.5`` and ``0.75``; knot ``i`` is the cycle's ``(i - degree) % len(cycle)``-th entry shifted
+    by its period, so ``knots[degree]`` is the first copy of the seam.
+
+    Args:
+        seam_copies (int): The seam multiplicity, at most ``degree``.
+        degree (int): The degree.
+
+    Returns:
+        Bspline: The periodic B-spline, control points drawn from a seeded generator.
+    """
+    cycle = [0.0] * seam_copies + [0.25, 0.5, 0.75]
+    n = len(cycle) + 2 * degree + 1
+    knots = np.array(
+        [cycle[(i - degree) % len(cycle)] + ((i - degree) // len(cycle)) for i in range(n)]
+    )
+    space = BsplineSpace([BsplineSpace1D(knots, degree, periodic=True)])
+    rng = np.random.default_rng(100 * degree + seam_copies)
+    return Bspline(space, rng.random((space.num_total_basis, 2)))
+
+
+class TestPeriodicInsertKnotsAtTheSeam:
+    """Issue #106: a knot at a periodic seam raises the seam multiplicity while it stays <= degree.
+
+    The seam of a periodic space holds at most ``degree`` copies, so a seam of ``m <= degree - 1``
+    copies takes one more, the same mapping in a space whose seam is less smooth. Insertion used to
+    refuse it at every multiplicity, counting the copies against ``degree + 1`` in the open form,
+    which holds ``degree + 1`` of each end whatever the seam held.
+    """
+
+    @pytest.mark.parametrize(("degree", "seam_copies"), [(2, 1), (3, 1), (3, 2)])
+    @pytest.mark.parametrize("end", [0.0, 1.0])
+    def test_the_seam_multiplicity_grows_and_the_curve_stays(
+        self, degree: int, seam_copies: int, end: float
+    ) -> None:
+        """The result is periodic with one more seam copy and the input's values.
+
+        Oracle: the input's own values at the tolerance the periodic insertions above assert
+        (``atol=1e-12``), through the open form of each.
+        """
+        bsp = _periodic_with_seam(seam_copies, degree)
+
+        refined = bsp.insert_knots([end])
+
+        space = refined.space.spaces[0]
+        assert space.periodic
+        assert int(np.sum(space.knots == 0.0)) == seam_copies + 1
+        assert space.num_basis == bsp.space.spaces[0].num_basis + 1
+        pts = np.linspace(0.01, 0.99, 50)
+        np.testing.assert_allclose(
+            refined.to_open_bspline().evaluate(pts),
+            bsp.to_open_bspline().evaluate(pts),
+            atol=1e-12,
+        )
+
+    def test_a_seam_knot_and_an_interior_knot_in_one_call(self) -> None:
+        """Both are inserted: the seam gains a copy and the interior knot appears once."""
+        bsp = _periodic_with_seam(1, 2)
+
+        refined = bsp.insert_knots([0.0, 0.375])
+
+        space = refined.space.spaces[0]
+        assert space.periodic
+        assert int(np.sum(space.knots == 0.0)) == 2
+        assert int(np.sum(space.knots == 0.375)) == 1
+        pts = np.linspace(0.01, 0.99, 50)
+        np.testing.assert_allclose(
+            refined.to_open_bspline().evaluate(pts),
+            bsp.to_open_bspline().evaluate(pts),
+            atol=1e-12,
+        )
+
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    @pytest.mark.parametrize("end", [0.0, 1.0])
+    def test_a_seam_of_degree_copies_is_refused_by_the_seam_rule(
+        self, degree: int, end: float
+    ) -> None:
+        """At ``m = degree`` one more copy is a discontinuous seam, refused by its rule.
+
+        The message is the seam rule's (``a periodic space of degree p repeats its seam knot``),
+        not the open form's count ("exceed the maximum multiplicity").
+        """
+        bsp = _periodic_with_seam(degree, degree)
+        prefix = (
+            "insert_knots: with the inserted seam knots, a periodic space of degree "
+            f"{degree} repeats its seam knot 0.0 {degree + 1} times, more than degree = {degree}"
+        )
+
+        with pytest.raises(ValueError, match=re.escape(prefix)) as info:
+            bsp.insert_knots([end])
+
+        assert "exceed the maximum multiplicity" not in str(info.value)
+        assert "to_open_bspline" in str(info.value)
 
 
 class TestPeriodicBsplineSubdivide:

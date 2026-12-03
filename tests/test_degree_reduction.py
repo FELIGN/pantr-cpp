@@ -1295,6 +1295,68 @@ class TestBsplineReduceDegreePeriodicSeam:
             bsp.reduce_degree(1)
 
 
+class TestBsplineReducePeriodicTooSmall:
+    """Issue #106: a periodic reduction with fewer than ``degree + 1`` functions is refused by name.
+
+    The reduced periodic space has ``max(1, m_seam - dec)`` functions for its seam and
+    ``max(1, m - dec)`` for each interior breakpoint, and a space needs at least its degree plus
+    one. The minimal periodic cubic reduces to a quadratic of 2, and the refusal used to be the
+    constructor's "Not enough knots for the specified degree", which names nothing the caller did.
+    """
+
+    _MINIMAL_CUBIC = (-1.0, -0.5, -0.5, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.5, 1.5)
+    """The issue's reproduction: seam and one interior breakpoint twice, four basis functions."""
+
+    @staticmethod
+    def _spline(knots: tuple[float, ...], degree: int) -> Bspline:
+        """Build a periodic scalar B-spline over ``knots``, control points ``0, 1, ...``."""
+        space = BsplineSpace1D(np.array(knots), degree, periodic=True)
+        return Bspline(
+            BsplineSpace([space]), np.arange(space.num_basis, dtype=np.float64).reshape(-1, 1)
+        )
+
+    def test_the_minimal_cubic_is_refused_naming_the_reduction_and_the_count(self) -> None:
+        """The message names the reduction, the resulting count and the remedy."""
+        f = self._spline(self._MINIMAL_CUBIC, 3)
+        assert f.space.spaces[0].num_basis == 4
+        with pytest.raises(ValueError) as info:
+            f.reduce_degree(1)
+        message = str(info.value)
+        assert message == (
+            "Cannot reduce the degree of a periodic B-spline in direction 0 by 1: the reduced "
+            "space, of degree 2, would have 2 basis functions, fewer than the 3 (degree + 1) a "
+            "periodic space needs. Reduce the open form instead: to_open_bspline, then "
+            "reduce_degree."
+        )
+        assert "Not enough knots" not in message
+
+    def test_the_open_form_is_the_remedy_the_message_names(self) -> None:
+        """Control: the open form of the same cubic reduces, as the issue's controls do."""
+        f = self._spline(self._MINIMAL_CUBIC, 3)
+        reduced = f.to_open_bspline().reduce_degree(1)
+        assert reduced.degree == (2,)
+        assert not reduced.space.spaces[0].periodic
+
+    @pytest.mark.parametrize(
+        "knots",
+        [
+            # Seam once over five cells.
+            tuple(create_uniform_periodic_knots(5, 3)),
+            # Seam twice, simple interior knots.
+            (-0.75, -0.5, -0.25, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.25, 1.5),
+            # Seam and interior knots twice over three cells: exactly 3 functions remain.
+            (-0.75, -0.5, -0.5, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 1.0, 1.0, 1.25, 1.25),
+        ],
+        ids=["seam once, five cells", "seam twice, simple interior", "three cells, 3 functions"],
+    )
+    def test_the_controls_still_reduce(self, knots: tuple[float, ...]) -> None:
+        """Control: a cubic whose reduction keeps 3 functions or more reduces and stays periodic."""
+        reduced = self._spline(knots, 3).reduce_degree(1)
+        assert reduced.degree == (2,)
+        assert reduced.space.spaces[0].periodic
+        assert reduced.space.spaces[0].num_basis >= 3
+
+
 def _make_periodic_cosine(num_intervals: int, degree: int, freq: int) -> Bspline:
     """Build a genuinely periodic spline by sampling ``cos(2*pi*freq*t)`` at Greville-like sites.
 

@@ -1193,10 +1193,10 @@ TEST_CASE_TEMPLATE("product: periodic degree-0 repeats of every count keep their
 TEST_CASE_TEMPLATE("product: a periodic degree-0 operand times a periodic linear one is refused", T,
                    double, float) {
   // A periodic degree-0 space is discontinuous (C^-1) at its seam, so its product with a periodic
-  // operand of positive degree is C^-1 there too: as a periodic space of degree 1 its seam would
-  // repeat 2 times, more than its degree, which a periodic space refuses at construction. The
-  // refusal comes from building the product's space; whether `multiply` should refuse first with
-  // its own message is issue #103. Both operand orders, rational and not.
+  // operand of positive degree is C^-1 there too: the seam of the product, of degree 1, would
+  // repeat 2 times, more than its degree, which no periodic space holds. `multiply` refuses it by
+  // name before it builds anything, with the operand degrees and the product's seam, not with the
+  // construction message of a space the caller never made. Both operand orders, rational and not.
   const Dir triple{{0.0, 0.5, 0.5, 0.5, 1.0}, 0, true};
   const Dir linear{periodic_seam_knots(1, 1, {0.25, 0.5, 0.75}), 1, true};
   for (const bool rational : {false, true}) {
@@ -1205,13 +1205,30 @@ TEST_CASE_TEMPLATE("product: a periodic degree-0 operand times a periodic linear
     const bs::Bspline<T> g = make_spline<T>({linear}, 1, rational, 84U);
     for (const bool swap : {false, true}) {
       CAPTURE(swap);
-      CHECK_THROWS_WITH_AS(
-          static_cast<void>(swap ? bs::multiply<T>(g, f) : bs::multiply<T>(f, g)),
-          doctest::Contains("a periodic space of degree 1 repeats its seam knot 0.0 2 times, more "
-                            "than degree = 1: the basis is discontinuous (C^-1) at the seam"),
-          pantr::value_error);
+      const std::string degrees = swap ? "1 and 0" : "0 and 1";
+      const std::string want =
+          "Cannot multiply periodic B-splines in direction 0 (operand degrees " + degrees +
+          "): the product's seam would repeat 2 times at degree 1, so it is discontinuous at the "
+          "seam and has no periodic representation. Multiply the open forms instead: "
+          "to_open_bspline on each operand, then multiply.";
+      CHECK_THROWS_WITH_AS(static_cast<void>(swap ? bs::multiply<T>(g, f) : bs::multiply<T>(f, g)),
+                           want.c_str(), pantr::value_error);
     }
   }
+}
+
+TEST_CASE("product: the refusal of a periodic seam names the direction that carries it") {
+  // The second direction of a surface is the periodic degree-0 by linear one; the first is open
+  // in both operands and does not matter.
+  const Dir open_dir{clamped(1, {0.4}), 1};
+  const Dir triple{{0.0, 0.5, 0.5, 0.5, 1.0}, 0, true};
+  const Dir linear{periodic_seam_knots(1, 1, {0.25, 0.5, 0.75}), 1, true};
+  const bs::Bspline<double> f = make_spline<double>({open_dir, triple}, 1, false, 85U);
+  const bs::Bspline<double> g = make_spline<double>({open_dir, linear}, 1, false, 86U);
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::multiply<double>(f, g)),
+                       doctest::Contains("Cannot multiply periodic B-splines in direction 1 "
+                                         "(operand degrees 0 and 1)"),
+                       pantr::value_error);
 }
 
 TEST_CASE_TEMPLATE("product: a periodic degree-0 repeat in a surface keeps its values", T, double,
