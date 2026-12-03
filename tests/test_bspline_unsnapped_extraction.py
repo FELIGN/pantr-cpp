@@ -63,7 +63,7 @@ class TestUnsnappedExtractionReadsStoredKnots:
         space = crv.space.spaces[0]
         assert space.num_intervals == 2
         np.testing.assert_array_equal(
-            space.get_unique_knots_and_multiplicity()[0], [0.0, 1e-15, 1.0]
+            space.get_unique_knots_and_multiplicity(in_domain=True)[0], [0.0, 1e-15, 1.0]
         )
         np.testing.assert_array_equal(space.first_basis_per_interval(), [0, 1])
         assert space.get_cardinal_intervals().shape == (2,)
@@ -76,7 +76,7 @@ class TestUnsnappedExtractionReadsStoredKnots:
     def test_piece_agrees_with_evaluate(self, u: float) -> None:
         """The piece covering ``u``, at its local parameter, is the curve's value at ``u``."""
         crv = self._curve()
-        breaks = crv.space.spaces[0].get_unique_knots_and_multiplicity()[0]
+        breaks = crv.space.spaces[0].get_unique_knots_and_multiplicity(in_domain=True)[0]
         i = min(int(np.searchsorted(breaks, u, side="right")) - 1, len(breaks) - 2)
         s = (u - breaks[i]) / (breaks[i + 1] - breaks[i])
         piece = crv.to_beziers()[i]
