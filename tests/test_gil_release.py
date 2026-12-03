@@ -22,6 +22,7 @@ one switch interval before it gets the GIL back, which is far more than the call
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
 import math
@@ -30,7 +31,7 @@ import sys
 import threading
 import time
 import tracemalloc
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, cast
 
 import numpy as np
@@ -194,6 +195,17 @@ def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float,
     pytest.fail(
         f"{name}: shorter than {_TARGET_DURATION} s after {_MAX_DOUBLINGS} doublings: {tried}"
     )
+
+
+def _check_case(name: str, sized: _Sized) -> None:
+    """Grow a case until a try is long enough to tell, and judge it on that try and two more.
+
+    Args:
+        name (str): The case, for the failure message.
+        sized (_Sized): The case.
+    """
+    call, first, tried = _grown(name, sized)
+    _judge(name, [first, *(_largest_gap(call) for _ in range(2))], tried)
 
 
 def _untimed(call: Callable[[int], object]) -> _Sized:
@@ -704,8 +716,7 @@ def test_long_call_lets_other_threads_run(name: str) -> None:
     The case is grown until a try is long enough to tell (``_grown``), which is the first, and
     judged on it and two more (``_judge``).
     """
-    call, first, tried = _grown(name, SETUPS[name])
-    _judge(name, [first, *(_largest_gap(call) for _ in range(2))], tried)
+    _check_case(name, SETUPS[name])
 
 
 def _instant(scale: int) -> _Setup:
@@ -794,6 +805,90 @@ def test_growth_fails_at_the_memory_cap() -> None:
         _grown("swelling", _swelling)
     assert "scale 8:" in str(info.value)
     assert "scale 16:" not in str(info.value)
+
+
+class _HoldsTheGilWhenDestroyed:
+    """A result whose destruction runs a compiled call that keeps the GIL for a while."""
+
+    def __init__(self, items: int) -> None:
+        self._items = items
+
+    def __del__(self) -> None:
+        sum(range(self._items))  # compiled and without a release: no other thread runs meanwhile
+
+
+def test_the_results_destruction_is_not_timed() -> None:
+    """The window ``_largest_gap`` times ends before the call's result is destroyed.
+
+    The result's destruction runs under the GIL: a bare ``call()`` destroys it inside the window,
+    where a call that releases the GIL meanwhile is charged a gap that is not its own. Bug caught:
+    the ``derivative`` case's 3 to 12 ms gap on Linux, which was the destruction of its result.
+    """
+    items = 10_000_000
+    t0 = time.perf_counter()
+    sum(range(items))
+    held = time.perf_counter() - t0
+    assert held >= 0.04, f"the destruction holds the GIL for {held:.4f} s: too short to tell"
+
+    duration, gap = _largest_gap(lambda: _HoldsTheGilWhenDestroyed(items))
+
+    assert duration < 0.5 * held, f"window {duration:.4f} s; the destruction held {held:.4f} s"
+    assert gap < 0.5 * held, f"largest gap {gap:.4f} s; the destruction held {held:.4f} s"
+
+
+def _holding(scale: int) -> object:
+    """Hold the GIL in a compiled call, for about 5 ms per unit of scale or more."""
+    return sum(range(scale * 1_000_000))
+
+
+def test_a_compiled_call_that_holds_the_gil_fails() -> None:
+    """A case whose compiled call keeps the GIL for its whole duration fails the judgement.
+
+    ``sum`` over a range runs in C without a release or a check for another thread, so the ticker is
+    blocked for the call's whole duration on every try, whatever stall the machine shows.
+    """
+    with pytest.raises(AssertionError, match="holding: blocked"):
+        _check_case("holding", _untimed(_holding))
+
+
+@contextlib.contextmanager
+def _gil_stalls(burst: float, rest: float) -> Iterator[None]:
+    """Run a thread that holds the GIL for ``burst`` s, sleeps ``rest`` s, and does so again.
+
+    Its bursts are bytecode with the switch interval raised past any of them, so another thread
+    that wants the GIL waits for the burst to end: the ticker's gaps then show a stall of the
+    size of a burst, on a machine where nothing else stalls it, as a descheduled thread would.
+    """
+    stop = threading.Event()
+
+    def stall() -> None:
+        while not stop.is_set():
+            end = time.perf_counter() + burst
+            while time.perf_counter() < end:
+                pass
+            time.sleep(rest)
+
+    previous = sys.getswitchinterval()
+    sys.setswitchinterval(1.0)
+    stalling = threading.Thread(target=stall)
+    stalling.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        stalling.join()
+        sys.setswitchinterval(previous)
+
+
+def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil() -> None:
+    """A call that releases the GIL passes where the ticker is stalled as the CI runners stall it.
+
+    The stalls are 13 ms bursts every 17 ms, the size of those the macOS wheel job showed, held by a
+    thread that has nothing to do with the call: a sleeping call releases the GIL throughout, so
+    every gap is the stall's.
+    """
+    with _gil_stalls(0.013, 0.004):
+        _check_case("sleeping", _sleeping)
 
 
 _SWITCH_INTERVAL = 0.02  # long beside a short call, so a release shows as a wait of about this
