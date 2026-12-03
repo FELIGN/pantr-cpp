@@ -427,13 +427,18 @@ void check_no_class_exceeds_degree_plus_one(const KnotClasses<T>& classes, int d
 /// function too many per copy, and the wrapped spline jumps at the seam.
 ///
 /// The shift is compared under `tol`, the tolerance that classes and snapping use (`8 eps scale`).
-/// A knot built by the usual routes is within `2 eps scale` of its exact value
-/// (`knot_merge_safety`), so each of the differences `knots[i + S] - knots[i]` and `b - a` is
-/// within `4 eps scale` of the exact length, and the two differ by at most `8 eps scale`: `tol` is
-/// the worst case of that bound, with nothing left for the comparison's own rounding (the
-/// differences are formed in double: at most `eps scale` of rounding for `double` knots, far below
-/// the tolerance for `float` ones). An exact comparison refuses the layouts
-/// `uniform_periodic_knots` builds, whose knots carry that rounding.
+/// That vectors built by the library's routes pass is observed, not derived. A knot built by the
+/// usual routes is within `2 eps scale` of its exact value (`knot_merge_safety`), so each of the
+/// differences `knots[i + S] - knots[i]` and `b - a` is within `4 eps scale` of the exact length,
+/// and the two differ by at most `8 eps scale`, which is all of `tol`; the comparison's own
+/// rounding (the differences are formed in double: up to about `eps scale` for `double` knots,
+/// far below the tolerance for `float` ones) comes on top, so the bound does not close. The check
+/// spends the margin `knot_merge_safety` admits over its derived bound for a pair of knots, on a
+/// combination of four. What backs it is observation: the layouts of `uniform_periodic_knots` over
+/// the degrees, continuities, interval counts and domains of `TestUniformPeriodicLayouts`
+/// (`tests/test_bspline_periodic_structure.py`) and of the widening cases of
+/// `cpp/tests/test_multipatch.cpp` are all accepted. An exact comparison refuses those layouts,
+/// whose knots carry that rounding.
 ///
 /// Args:
 ///     knots (std::span<const T>): The knot vector as the space stores it, non-decreasing.
