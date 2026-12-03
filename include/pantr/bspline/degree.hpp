@@ -1013,10 +1013,14 @@ template <StorageFloat T>
           // reduction does not move the two end control points: the reduction operator's first and
           // last rows are exact unit vectors and `coarsen_knots_after_reduction` touches interior
           // breakpoints only, so the boundary points arrive bit for bit unchanged, and the seam
-          // test goes on catching what it was there for.
+          // test goes on catching what it was there for. The floor gains the allowance for stored
+          // knots that are periodic only to rounding (`periodic_knot_allowance`): the end control
+          // points are those of the input's open form, which differ by as much.
+          const double allowance = periodic_knot_allowance<T>(
+              space, std::span<const T>(flat.data_handle(), flat.extent(0) * flat.extent(1)));
           KnotsAndCtrl<T> per =
               to_periodic_1d<T>(red.knots, new_degree, red.ctrl.template view<2>(), m_bdy_new, tol,
-                                std::numeric_limits<double>::infinity());
+                                std::numeric_limits<double>::infinity(), allowance);
           return {BsplineSpace1D<T>(std::span<const T>(per.knots), new_degree, true),
                   std::move(per.ctrl)};
         }

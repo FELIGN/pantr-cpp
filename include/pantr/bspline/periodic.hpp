@@ -304,8 +304,7 @@ template <StorageFloat T>
 /// open seam: its end control points are `f(a)` and `f(b)`, and the budget of
 /// `seam_deviation_budget`, a round-off floor in the control points alone, does not know the
 /// knots. The deviation is inherent to the stored knots, not arithmetic of the conversion: the open
-/// form's end control points equal the exact end values over the stored knots to `1e-17` in the
-/// measured case.
+/// form's end control points equal the exact end values over the stored knots to round-off.
 ///
 /// **Bound.** Let `E = max_i |knots[i + n] - knots[i] - L|`, `h` the smallest gap between distinct
 /// knots (those further apart than the space's tolerance) and `M` the control-point magnitude. Take
@@ -328,16 +327,25 @@ template <StorageFloat T>
 /// value at the two ends, which for a conversion that moves the ends not at all (the first and
 /// last rows of the reduction are unit vectors) is the gap of the two end control points.
 ///
+/// **A result computed from the spline.** A caller whose open form is not the spline itself but
+/// one computed from it, the derivative of a rational spline, passes that result's degree and
+/// control points with the periodic space the spline had: `E` and `h` are the stored knots', `M`
+/// and the degree the result's, so that `M` carries the factor `1 / h` of the differentiation. The
+/// derivation above does not cover this use, because the result's net depends on the knots through
+/// the quotient rule as well; there the expression is an admitted heuristic, checked against the
+/// exact quotient rule over the stored knots by the test that exercises it, not a bound.
+///
 /// Args:
 ///     space (const BsplineSpace1D<T>&): A periodic space.
-///     ctrl (std::span<const T>): Its stored control points, flat.
+///     ctrl (std::span<const T>): The control points whose end values are compared, flat.
+///     degree (int): The degree of the spline those control points define.
 ///
 /// Returns:
 ///     double: The allowance, in control-point units; zero where the knots are exactly periodic.
 ///     Not negative; NaN where the control points hold NaN, as `control_point_magnitude`.
 template <StorageFloat T>
 [[nodiscard]] double periodic_knot_allowance(const BsplineSpace1D<T>& space,
-                                             std::span<const T> ctrl) {
+                                             std::span<const T> ctrl, int degree) {
   const std::span<const T> knots = space.knots();
   const auto period = static_cast<std::size_t>(space.num_basis());
   const auto [lo, hi] = space.domain();
@@ -356,8 +364,22 @@ template <StorageFloat T>
     }
   }
   // A space has two distinct knots at least, so `h_min` is finite; infinity would give zero.
-  return 32.0 * static_cast<double>(space.degree()) * defect * control_point_magnitude<T>(ctrl) /
-         h_min;
+  return 32.0 * static_cast<double>(degree) * defect * control_point_magnitude<T>(ctrl) / h_min;
+}
+
+/// Get `periodic_knot_allowance` of a spline over `space` with the control points `ctrl`, of the
+/// space's own degree.
+///
+/// Args:
+///     space (const BsplineSpace1D<T>&): A periodic space.
+///     ctrl (std::span<const T>): Its stored control points, flat.
+///
+/// Returns:
+///     double: The allowance, as above.
+template <StorageFloat T>
+[[nodiscard]] double periodic_knot_allowance(const BsplineSpace1D<T>& space,
+                                             std::span<const T> ctrl) {
+  return periodic_knot_allowance<T>(space, ctrl, space.degree());
 }
 
 namespace detail {

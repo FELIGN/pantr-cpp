@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -177,8 +178,14 @@ template <StorageFloat T>
       result, [dir](std::size_t d) { return d == dir; },
       [&](std::size_t /*d*/, const BsplineSpace1D<T>& space,
           mdview<const T, 2> flat) -> std::pair<BsplineSpace1D<T>, NdArray<T>> {
-        KnotsAndCtrl<T> per =
-            to_periodic_1d<T>(space.knots(), space.degree(), flat, m_bdy_new, space.tolerance());
+        // The stored knots of `b` are periodic only to rounding, so the end values of the result
+        // differ by the derivative of that gap (`periodic_knot_allowance`, from the periodic
+        // space `s` and the result's own degree and control points).
+        const double allowance = periodic_knot_allowance<T>(
+            s, std::span<const T>(flat.data_handle(), flat.extent(0) * flat.extent(1)),
+            space.degree());
+        KnotsAndCtrl<T> per = to_periodic_1d<T>(space.knots(), space.degree(), flat, m_bdy_new,
+                                                space.tolerance(), std::nullopt, allowance);
         return {BsplineSpace1D<T>(std::span<const T>(per.knots), space.degree(), true),
                 std::move(per.ctrl)};
       });
