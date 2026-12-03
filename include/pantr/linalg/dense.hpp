@@ -40,7 +40,9 @@ template <StorageFloat T>
           static_cast<Eigen::Index>(a.shape()[1])};
 }
 
-/// Invert a square matrix by LU with partial pivoting, as numpy.linalg.inv and solve do (gesv).
+/// Invert a square matrix by LU with partial pivoting, the algorithm of LAPACK gesv.
+///
+/// The factorisation is Eigen's, so the result is not bit for bit numpy.linalg.inv's.
 ///
 /// The explicit inverse solves `A X = I` (Du Croz and Higham's Method A), which bounds the
 /// residual `A X - I`, not `X A - I`.

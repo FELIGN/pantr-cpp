@@ -113,7 +113,8 @@ The residual is route-dependent at order-of-magnitude scale, so the margin depen
 which routine forms the inverse. Measured on the binding case, ratio of
 ``||B A - I||`` to ``cond(A) * eps``: ``scipy.linalg.inv`` 0.16,
 ``scipy.linalg.lu_factor``+``lu_solve`` 0.60, ``scipy.linalg.solve`` 0.60,
-``numpy.linalg.solve`` (what this module uses) and ``numpy.linalg.inv`` 2.04 -- these two
+``numpy.linalg.solve`` (what this module used before the C++ port; it now goes through
+Eigen's ``PartialPivLU``, not measured here) and ``numpy.linalg.inv`` 2.04 -- these two
 bit-identical, so they are one entry point, not two -- and a QR-based inverse 4.17. The
 worst LU route leaves 64 a margin of **31x**; including the QR route, which is a
 different factorisation and outside the bound derived above, leaves **15x**. Quoting a
