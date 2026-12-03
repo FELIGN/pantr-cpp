@@ -1208,6 +1208,243 @@ TEST_CASE_TEMPLATE("blossom: a parameter in the band below a start beside an emp
   }
 }
 
+TEST_CASE("blossom: refuses unsorted knots and a NaN or negative tol") {
+  // The inputs of issue #94's reproduction. Unsorted knots used to return a plausible value (0.75
+  // here, the sorted vector giving 1) and a NaN tol disabled the domain test, extrapolating 7 to
+  // 14.
+  const std::vector<double> cp{0.0, 1.0, 2.0};
+  const mdview<const double, 2> ctrl(cp.data(), 3, 1);
+  const std::vector<double> sorted_knots{0.0, 0.0, 0.0, 1.0, 1.0, 1.0};
+  const std::vector<double> unsorted_knots{0.0, 5.0, 0.0, 1.0, 1.0, 1.0};
+  const std::vector<double> half{0.5, 0.5};
+  const std::vector<double> far{7.0, 7.0};
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  CHECK(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(half), 1e-12)[0] == 1.0);
+  CHECK_THROWS_WITH_AS(
+      (static_cast<void>(bs::blossom<double>(sp(unsorted_knots), 2, ctrl, sp(half), 1e-12))),
+      "knots must be non-decreasing", pantr::value_error);
+  CHECK_THROWS_WITH_AS(
+      (static_cast<void>(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(far), nan))),
+      "tol must be non-negative, got nan", pantr::value_error);
+  CHECK_THROWS_WITH_AS(
+      (static_cast<void>(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(half), -1e-12))),
+      "tol must be non-negative, got -1e-12", pantr::value_error);
+  // A NaN knot is no more ordered than a decreasing one.
+  const std::vector<double> nan_knots{0.0, 0.0, nan, 1.0, 1.0, 1.0};
+  CHECK_THROWS_WITH_AS(
+      (static_cast<void>(bs::blossom<double>(sp(nan_knots), 2, ctrl, sp(half), 1e-12))),
+      "knots must be non-decreasing", pantr::value_error);
+  // Degree zero returns the last control point whatever the knots, and still takes the same
+  // preconditions.
+  const std::vector<double> unsorted0{1.0, 0.0, 1.0};
+  const mdview<const double, 2> ctrl0(cp.data(), 2, 1);
+  CHECK_THROWS_WITH_AS((static_cast<void>(bs::blossom<double>(sp(unsorted0), 0, ctrl0,
+                                                              std::span<const double>(), 1e-12))),
+                       "knots must be non-decreasing", pantr::value_error);
+}
+
+TEST_CASE("blossom: a parameter below the start by more than the tolerance is refused") {
+  // The C++ twin of test_outside_the_band_is_still_refused: knots [-1, 0 x (p + 1), 1 x (p + 1)],
+  // domain [0, 1], every argument 2 band below the start.
+  for (std::int32_t p = 1; p <= 3; ++p) {
+    const auto pz = static_cast<std::size_t>(p);
+    std::vector<double> kn(1, -1.0);
+    kn.insert(kn.end(), pz + 1, 0.0);
+    kn.insert(kn.end(), pz + 1, 1.0);
+    std::vector<double> cp(pz + 2);
+    for (std::size_t i = 0; i < cp.size(); ++i) {
+      cp[i] = static_cast<double>(i + 1);
+    }
+    const mdview<const double, 2> ctrl(cp.data(), pz + 2, 1);
+    const double band = 8.0 * std::numeric_limits<double>::epsilon();
+    const std::vector<double> args(pz, -2.0 * band);
+    CAPTURE(p);
+    CHECK_THROWS_WITH_AS((static_cast<void>(bs::blossom<double>(sp(kn), p, ctrl, sp(args), band))),
+                         doctest::Contains("is outside domain [0.0, 1.0]"), pantr::value_error);
+  }
+}
+
+namespace {
+
+/// The polar form of a scalar Bezier piece on [0, 1] at `args`, in exact rationals: de Casteljau
+/// with one argument per level, `b_i <- (1 - u) b_i + u b_{i+1}`. It is the blossom of the Bezier
+/// form, not the de Boor recurrence over the B-spline's knots.
+Rational bezier_polar_form(std::vector<Rational> b, const std::vector<Rational>& args) {
+  for (const Rational& u : args) {
+    for (std::size_t i = 0; i + 1 < b.size(); ++i) {
+      b[i] = (1 - u) * b[i] + u * b[i + 1];
+    }
+    b.pop_back();
+  }
+  return b.front();
+}
+
+/// Knots `[-1, 0 x (p + 1), 0.5, 1 x (p + 1)]` (domain `[0, 1]`, span `p` empty) with the first
+/// `p + 3` of the control points 3, 1, 4, 1, 5, 9, and the Bezier points of its two pieces, by
+/// exact Boehm insertion of 0.5 until it has multiplicity `p + 1`.
+struct InteriorKnotFixture {
+  std::vector<double> knots;
+  std::vector<double> ctrl;
+  std::vector<Rational> first_piece;   // The Bezier points on [0, 0.5].
+  std::vector<Rational> second_piece;  // The Bezier points on [0.5, 1].
+};
+
+InteriorKnotFixture interior_knot_fixture(int p) {
+  const auto pz = static_cast<std::size_t>(p);
+  InteriorKnotFixture f;
+  f.knots.push_back(-1.0);
+  f.knots.insert(f.knots.end(), pz + 1, 0.0);
+  f.knots.push_back(0.5);
+  f.knots.insert(f.knots.end(), pz + 1, 1.0);
+  f.ctrl = {3.0, 1.0, 4.0, 1.0, 5.0, 9.0};
+  f.ctrl.resize(pz + 3);
+  const ExactNet refined =
+      boehm_insert_all(exact_net(f.knots, p, f.ctrl, 1), std::vector<double>(pz, 0.5));
+  // Row 0's function lives on [-1, 0], rows 1 .. p + 1 are the Bezier points on [0, 0.5] and rows
+  // p + 2 .. 2 p + 2 those on [0.5, 1].
+  REQUIRE(refined.P.size() == 2 * pz + 3);
+  for (std::size_t i = 1; i <= pz + 1; ++i) {
+    f.first_piece.push_back(refined.P[i][0]);
+  }
+  for (std::size_t i = pz + 2; i <= 2 * pz + 2; ++i) {
+    f.second_piece.push_back(refined.P[i][0]);
+  }
+  return f;
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("blossom: with an interior knot the first non-empty span below a start is used",
+                   T, double, float) {
+  // The C++ twin of test_with_an_interior_knot_the_first_non_empty_span_is_used. Starting from the
+  // last span, the end of the curve, gives a value of order 1 off, which the fixture without the
+  // interior knot cannot see. Oracle: the Bezier points of the piece on [0, 0.5], by exact Boehm
+  // insertion of 0.5, and their polar form at 2 u, all in exact rationals. Tolerance: every
+  // argument is in the band or inside that piece, so the weights stay in [0, 1] up to the band and
+  // the bound is the convex-combination one the other blossom tests use: p levels, each within 6
+  // units of roundoff of the exact level, so 8 p u max|P| with u the unit roundoff of T.
+  for (int p = 1; p <= 3; ++p) {
+    const auto pz = static_cast<std::size_t>(p);
+    const InteriorKnotFixture f = interior_knot_fixture(p);
+    const std::vector<T> kn = cast_all<T>(f.knots);
+    const std::vector<T> cp = cast_all<T>(f.ctrl);
+    const mdview<const T, 2> ctrl(cp.data(), pz + 3, 1);
+    const double band = 8.0 * static_cast<double>(std::numeric_limits<T>::epsilon());
+    double max_point = 0.0;
+    for (const double c : f.ctrl) {
+      max_point = (std::max)(max_point, std::abs(c));
+    }
+    const double bound = 8.0 * static_cast<double>(p) * unit_roundoff<T>() * max_point;
+    std::vector<std::vector<double>> cases;
+    for (const double u : {-1e-17, -band}) {
+      cases.emplace_back(pz, u);
+    }
+    std::vector<double> spread;
+    for (std::size_t i = 0; i < pz; ++i) {
+      spread.push_back(-band * static_cast<double>(i + 1) / static_cast<double>(p));
+    }
+    cases.push_back(spread);
+    // Mixed: the smallest arguments below the start, the largest inside the first piece.
+    std::vector<double> mixed(pz - 1, -band);
+    mixed.push_back(0.25);
+    cases.push_back(mixed);
+    for (const std::vector<double>& c : cases) {
+      const std::vector<T> args = cast_all<T>(c);
+      std::vector<Rational> local;
+      for (const T a : args) {
+        local.push_back(2 * oracle::exact(static_cast<double>(a)));
+      }
+      const std::vector<T> got = bs::blossom<T>(sp(kn), p, ctrl, sp(args), band);
+      Rational d =
+          oracle::exact(static_cast<double>(got[0])) - bezier_polar_form(f.first_piece, local);
+      if (d < 0) {
+        d = -d;
+      }
+      CAPTURE(p);
+      CAPTURE(c);
+      CHECK(static_cast<double>(d) <= bound);
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("blossom: the largest argument in a later piece beside one below the start", T,
+                   double, float) {
+  // Kills the mutant that takes `sorted.front()` for `sorted.back()` in the below-start test of
+  // `blossom` (the largest value decides the span, the smallest is the one below the start): the
+  // mutant starts from the first non-empty span [0, 0.5) and extrapolates the polar form of that
+  // piece to the largest argument, a value of order 1 off. Needs p >= 2 (one argument gives no
+  // second one to tell the two apart) and the largest argument in a piece after the first.
+  //
+  // Oracle: the Bezier points of the piece on [0.5, 1], by exact Boehm insertion of 0.5, and their
+  // polar form at 2 u - 1, in exact rationals. The recurrence runs from the span [0.5, 1) with an
+  // argument about 0.5 below its left end, so its weights leave [0, 1] and the convex-combination
+  // bound of the other blossom tests (8 p u max|P|) does not cover it.
+  //
+  // Tolerance. Level l of the recurrence forms d' = (1 - a) lo + a hi with a = (u - t_j) / (t_{j+m}
+  // - t_j), u the argument of the level and r the unit roundoff of T. Let w = |a| + |1 - a| (1 for
+  // a in [0, 1], 1 + 2 |a| outside it), A the largest w over the recurrence and M = max|P|, so
+  // |d| <= A^l M at level l. To first order in r, one level adds at most:
+  //   - 6 r |a| A^l M for the weight: three roundings in T (two differences, one quotient) move a
+  //     by 3 r |a|, times |hi - lo| <= 2 A^l M;
+  //   - 4 r w A^l M for the evaluation in double (the complement, two products, the sum), taken at
+  //     the unit roundoff of T, which double does not exceed;
+  //   - r w A^l M for the rounding of the level to T.
+  // Together at most 11 r A^{l+1} M, as |a| <= w <= A. The error of the level before is multiplied
+  // by at most A, so e_{l+1} <= A e_l + 11 r A^{l+1} M, e_0 = 0, and e_p <= 11 p A^p r M.
+  // Derived: that count. Admitted as a heuristic: the twelfth unit in the bound 12 p A^p r M, for
+  // the second-order terms the count drops (of relative size p r, far below it). A for this data:
+  // the nonzero knot differences of the window are 0.5 or 1 (a zero one gives a = 0), and
+  // |u - t_j| <= 1 + band for u in [-band, 0.75] and t_j in [0, 1], so |a| <= 2 (1 + band) and
+  // A <= 1 + 4 (1 + band). The mutant's error is of order 1, far above the bound.
+  for (const int p : {2, 3}) {
+    const auto pz = static_cast<std::size_t>(p);
+    const InteriorKnotFixture f = interior_knot_fixture(p);
+    const std::vector<T> kn = cast_all<T>(f.knots);
+    const std::vector<T> cp = cast_all<T>(f.ctrl);
+    const mdview<const T, 2> ctrl(cp.data(), pz + 3, 1);
+    const double band = 8.0 * static_cast<double>(std::numeric_limits<T>::epsilon());
+    double max_point = 0.0;
+    for (const double c : f.ctrl) {
+      max_point = (std::max)(max_point, std::abs(c));
+    }
+    const double weight_norm = 1.0 + 4.0 * (1.0 + band);
+    double growth = 1.0;
+    for (std::size_t l = 0; l < pz; ++l) {
+      growth *= weight_norm;
+    }
+    const double bound = 12.0 * static_cast<double>(p) * growth * unit_roundoff<T>() * max_point;
+    std::vector<std::vector<double>> cases;
+    std::vector<double> mid(pz, 0.25);  // below the start, then 0.25 x (p - 2), then 0.75
+    mid.front() = -band;
+    mid.back() = 0.75;
+    cases.push_back(mid);
+    std::vector<double> late(pz, 0.75);
+    late.front() = -band;
+    cases.push_back(late);
+    std::vector<double> below(pz, 0.75);
+    for (std::size_t i = 0; i + 1 < pz; ++i) {
+      below[i] = -band * static_cast<double>(i + 1) / static_cast<double>(p);
+    }
+    cases.push_back(below);
+    for (const std::vector<double>& c : cases) {
+      const std::vector<T> args = cast_all<T>(c);
+      std::vector<Rational> local;
+      for (const T a : args) {
+        local.push_back(2 * oracle::exact(static_cast<double>(a)) - 1);
+      }
+      const std::vector<T> got = bs::blossom<T>(sp(kn), p, ctrl, sp(args), band);
+      Rational d =
+          oracle::exact(static_cast<double>(got[0])) - bezier_polar_form(f.second_piece, local);
+      if (d < 0) {
+        d = -d;
+      }
+      CAPTURE(p);
+      CAPTURE(c);
+      CHECK(static_cast<double>(d) <= bound);
+    }
+  }
+}
+
 // ---- a float32 bound within the tolerance of a knot
 // -----------------------------------------------------
 //

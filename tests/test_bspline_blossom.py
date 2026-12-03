@@ -210,6 +210,30 @@ class TestBlossomValidation:
                 1e-12,
             )
 
+    def test_unsorted_knots_are_refused(self) -> None:
+        """Unsorted knots raise ``ValueError``; they used to give 0.75 where sorted ones give 1."""
+        ctrl = np.array([[0.0], [1.0], [2.0]], dtype=np.float64)
+        u = np.array([0.5, 0.5], dtype=np.float64)
+        sorted_knots = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], dtype=np.float64)
+        unsorted_knots = np.array([0.0, 5.0, 0.0, 1.0, 1.0, 1.0], dtype=np.float64)
+        assert _evaluate_blossom_1d(sorted_knots, 2, ctrl, u, 1e-12)[0] == 1.0
+        with pytest.raises(ValueError, match="knots must be non-decreasing"):
+            _evaluate_blossom_1d(unsorted_knots, 2, ctrl, u, 1e-12)
+
+    def test_a_nan_tolerance_is_refused(self) -> None:
+        """A NaN ``tol`` raises ``ValueError``; it used to switch off the domain test."""
+        knots = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], dtype=np.float64)
+        ctrl = np.array([[0.0], [1.0], [2.0]], dtype=np.float64)
+        with pytest.raises(ValueError, match="tol must be non-negative, got nan"):
+            _evaluate_blossom_1d(knots, 2, ctrl, np.array([7.0, 7.0]), float("nan"))
+
+    def test_a_negative_tolerance_is_refused(self) -> None:
+        """A negative ``tol`` raises ``ValueError``, even for arguments inside the domain."""
+        knots = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], dtype=np.float64)
+        ctrl = np.array([[0.0], [1.0], [2.0]], dtype=np.float64)
+        with pytest.raises(ValueError, match="tol must be non-negative, got -1e-12"):
+            _evaluate_blossom_1d(knots, 2, ctrl, np.array([0.5, 0.5]), -1e-12)
+
 
 # ---------------------------------------------------------------------------
 # Knot-span search: the binary search must reproduce the linear scan
