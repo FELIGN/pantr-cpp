@@ -72,8 +72,10 @@ namespace pantr::bspline {
 /// **The first copy near a clamped end.** `kappa_0` itself grows towards a clamped end (at degree
 /// 5 with interior knots `1/4` and `3/4`, about `3.9e5` for a single copy `1/1024` from the end,
 /// against about 85 at `1/16`), so there the first copy's deviation exceeds this floor although
-/// the removal moves the spline far less. What the floor bounds is that move, and
-/// `detail::removal_change_bound` bounds it directly. Inserting the knot back into the result
+/// the removal moves the spline far less. The floor was derived as the rounding level of the
+/// deviation, not of that move; since the curve moves by at most the deviation up to rounding, a
+/// deviation within the floor already implied a move within it, and `detail::removal_change_bound`
+/// tests that move directly. Inserting the knot back into the result
 /// reproduces, in real arithmetic, every control row from its own step of the two one-sided
 /// reconstructions, except the row where they meet: that row moves by the deviation itself (A5.8's
 /// even case) or by the deviation times one of the step's blending weights, which lie in `(0, 1)`
@@ -878,12 +880,25 @@ template <StorageFloat T>
 
     // The first copy under the round-off floor: the deviation can overstate how far the removal
     // moves the spline (near the start of a clamped domain), so a deviation above the floor is
-    // settled by the change bound instead (rationale in `removal_floor_safety`). Later copies keep
-    // the grading by `removal_floor_growth`.
+    // settled by the change bound instead (rationale in `removal_floor_safety`). Only the first
+    // copy: later copies keep the grading by `removal_floor_growth` (the factor `kappa_t /
+    // kappa_0`), and the bound there would change what a test pins, that a copy whose norm ratio is
+    // below 1 is graded at the first-copy floor (the default equal to the explicit floor).
+    //
+    // `P'` is computed by one insertion, each row of it one convex combination of two rows `Q_i` of
+    // the coarse net with weights from one ratio, so its rounding is at most `4 u max ||Q_k||`,
+    // `u = eps / 2`, that is `2 eps max ||Q_k||`; `get_strict` (4 eps: one convex combination, then
+    // a subtract) times the coarse net's scale covers it and is added to the bound. The insertion
+    // contracts multiply-adds where the deviation path does not, so at the margin the verdict can
+    // differ between instruction-set rungs in the last bits; it moves no verdict soundly accepted.
     if (!accepted && t == 0 && budget == RemovalBudget::roundoff_floor) {
       std::vector<T> rows = wc;
       write_back(rows);
-      accepted = removal_change_bound<T>(degree, knots, ctrl, compacted(std::move(rows), 1)) <= tol;
+      const RemovalResult<T> coarse = compacted(std::move(rows), 1);
+      const double insertion_rounding =
+          static_cast<double>(tolerance::get_strict<T>()) *
+          control_point_scale<T>(std::span<const T>(coarse.ctrl.data(), coarse.ctrl.size()), rank);
+      accepted = removal_change_bound<T>(degree, knots, ctrl, coarse) + insertion_rounding <= tol;
     }
 
     if (!accepted) {
