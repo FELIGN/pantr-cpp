@@ -966,7 +966,8 @@ class Bspline:
         With no ``tol`` the operation is **lossless**: only knots the spline does not
         actually need are removed, to within round-off (for a later copy of a knot,
         round-off amplified by the reconstruction, at most the conservative tier).
-        Not every such knot is removed: a copy close to a clamped end may stay.
+        Not every such knot is removed: the test can overstate how far a removal moves
+        the curve, and a copy it overstates past the floor stays.
         Removing a knot at the cost of a geometric error is a trade only the caller can
         price, so it has to be asked for by passing a ``tol``.
 
@@ -995,7 +996,10 @@ class Bspline:
                 copy's times the ratio of that factor to the first copy's, never less
                 than the first copy's and capped at the conservative tier ``4096 * eps *
                 scale * sqrt(n)`` (below degree 512). A copy whose deviation exceeds its
-                floor stays.
+                floor stays, except a first copy whose removal moves the control net, and
+                so the B-spline, by no more than the first-copy floor once the knot is
+                inserted back: close to the start of a clamped domain the deviation is the
+                net's rounding amplified far beyond that move.
 
         Returns:
             Bspline: New B-spline with the same geometry (within tolerance)
