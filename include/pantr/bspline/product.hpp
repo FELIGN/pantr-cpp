@@ -300,6 +300,54 @@ template <StorageFloat T>
   return {left, right};
 }
 
+/// The seam multiplicity of the product of two periodic directions: `max(m_f + q, m_g + p)`, with
+/// `m` the multiplicity of the domain start counted by `boundary_multiplicities` and `p`, `q` the
+/// operand degrees (the minimal multiplicity of the product's knots, see the file note).
+template <StorageFloat T>
+[[nodiscard]] std::int64_t periodic_product_seam(const BsplineSpace1D<T>& f,
+                                                 const BsplineSpace1D<T>& g) {
+  const double tol = (std::max)(f.tolerance(), g.tolerance());
+  const std::int64_t mf = boundary_multiplicities<T>(f, tol).first;
+  const std::int64_t mg = boundary_multiplicities<T>(g, tol).first;
+  return (std::max)(mf + g.degree(), mg + f.degree());
+}
+
+/// Refuse a periodic product whose seam would repeat more than the product's degree.
+///
+/// A periodic space of positive degree holds its seam at most `degree` times
+/// (`check_periodic_seam`), and the product of a periodic degree-0 direction by a periodic one of
+/// degree `q > 0` has degree `q` and a seam of `q + 1` copies: discontinuous (C^-1), as the
+/// degree-0 operand is. It is refused here, naming the operation, the direction and the operand
+/// degrees, before the product is formed, where the product's own space would refuse it with a
+/// message about a space the caller never made. At product degree 0 (both operands of degree 0) the
+/// seam is not limited, as a space does not. Of two operands of positive degree the seam is
+/// `max(m_f + q, m_g + p)` with `m_f <= p` and `m_g <= q`, at most the product's degree `p + q`, so
+/// only a degree-0 operand reaches it.
+///
+/// Args:
+///     f (const BsplineSpace1D<T>&): The first operand's periodic space in the direction.
+///     g (const BsplineSpace1D<T>&): The second operand's periodic space.
+///     direction (std::size_t): The direction, for the message.
+///
+/// Raises:
+///     value_error: The product's seam repeats more than its degree, which is positive.
+template <StorageFloat T>
+void check_periodic_product_seam(const BsplineSpace1D<T>& f, const BsplineSpace1D<T>& g,
+                                 std::size_t direction) {
+  const std::int64_t r = static_cast<std::int64_t>(f.degree()) + g.degree();
+  const std::int64_t seam = periodic_product_seam<T>(f, g);
+  if (r == 0 || seam <= r) {
+    return;
+  }
+  throw value_error("Cannot multiply periodic B-splines in direction " + std::to_string(direction) +
+                    " (operand degrees " + std::to_string(f.degree()) + " and " +
+                    std::to_string(g.degree()) + "): the product's seam would repeat " +
+                    std::to_string(seam) + " times at degree " + std::to_string(r) +
+                    ", so it is discontinuous at the seam and has no periodic representation. "
+                    "Multiply the open forms instead: to_open_bspline on each operand, then "
+                    "multiply.");
+}
+
 /// A periodic (ghost-extended) knot vector with the given interior breakpoints.
 ///
 /// One period is the tile `[a^{m_bdy}, xi_1^{m_1}, ...]`; `degree + 1 - m_bdy` ghost knots on
@@ -432,7 +480,7 @@ template <StorageFloat T>
   const auto [mg_l, mg_r] = boundary_multiplicities<T>(g, tol);
   const std::int64_t m_bdy =
       target == ProductBoundary::periodic
-          ? (std::max)(mf_l + q, mg_l + p)
+          ? periodic_product_seam<T>(f, g)
           : (std::min)((std::max)(mf_l + q, mg_l + p), (std::max)(mf_r + q, mg_r + p));
   const auto tol_typed = static_cast<double>(static_cast<T>(tol));
   const double class_tol = one_direction ? open_space.tolerance() : tol_typed;
@@ -794,7 +842,10 @@ template <StorageFloat T>
 ///         class of more than `degree + 1` knots: refused by the product's space, naming the first
 ///         class of its knot vector above its `degree + 1`, or earlier by the knot insertion that
 ///         brings an operand to Bézier form ("Inserting these knots would exceed the maximum
-///         multiplicity", the operand's degree + 1).
+///         multiplicity", the operand's degree + 1). Or a direction is periodic in both operands,
+///         of degree 0 in one and positive in the other: the product's seam would repeat more than
+///         its degree, which no periodic space holds, and the call refuses before forming
+///         anything, naming the direction and the operand degrees.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> multiply(const Bspline<T>& f, const Bspline<T>& g) {
   using detail::ProductBoundary;
@@ -828,6 +879,9 @@ template <StorageFloat T>
                                                          : ProductBoundary::nonopen;
     f_open = f_open && fo;
     g_open = g_open && go;
+    if (target[d] == ProductBoundary::periodic) {
+      detail::check_periodic_product_seam<T>(sf[d], sg[d], d);
+    }
   }
   const Bspline<T> fo = f_open ? f : to_open_bspline<T>(f);
   const Bspline<T> go = g_open ? g : to_open_bspline<T>(g);

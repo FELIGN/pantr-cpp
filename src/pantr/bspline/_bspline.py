@@ -670,9 +670,10 @@ class Bspline:
                 no periodic form.
             ValueError: If the B-spline is not rational, ``keep_degree=False``, and the
                 differentiated direction is periodic of degree 2 or more with a C^0
-                seam (seam multiplicity equal to the degree): the derivative's seam is
-                discontinuous, which no periodic space of positive degree holds, and
-                its space refuses it (see :class:`BsplineSpace1D`).
+                seam (seam multiplicity equal to the degree). The derivative would be
+                discontinuous at the seam, which no periodic space of positive degree
+                holds, so the call refuses before it builds one; differentiate
+                :meth:`to_open_bspline` instead.
 
         Example:
             >>> import numpy as np
@@ -818,6 +819,12 @@ class Bspline:
                 reaches degree 0, where a periodic knot vector has no ghost knots and
                 the periodic form is the open one; reduce :meth:`to_open_bspline`
                 instead.
+            ValueError: If a direction to be reduced is periodic and the reduced
+                space would have fewer than ``degree + 1`` basis functions
+                (``degree`` the reduced one), which a periodic space needs: its seam
+                and each interior breakpoint of multiplicity ``m`` count
+                ``max(1, m - decrement)`` each. The call refuses before building the
+                space, naming the count; reduce :meth:`to_open_bspline` instead.
             ValueError: If a periodic direction to be reduced has a knot vector that is
                 not periodic (its seam repeated a different number of times at the
                 two ends, or knots past the domain that are not the images of its
@@ -873,11 +880,14 @@ class Bspline:
             ValueError: If the sequence length does not match ``dim`` (multi-dim case).
             ValueError: If all directions have empty or ``None`` knot arrays.
             ValueError: If any knot lies outside its direction's domain.
-            ValueError: If any insertion would exceed maximum multiplicity. Inserting
-                a knot at a domain end (the seam) of a periodic direction of positive
-                degree always exceeds it, whatever the seam's multiplicity: the
-                direction is refined in its open form, which holds ``degree + 1``
-                copies of each end.
+            ValueError: If any insertion would exceed maximum multiplicity.
+            ValueError: If a periodic direction of positive degree gets values at its
+                domain ends (the seam) that raise the seam multiplicity above the
+                degree. Each such value, at either end, adds one copy of the seam, and
+                a seam of more than ``degree`` copies is discontinuous, which no
+                periodic space holds; the call refuses with the seam rule's message.
+                Below that limit a seam knot is inserted, in a space whose seam is one
+                copy less smooth, with the same values.
             ValueError: As :meth:`to_open_bspline`, for a periodic direction with knots
                 to insert, which is converted to open form first.
             ValueError: If a direction with knots to insert is periodic of degree 0,
@@ -1352,9 +1362,10 @@ class Bspline:
                 ("Inserting these knots would exceed the maximum multiplicity",
                 the operand's ``degree + 1``).
             ValueError: If a direction is periodic in both operands, of degree 0 in
-                one and positive in the other: the product's seam is discontinuous,
-                which no periodic space of positive degree holds, and its space
-                refuses it (see :class:`BsplineSpace1D`).
+                one and positive in the other. The product's seam would be
+                discontinuous, which no periodic space of positive degree holds, so
+                the call refuses before it builds one, naming the direction and the
+                operand degrees; multiply the :meth:`to_open_bspline` forms instead.
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
 

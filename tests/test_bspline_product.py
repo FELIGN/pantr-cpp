@@ -830,6 +830,54 @@ class TestPeriodicProduct:
                 h.evaluate(np.array([0.25, 0.75])).ravel(), [10.0, 21.0], atol=1e-11
             )
 
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    @pytest.mark.parametrize("swap", [False, True], ids=["f*g", "g*f"])
+    def test_degree_0_by_positive_degree_is_refused_by_name(self, degree: int, swap: bool) -> None:
+        """Issue #103: a periodic degree-0 operand times a periodic one of positive degree.
+
+        The product's seam repeats ``degree + 1`` times at degree ``degree``, which no periodic
+        space holds. ``multiply`` refuses it by name, with the operand degrees and the product's
+        seam, and not with the message of a periodic space the caller never built. The degree-0
+        operand is the issue's reproduction (four cells); the other is uniform, seam once.
+        """
+        g0 = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.25, 0.5, 0.75, 1.0]), 0, True)])
+        zero = Bspline(g0, np.arange(4.0).reshape(-1, 1))
+        positive = _make_periodic(4, degree)
+        first, second = (positive, zero) if swap else (zero, positive)
+        degrees = f"{degree} and 0" if swap else f"0 and {degree}"
+        with pytest.raises(ValueError) as info:
+            first.multiply(second)
+        message = str(info.value)
+        assert message == (
+            f"Cannot multiply periodic B-splines in direction 0 (operand degrees {degrees}): the "
+            f"product's seam would repeat {degree + 1} times at degree {degree}, so it is "
+            "discontinuous at the seam and has no periodic representation. Multiply the open "
+            "forms instead: to_open_bspline on each operand, then multiply."
+        )
+        assert "a periodic space of degree" not in message
+
+    def test_the_open_forms_are_the_remedy_the_message_names(self) -> None:
+        """Control: ``to_open_bspline()`` on each operand, then ``multiply``, serves the product."""
+        g0 = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.25, 0.5, 0.75, 1.0]), 0, True)])
+        zero = Bspline(g0, np.arange(4.0).reshape(-1, 1))
+        positive = _make_periodic(4, 2)
+        h = zero.to_open_bspline().multiply(positive.to_open_bspline())
+        assert not h.space.spaces[0].periodic
+        pts = eval_pts()[1:-1]
+        np.testing.assert_allclose(
+            h.evaluate(pts),
+            zero.to_open_bspline().evaluate(pts) * positive.to_open_bspline().evaluate(pts),
+            atol=1e-11,
+        )
+
+    def test_two_degree_0_periodic_operands_are_not_refused(self) -> None:
+        """Control: at degree 0 a space does not limit its seam, so the product of two is served."""
+        space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.25, 0.5, 0.75, 1.0]), 0, True)])
+        f = Bspline(space, np.arange(1.0, 5.0).reshape(-1, 1))
+        h = f.multiply(f)
+        assert h.space.spaces[0].periodic
+        assert h.degree == (0,)
+
 
 # ---------------------------------------------------------------------------
 # Non-open product tests

@@ -214,6 +214,62 @@ TEST_CASE_TEMPLATE("derivative: a periodic direction stays periodic", T, double,
   }
 }
 
+TEST_CASE_TEMPLATE("derivative: a periodic direction with a C^0 seam is refused at the operation",
+                   T, double, float) {
+  // The derivative of a periodic direction of degree `p >= 2` keeps the seam multiplicity `p` (a
+  // `C^0` seam) at degree `p - 1`, above the degree: a discontinuous seam, which no periodic space
+  // holds. `derivative_nonrational` refuses it by name, before building the space that the
+  // construction check would refuse with a message about a space the caller never made. The seam
+  // multiplicity is the explicit repeat of the first domain knot in the vectors below.
+  const std::vector<double> quadratic = {-0.5, -0.25, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.25};
+  const std::vector<double> cubic = {-0.75, -0.5, -0.25, 0.0, 0.0, 0.0, 0.25,
+                                     0.5,   0.75, 1.0,   1.0, 1.0, 1.25};
+  struct C0Case {
+    const std::vector<double>* knots;
+    int degree;
+  };
+  for (const C0Case& c : {C0Case{&quadratic, 2}, C0Case{&cubic, 3}}) {
+    CAPTURE(c.degree);
+    const std::vector<Dir> dirs = {{*c.knots, c.degree, true}};
+    const bs::Bspline<T> b = make_spline<T>(dirs, 1, false, 61U);
+    const std::string want =
+        "Cannot differentiate a periodic B-spline in direction 0 whose seam is not C^1 (seam "
+        "multiplicity " +
+        std::to_string(c.degree) + " >= degree " + std::to_string(c.degree) +
+        "): its derivative is discontinuous at the seam and has no periodic representation. "
+        "Differentiate the open form instead: to_open_bspline, then derivative.";
+    CHECK_THROWS_WITH_AS(static_cast<void>(bs::derivative_nonrational<T>(b, 0)), want.c_str(),
+                         pantr::value_error);
+  }
+  // Only the differentiated direction counts: the same periodic direction is served when another
+  // is differentiated, and refused when it is the one.
+  const std::vector<Dir> surf = {{clamped(2, {0.5}), 2}, {quadratic, 2, true}};
+  const bs::Bspline<T> s = make_spline<T>(surf, 1, false, 62U);
+  CHECK_NOTHROW(static_cast<void>(bs::derivative_nonrational<T>(s, 0)));
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::derivative_nonrational<T>(s, 1)),
+      doctest::Contains("Cannot differentiate a periodic B-spline in direction 1 whose seam is not "
+                        "C^1 (seam multiplicity 2 >= degree 2)"),
+      pantr::value_error);
+}
+
+TEST_CASE_TEMPLATE("derivative: a periodic direction whose seam the derivative can hold is served",
+                   T, double, float) {
+  // Degree 1: the derivative has degree 0, which does not limit a repeated seam, so the one copy
+  // of the seam of the degree-1 direction (multiplicity 1, equal to its degree) is served, and
+  // the periodic result stays periodic. Degree 2 with a C^1 seam (multiplicity 1) is the control
+  // of the refusal above. Oracle as in the file header.
+  for (const int degree : {1, 2}) {
+    CAPTURE(degree);
+    const std::vector<Dir> dirs = {{periodic_knots(4, degree), degree, true}};
+    const bs::Bspline<T> b = make_spline<T>(dirs, 1, false, 63U + static_cast<unsigned>(degree));
+    const bs::Bspline<T> d = bs::derivative_nonrational<T>(b, 0);
+    CHECK(d.space().spaces()[0].periodic());
+    CHECK(d.degrees()[0] == static_cast<std::size_t>(degree - 1));
+    CHECK(derivative_error<T>(b, d, 0) <= gamma_4<T>() * max_control_point<T>(d));
+  }
+}
+
 TEST_CASE_TEMPLATE("derivative: surfaces and volumes differentiate one direction", T, double,
                    float) {
   const std::vector<Dir> dirs = {

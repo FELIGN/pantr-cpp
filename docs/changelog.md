@@ -42,10 +42,13 @@
   knot, nothing changes. A pickle of such a space no longer loads. The refusal of a periodic knot
   vector's boundary multiplicity explains degree 0 only at degree 0, and calls a multiplicity
   above a positive degree a discontinuous seam (as when elevating a periodic spline of degree 0).
-  Two operations whose periodic result would carry such a seam are refused by its space now,
-  where the previous release returned it: the non-rational `derivative()` of a periodic
-  direction of degree 2 or more with a C^0 seam, and `multiply` of two periodic directions one
-  of which has degree 0 and the other a positive degree.
+  Two operations whose periodic result would carry such a seam are refused now, where the
+  previous release returned it: the non-rational `derivative()` of a periodic direction of degree
+  2 or more with a C^0 seam, and `multiply` of two periodic directions one of which has degree 0
+  and the other a positive degree. Each refuses at the operation, before it builds its result,
+  with a message that names the operation, the direction, the seam multiplicity or the operand
+  degrees, and the open form as the remedy (`to_open_bspline()`, then the operation); it does not
+  name a space of the result's degree that the caller never built.
 - **`quasi_interpolate_bspline` on a space with a function that has no knot interval of the
   domain in its support** (an interior knot repeated more than `degree + 1` times, which only a
   space of degree 0 now holds, or a function lying wholly before or after the domain) raises
@@ -1439,6 +1442,22 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`insert_knots` at a periodic seam is served while the seam stays within the degree** (issue
+  #106). A periodic direction whose seam repeats `m <= degree - 1` times takes one more copy, a
+  value at either end of the domain being one copy of the seam, and the result is the same
+  mapping in a periodic space with a less smooth seam. Before, every insertion at the seam
+  raised `ValueError` ("Inserting these knots would exceed the maximum multiplicity of
+  `degree + 1`"), because the direction is refined in its open form, which holds `degree + 1`
+  copies of each end whatever the seam held. At `m = degree` the insertion raises `ValueError`
+  with the seam rule's wording (a periodic space of degree `p` repeating its seam knot `p + 1`
+  times), led by "insert_knots: with the inserted seam knots,".
+- **`reduce_degree` of a periodic direction whose reduced space would have fewer than
+  `degree + 1` basis functions names the reduction and the count** (issue #106). The minimal
+  periodic cubic (its seam and its one interior breakpoint twice) reduces to a quadratic of two
+  functions, short of the three a periodic space needs; the call raised the space's "Not enough
+  knots for the specified degree", which names nothing the caller did. The message now gives the
+  direction, the decrement, the reduced degree and the count, and points to reducing the open
+  form.
 - **The C++ `pantr::bspline::refine_to_common_space_1d`, and the private binding
   `pantr._pantr.bspline.refine_to_common_space_1d` (and `_f32`) over it, refuse a direction at or
   past the dimension and operands of different dimension** with `ValueError` ("direction must be in

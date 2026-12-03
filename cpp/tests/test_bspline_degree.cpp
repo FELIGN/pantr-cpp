@@ -318,6 +318,56 @@ TEST_CASE_TEMPLATE("degree reduction: periodic and multi-dimensional round trips
   CHECK(same_space(one.space().spaces()[0], s.space().spaces()[0]));
 }
 
+TEST_CASE("degree reduction: a periodic direction too small for the reduced degree is refused") {
+  // The reduced periodic space of degree `p - dec` has `max(1, m_bdy - dec)` copies of the seam
+  // plus `max(1, m_i - dec)` of each interior breakpoint as basis functions, and a space needs at
+  // least its degree plus one. The minimal periodic cubic (its seam and its one interior
+  // breakpoint twice, four basis functions) reduces to a quadratic of 1 + 1 = 2 functions, short
+  // of 3: `reduce_degree` refuses it by name, with the count, before the space is built. The
+  // vectors lay the periodic domain from the first copy of the seam, as the issue's reproduction
+  // does.
+  const std::vector<Dir> minimal = {{{-1, -0.5, -0.5, 0, 0, 0.5, 0.5, 1, 1, 1.5, 1.5}, 3, true}};
+  const bs::Bspline<double> b = make_spline<double>(minimal, 1, false, 41U);
+  REQUIRE(b.space().spaces()[0].num_basis() == 4);
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(reduce<double>(b, {1})),
+      "Cannot reduce the degree of a periodic B-spline in direction 0 by 1: the reduced space, of "
+      "degree 2, would have 2 basis functions, fewer than the 3 (degree + 1) a periodic space "
+      "needs. Reduce the open form instead: to_open_bspline, then reduce_degree.",
+      pantr::value_error);
+  // The direction reduced is the one that is named, in a surface.
+  const std::vector<Dir> surf = {{clamped(2, {0.5}), 2}, minimal[0]};
+  const bs::Bspline<double> s = make_spline<double>(surf, 1, false, 42U);
+  CHECK_NOTHROW(static_cast<void>(reduce<double>(s, {1, 0})));
+  CHECK_THROWS_WITH_AS(static_cast<void>(reduce<double>(s, {0, 1})),
+                       doctest::Contains("Cannot reduce the degree of a periodic B-spline in "
+                                         "direction 1 by 1: the reduced space, of degree 2,"),
+                       pantr::value_error);
+
+  // Controls: each reduces and stays periodic. The last reduces to exactly 3 functions, the least
+  // a quadratic holds.
+  struct Control {
+    std::vector<double> knots;
+    long long functions;
+  };
+  for (const Control& c :
+       {Control{periodic_knots(5, 3), 5},
+        Control{{-0.75, -0.5, -0.25, 0, 0, 0.25, 0.5, 0.75, 1, 1, 1.25, 1.5}, 5},
+        Control{{-0.75, -0.5, -0.5, 0, 0, 0.25, 0.25, 0.5, 0.5, 1, 1, 1.25, 1.25}, 6}}) {
+    CAPTURE(c.knots.size());
+    const std::vector<Dir> dirs = {{c.knots, 3, true}};
+    const bs::Bspline<double> f = make_spline<double>(dirs, 1, false, 43U);
+    REQUIRE(f.space().spaces()[0].num_basis() == c.functions);
+    const bs::Bspline<double> r = reduce<double>(f, {1});
+    CHECK(r.space().spaces()[0].periodic());
+    CHECK(r.degrees()[0] == 2);
+  }
+  // The open form of the minimal cubic reduces, to a quadratic of its own: the remedy the message
+  // names.
+  const bs::Bspline<double> open = bs::to_open_bspline<double>(b);
+  CHECK(reduce<double>(open, {1}).degrees()[0] == 2);
+}
+
 TEST_CASE_TEMPLATE("degree reduction: what the construction guarantees of an inexact reduction", T,
                    double, float) {
   // A cubic that is not a quadratic, with a smooth, a C^1 and a C^-1 breakpoint (multiplicities 1,

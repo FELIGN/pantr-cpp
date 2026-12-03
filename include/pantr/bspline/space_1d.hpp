@@ -81,6 +81,33 @@ void check_knots_and_degree(std::span<const T> knots, int degree) {
   }
 }
 
+/// Refuse a periodic seam of `count` copies of `knot` at `degree`, more than the degree allows.
+///
+/// The one wording of the seam rule (`check_periodic_seam`), for a refusal at the space's
+/// construction and for an operation that refuses first, as `insert_knots` does for a seam knot
+/// that would take a seam past the degree: `context` leads the message and is empty at the space.
+///
+/// Args:
+///     knot (T): The seam knot, for the message.
+///     count (std::int64_t): The copies the seam would hold, above `degree`.
+///     degree (int): The degree, `> 0`.
+///     context (const std::string&): What the message opens with, ending in a space, or empty.
+///
+/// Raises:
+///     value_error: Always; the message names the knot and its count, and points to the open form.
+template <StorageFloat T>
+[[noreturn]] void refuse_seam_above_degree(T knot, std::int64_t count, int degree,
+                                           const std::string& context) {
+  const std::string name = std::same_as<T, float> ? py_repr_f32(static_cast<float>(knot))
+                                                  : py_repr(static_cast<double>(knot));
+  const std::string d = std::to_string(degree);
+  throw value_error(context + "a periodic space of degree " + d + " repeats its seam knot " + name +
+                    " " + std::to_string(count) + " times, more than degree = " + d +
+                    ": the basis is discontinuous (C^-1) at the seam, which a periodic space "
+                    "cannot represent. Use the open form instead: a non-periodic space, as "
+                    "to_open_bspline returns.");
+}
+
 /// Refuse a periodic space of positive degree whose seam knot repeats more than `degree` times.
 ///
 /// The seam is the class of the first domain knot and, its periodic image, the class of the last.
@@ -106,18 +133,9 @@ void check_periodic_seam(const KnotClasses<T>& classes,
   }
   for (const std::size_t c : {seam_classes.first, seam_classes.second}) {
     const std::int64_t m = classes.multiplicities[c];
-    if (m <= degree) {
-      continue;
+    if (m > degree) {
+      refuse_seam_above_degree<T>(classes.knots[c], m, degree, "");
     }
-    const std::string knot = std::same_as<T, float>
-                                 ? py_repr_f32(static_cast<float>(classes.knots[c]))
-                                 : py_repr(static_cast<double>(classes.knots[c]));
-    const std::string d = std::to_string(degree);
-    throw value_error("a periodic space of degree " + d + " repeats its seam knot " + knot + " " +
-                      std::to_string(m) + " times, more than degree = " + d +
-                      ": the basis is discontinuous (C^-1) at the seam, which a periodic space "
-                      "cannot represent. Use the open form instead: a non-periodic space, as "
-                      "to_open_bspline returns.");
   }
 }
 
