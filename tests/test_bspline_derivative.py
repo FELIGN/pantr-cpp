@@ -425,6 +425,59 @@ class TestNonRationalPeriodicC0Seam:
         assert got.degree == (1,)
         assert got.space.spaces[0].periodic
 
+    @staticmethod
+    def _unsnapped_seam_pair(degree: int, fraction: float) -> Bspline:
+        """Build a periodic curve, unsnapped, whose seam is ``{0, d}``, ``d = fraction * tol``.
+
+        The domain knots are ``0, d, 1/6, ..., 5/6`` of period 1; control points from seed 1072020.
+        """
+
+        def periodic(domain: list[float]) -> npt.NDArray[np.float64]:
+            """Build the periodic knot vector over ``domain``."""
+            return np.array(
+                [x - 1.0 for x in domain[len(domain) - degree :]]
+                + domain
+                + [x + 1.0 for x in domain[: degree + 1]]
+            )
+
+        base = [i / 6 for i in range(1, 6)]
+        probe = BsplineSpace1D(periodic([0.0, 1e-16, *base]), degree, True, False)
+        d = fraction * probe.tolerance
+        space = BsplineSpace1D(periodic([0.0, d, *base]), degree, True, False)
+        assert space.tolerance == probe.tolerance
+        assert space.knots[degree + 1] == d
+        cps = np.random.default_rng(1072020).uniform(-1, 1, (space.num_basis, 1))
+        return Bspline(BsplineSpace([space]), cps)
+
+    @pytest.mark.parametrize("fraction", [0.3, 0.9])
+    def test_an_unsnapped_seam_pair_within_the_tolerance_is_refused_by_name(
+        self, fraction: float
+    ) -> None:
+        """#107: a seam pair stored apart but within the tolerance is a C^0 seam at degree 2.
+
+        The space reads its stored knots as two knots, but the seam check reads them at the
+        tolerance, as the refusals do, so the message is the derivative's for every such ``d``.
+        """
+        f = self._unsnapped_seam_pair(2, fraction)
+        with pytest.raises(ValueError) as info:
+            f.derivative()
+        assert str(info.value) == (
+            "Cannot differentiate a periodic B-spline in direction 0 whose seam is not C^1 (seam "
+            "multiplicity 2 >= degree 2): its derivative is discontinuous at the seam and has no "
+            "periodic representation. Differentiate the open form instead: to_open_bspline, then "
+            "derivative."
+        )
+
+    @pytest.mark.parametrize("fraction", [0.3, 0.9])
+    @pytest.mark.parametrize("degree", [3, 4])
+    def test_an_unsnapped_seam_pair_within_the_tolerance_is_c1_above_degree_two(
+        self, degree: int, fraction: float
+    ) -> None:
+        """Control: at degree 3 and 4 the pair is a C^1 seam, and the derivative is served."""
+        f = self._unsnapped_seam_pair(degree, fraction)
+        got = _assert_derivative_matches_evaluate(f)
+        assert got.space.spaces[0].periodic
+
     def test_a_degree_one_seam_is_not_refused(self) -> None:
         """Control: a degree-1 direction has a degree-0 derivative, which holds any seam."""
         knots = create_uniform_periodic_knots(4, 1)
