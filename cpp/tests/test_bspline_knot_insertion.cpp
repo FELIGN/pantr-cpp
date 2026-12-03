@@ -1754,9 +1754,9 @@ TEST_CASE("restrict and split: a NaN bound is refused, not cut as if every knot 
 // -----------------------------------------------------------------
 //
 // The result's space used to be built with a tolerance derived from its own knots. Where the far
-// knot `1e6` set the parent's, the window [0, 2] derived a smaller one, and `1` and `1 + 1e-12`,
-// one knot of the unsnapped parent, became two knots of the result. `BsplineSpace1D::restrict`
-// keeps the parent's tolerance, and so must these.
+// knot `1e6` set the parent's, the window [0, 2] derived a smaller one. `BsplineSpace1D::restrict`
+// keeps the parent's tolerance, and so must these. The unsnapped parent reads `1` and `1 + 1e-12`
+// as stored, two knots, so the window [0, 2] has three intervals, as the parent has over it.
 
 TEST_CASE("restrict and split: the pieces keep the parent direction's tolerance") {
   const bs::Bspline<double> b =
@@ -1766,10 +1766,10 @@ TEST_CASE("restrict and split: the pieces keep the parent direction's tolerance"
   REQUIRE(tol == 1.7763568394002505e-09);
   const bs::Bspline<double> r = bs::restrict<double>(b, BoundsList{bs::Bounds{0.0, 2.0}});
   CHECK(r.space().spaces()[0].tolerance() == tol);
-  CHECK(r.space().spaces()[0].num_intervals() == 2);
+  CHECK(r.space().spaces()[0].num_intervals() == 3);
   const auto [left, right] = bs::split<double>(b, 0, 2.0);
   CHECK(left.space().spaces()[0].tolerance() == tol);
-  CHECK(left.space().spaces()[0].num_intervals() == 2);
+  CHECK(left.space().spaces()[0].num_intervals() == 3);
   CHECK(right.space().spaces()[0].tolerance() == tol);
 }
 

@@ -1480,6 +1480,30 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **A space built with `snap_knots=False` (or restored from a pickle) reads its stored knots value
+  by value everywhere: its intervals, its Bézier pieces and its Bézier-like test follow
+  `evaluate` and `slice`** (#107). Knots closer than the space's tolerance stay apart in such a
+  space, and `evaluate` and `slice` read them as stored (#29, #34, #58): across a cluster the
+  function moves from one control point to the next. Extraction read them by tolerance class
+  instead, as one knot, so a piece of `to_beziers` (and the Bézier, Lagrange and cardinal
+  extraction operators) evaluated inside or at the start of the cluster was off by order 1 from
+  `evaluate` (`[-1, 0, 1e-15, 1, 2]` at degree 1, control points `[3, 1, 5]`: the piece gave 1 at
+  `u = 0` where the curve is 3), with no exception. The interval queries now count one interval per
+  pair of consecutive distinct stored knots, sub-tolerance ones included: `num_intervals`,
+  `get_unique_knots_and_multiplicity` (whose knots are the distinct stored values and whose
+  multiplicities count equal knots), `first_basis_per_interval`, `get_cardinal_intervals`, the
+  extraction operators and `to_beziers` (that vector has two intervals now, `[0, 1e-15]` and
+  `[1e-15, 1]`). An end is open, and a space Bézier-like, only where its `degree + 1` end knots
+  are equal as stored: a space whose first `degree + 1` knots are within the tolerance without
+  being equal (`[0, 0, 1.7e-15, 1, 1, 1]` at degree 2) is no longer Bézier-like, so `evaluate` and
+  `tabulate_basis` take the Cox-de Boor recurrence on its stored knots, as `slice` does, where
+  they took the Bernstein form on the domain and differed from `slice` by more than
+  `8 (p + 1) u max|P|`; `has_left_end_open`, `has_right_end_open` and
+  `has_open_knots` say false there. The tolerance still decides everything else: snapping, the
+  domain test, the refusals at construction (a domain whose in-domain knots are all within the
+  tolerance has no interval; a knot class of more than `degree + 1` knots) and the equal-length
+  test of the cardinal flags. A snapped space stores one value per class, so both readings
+  coincide and its results do not change.
 - **`insert_knots` at a periodic seam is served while the seam stays within the degree** (issue
   #106). A periodic direction whose seam repeats `m <= degree - 1` times takes one more copy, a
   value at either end of the domain being one copy of the seam, and the result is the same

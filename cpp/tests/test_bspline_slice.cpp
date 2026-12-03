@@ -23,6 +23,7 @@
 
 #include <pantr/bspline/bspline.hpp>
 #include <pantr/bspline/evaluate.hpp>
+#include <pantr/bspline/knots.hpp>
 #include <pantr/bspline/slice.hpp>
 #include <pantr/core/errors.hpp>
 
@@ -710,16 +711,20 @@ TEST_CASE("slice: an unsnapped knot pair at the class boundary reads as classify
   // `class_has_other_values` restates the step test of `classify_knots` (a step at most `tol`
   // joins a class), so a pair exactly `tol` apart is one class read as stored, and a pair one
   // double step (`2^-53` at `0.5`) or `0.5 tol` farther apart is two classes, each one value, where
-  // the kept rule takes a value up to `tol` above a knot as that knot. The space's own interval
-  // count, from `classify_knots`, says which. Degree 1, control points `[0, 1, 2, 3]`, and every
-  // value dyadic, so each result is exact and compared for equality.
+  // the kept rule takes a value up to `tol` above a knot as that knot. The interval count of the
+  // knots classified at the space's tolerance (`unique_knots_and_multiplicity`, which cuts as
+  // `classify_knots` does) says which; the space itself reads its knots as stored, three intervals
+  // each time. Degree 1, control points `[0, 1, 2, 3]`, and every value dyadic, so each result is
+  // exact and compared for equality.
   static constexpr double tol = 0x1p-49;
   const auto curve = [](double second, long long intervals) {
-    const bs::BsplineSpace1D<double> space(sp(std::vector<double>{0, 0, 0.5, second, 1, 1}), 1,
-                                           false, false);
+    const std::vector<double> knots = {0, 0, 0.5, second, 1, 1};
+    const bs::BsplineSpace1D<double> space(sp(knots), 1, false, false);
     REQUIRE(space.tolerance() == tol);
     REQUIRE(space.knots()[3] == second);
-    REQUIRE(space.num_intervals() == intervals);
+    REQUIRE(space.num_intervals() == 3);
+    const auto classes = bs::unique_knots_and_multiplicity<double>(sp(knots), 1, tol, true);
+    REQUIRE(static_cast<long long>(classes.multiplicities.size()) - 1 == intervals);
     return bs::Bspline<double>(
         bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}),
         sp(std::vector<double>{0, 1, 2, 3}), false);

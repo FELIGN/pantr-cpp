@@ -38,6 +38,15 @@ namespace pantr::bspline {
 /// `4 eps`, so the factor is 2. An admitted margin over a derived bound, not a tight one.
 inline constexpr double knot_merge_safety = 2.0;
 
+/// The tolerance a `BsplineSpace1D` groups its stored knots into classes with: none, so two knots
+/// are one knot only where they are equal.
+///
+/// A space reads its knots as stored for everything that turns them into values or pieces
+/// (evaluation, slicing, its intervals, extraction, its open ends), and with its own tolerance for
+/// the rest: snapping, the domain test, the refusals at construction and equal interval lengths.
+/// A snapped space stores one value per tolerance class, so there both groupings coincide.
+inline constexpr double stored_knots_class_tol = 0.0;
+
 /// The name NumPy gives a storage type's dtype, as error messages spell it.
 template <StorageFloat T>
 [[nodiscard]] constexpr const char* dtype_name() noexcept {
@@ -270,21 +279,24 @@ template <StorageFloat K, StorageFloat P>
 /// Args:
 ///     knots (std::span<const T>): Knot vector.
 ///     degree (int): Degree.
-///     tol (double): Absolute parametric tolerance.
+///     class_tol (double): Absolute parametric tolerance the knots are grouped into classes with
+///         (the intervals and the repeated knots are those of these classes).
+///     tol (double): Absolute parametric tolerance two lengths are equal within.
 ///     out (std::span<bool>): One flag per in-domain interval.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed), `out`'s size included.
 template <StorageFloat T>
-void cardinal_intervals(std::span<const T> knots, int degree, double tol, std::span<bool> out) {
-  const KnotClasses<T> cls = unique_knots_and_multiplicity<T>(knots, degree, tol, true);
+void cardinal_intervals(std::span<const T> knots, int degree, double class_tol, double tol,
+                        std::span<bool> out) {
+  const KnotClasses<T> cls = unique_knots_and_multiplicity<T>(knots, degree, class_tol, true);
   const std::vector<std::int64_t>& mult = cls.multiplicities;
   std::fill(out.begin(), out.end(), false);
   if (std::all_of(mult.begin(), mult.end(), [](std::int64_t m) { return m > 1; })) {
     return;
   }
   const std::size_t num_intervals = mult.size() - 1;
-  std::size_t knot_id = last_index_of_first_domain_class<T>(knots, degree, tol);
+  std::size_t knot_id = last_index_of_first_domain_class<T>(knots, degree, class_tol);
   for (std::size_t e = 0; e < num_intervals; ++e) {
     if (mult[e] == 1 && mult[e + 1] == 1) {
       if (degree == 0) {
@@ -305,6 +317,16 @@ void cardinal_intervals(std::span<const T> knots, int degree, double tol, std::s
     }
     knot_id += static_cast<std::size_t>(mult[e + 1]);
   }
+}
+
+/// Flag the cardinal intervals, the knots grouped and the lengths compared with one tolerance
+/// (see the overload taking both).
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed), `out`'s size included.
+template <StorageFloat T>
+void cardinal_intervals(std::span<const T> knots, int degree, double tol, std::span<bool> out) {
+  cardinal_intervals<T>(knots, degree, tol, tol, out);
 }
 
 /// Refuse a knot vector that snapping collapsed onto a single point.
