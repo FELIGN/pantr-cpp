@@ -593,6 +593,87 @@ class TestDefaultToleranceIsARoundOffFloor:
                 left_by_default.append((seed, extra))
         assert left_by_default == []
 
+    @pytest.mark.parametrize("knot", [1.0 / 64.0, 63.0 / 64.0])
+    @pytest.mark.parametrize("rational", [True, False])
+    def test_a_single_copy_near_a_clamped_end_comes_out(self, rational: bool, knot: float) -> None:
+        """One copy of a knot inserted 1/64 from a clamped end comes out under the default.
+
+        Regression for issue #61.  The deviation A5.8 measures there is the net's rounding
+        sent through a map whose norm grows towards a clamped end, so it exceeded the
+        first-copy floor in most seeds although removing the copy moves the curve by about
+        a twentieth of that floor.  Which seeds depends on the rounding of the insertion, so
+        it differs between instruction-set rungs: the whole sweep is asserted.
+
+        Oracle: the original knot vector, and an explicit ``tol=1e-10`` removal on the same
+        input (the issue's control), which removes the copy and so shows it is removable.
+        """
+        degree = 4
+        control_tol = 1e-10  # the issue's control: an explicit budget far above round-off
+        knots = np.array([0.0] * (degree + 1) + [0.25, 0.75] + [1.0] * (degree + 1))
+        space = BsplineSpace1D(knots, degree)
+        left_by_default: list[int] = []
+        for seed in range(128):
+            rng = np.random.default_rng(seed)
+            cp = rng.uniform(-1.0, 1.0, (space.num_basis, 3))
+            if rational:
+                cp[:, 2] = 1.5 + cp[:, 2] / 2.0  # a positive weight column
+            spline = Bspline(BsplineSpace([space]), cp, is_rational=rational)
+            inserted = spline.insert_knots(np.array([knot]))
+
+            explicit = inserted.remove_knots(knot, tol=control_tol)
+            assert np.array_equal(explicit.space.spaces[0].knots, knots), f"seed {seed}"
+
+            by_default = inserted.remove_knots(knot)
+            if by_default.space.spaces[0].knots.size != knots.size:
+                left_by_default.append(seed)
+        assert left_by_default == []
+
+    @pytest.mark.parametrize(
+        ("degree", "knot"), [(4, 1.0 / 64.0), (3, 1.0 / 1024.0), (5, 1.0 / 1024.0)]
+    )
+    @pytest.mark.parametrize("rational", [True, False])
+    def test_a_removed_single_copy_moves_the_curve_within_the_floor(
+        self, rational: bool, degree: int, knot: float
+    ) -> None:
+        """Whatever single copy the default removes moves the curve by at most the floor.
+
+        The other half of issue #61: the default must not accept a copy because its
+        deviation is overstated elsewhere.  At degree 5, 1/1024 from a clamped end, removing
+        the copy moves the curve by hundreds of floors, so it stays in every seed.
+
+        Oracle: the curve before and after, on a grid of 20001 points.  For a rational
+        spline the curve compared is the homogeneous one, which is what the floor is stated
+        in.  The grid can only underestimate the change, so the test can miss an
+        overstepping removal but never flags a sound one.
+        """
+        from pantr._testing import roundoff_deviation_floor  # noqa: PLC0415
+
+        knots = np.array([0.0] * (degree + 1) + [0.25, 0.75] + [1.0] * (degree + 1))
+        space = BsplineSpace1D(knots, degree)
+        t = np.linspace(0.0, 1.0, 20001)
+        overstepping: list[tuple[int, float]] = []
+        for seed in range(128):
+            rng = np.random.default_rng(seed)
+            cp = rng.uniform(-1.0, 1.0, (space.num_basis, 3))
+            if rational:
+                cp[:, 2] = 1.5 + cp[:, 2] / 2.0  # a positive weight column
+            spline = Bspline(BsplineSpace([space]), cp, is_rational=rational)
+            inserted = spline.insert_knots(np.array([knot]))
+            by_default = inserted.remove_knots(knot)
+            if by_default.space.spaces[0].knots.size != knots.size:
+                continue
+            before = Bspline(inserted.space, np.asarray(inserted.control_points))
+            after = Bspline(by_default.space, np.asarray(by_default.control_points))
+            change = float(
+                np.linalg.norm(
+                    np.asarray(after.evaluate(t)) - np.asarray(before.evaluate(t)), axis=1
+                ).max()
+            )
+            floor = roundoff_deviation_floor(np.asarray(inserted.control_points), degree, 1)
+            if change > floor:
+                overstepping.append((seed, change / floor))
+        assert overstepping == []
+
 
 class TestRationalDeviationIsMeasuredInProjectedSpace:
     """A caller's budget is a distance between points, not between homogeneous columns.
