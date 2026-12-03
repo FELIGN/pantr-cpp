@@ -9,6 +9,7 @@
 
 #include "pantr/bspline/detail/refine_common.hpp"
 #include "pantr/bspline/knots.hpp"
+#include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
@@ -195,14 +196,22 @@ template <StorageFloat T>
 ///     control_points (mdview<const T, 2>): Control points, extents `(n + 1, rank)`.
 ///     u_values (std::span<const T>): Exactly `p` parameter values; need not be sorted, and may
 ///         coincide.
-///     tol (double): Absolute parametric tolerance for the domain-membership test.
+///     tol (double): Absolute parametric tolerance for the domain-membership test, finite and
+///         non-negative.
 ///
 /// Returns:
 ///     std::vector<T>: The blossom value, `rank` entries.
 ///
+/// Note:
+///     The knot vector must be non-decreasing and `tol` finite and non-negative: the span search
+///     assumes the first, and with a NaN or infinite `tol` no entry would fail the domain test.
+///     Both are refused, at every degree.
+///
 /// Raises:
 ///     value_error: `u_values.size() != degree`; `degree < 0`; the control points do not match the
-///         knots; fewer than `2 * degree + 2` knots; or an entry lies outside
+///         knots; fewer than `2 * degree + 2` knots; the knots are not non-decreasing ("knots must
+///         be non-decreasing", a NaN knot included); `tol` is NaN, infinite or negative ("tol
+///         must be finite and non-negative, got ..."); or an entry lies outside
 ///         `[knots[degree], knots[size - degree - 1]]` by more than `tol`.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> blossom(std::span<const T> knots, int degree,
@@ -213,8 +222,11 @@ template <StorageFloat T>
                       std::to_string(u_values.size()) + ".");
   }
   detail::check_net_matches("blossom", control_points.extent(0), knots.size(), degree);
-  if (knots.size() < 2 * static_cast<std::size_t>(degree) + 2) {
-    throw value_error("knots must have at least 2*degree+2 elements");
+  detail::check_knots_and_degree<T>(knots, degree);
+  // A NaN `tol` makes every comparison of the domain test false, and an infinite one makes
+  // `v > b + tol` false for every `v`: either switches the test off.
+  if (!(std::isfinite(tol) && tol >= 0.0)) {
+    throw value_error("tol must be finite and non-negative, got " + py_repr(tol));
   }
 
   if (degree == 0) {
@@ -240,13 +252,13 @@ template <StorageFloat T>
   // the first non-empty span of the domain, the span of the start itself. That is the span
   // `blossom_core` takes, `degree`, unless `knots[degree + 1]` equals the start: span `degree` is
   // then empty (with an external knot before a start repeated `degree + 1` times the recurrence
-  // there returns the first control point). At least `degree`, as in `blossom_core`, keeps the
-  // window inside the control points for a knot vector the checks above do not order.
+  // there returns the first control point). The knots are non-decreasing (checked above), so the
+  // span of `knots[degree]` is at least `degree` and the recurrence's window stays inside the
+  // control points.
   if (sorted.back() < knots[d]) {
     const auto n = static_cast<std::ptrdiff_t>(control_points.extent(0)) - 1;
-    const auto p = static_cast<std::ptrdiff_t>(degree);
     return detail::blossom_from_span<T>(knots, degree, control_points, sorted,
-                                        (std::max)(detail::blossom_span<T>(knots, knots[d], n), p));
+                                        detail::blossom_span<T>(knots, knots[d], n));
   }
   return detail::blossom_core<T>(knots, degree, control_points, sorted);
 }
