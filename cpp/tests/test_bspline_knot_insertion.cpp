@@ -1217,14 +1217,14 @@ TEST_CASE("blossom: refuses unsorted knots and a NaN, infinite or negative tol")
   const std::vector<double> sorted_knots{0.0, 0.0, 0.0, 1.0, 1.0, 1.0};
   const std::vector<double> unsorted_knots{0.0, 5.0, 0.0, 1.0, 1.0, 1.0};
   const std::vector<double> half{0.5, 0.5};
-  const std::vector<double> far{7.0, 7.0};
+  const std::vector<double> beyond_end{7.0, 7.0};
   const double nan = std::numeric_limits<double>::quiet_NaN();
   CHECK(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(half), 1e-12)[0] == 1.0);
   CHECK_THROWS_WITH_AS(
       (static_cast<void>(bs::blossom<double>(sp(unsorted_knots), 2, ctrl, sp(half), 1e-12))),
       "knots must be non-decreasing", pantr::value_error);
   CHECK_THROWS_WITH_AS(
-      (static_cast<void>(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(far), nan))),
+      (static_cast<void>(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(beyond_end), nan))),
       "tol must be finite and non-negative, got nan", pantr::value_error);
   CHECK_THROWS_WITH_AS(
       (static_cast<void>(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(half), -1e-12))),
@@ -1232,7 +1232,7 @@ TEST_CASE("blossom: refuses unsorted knots and a NaN, infinite or negative tol")
   // An infinite tol switches the domain test off as a NaN one does: `v > b + inf` is never true.
   const double inf = std::numeric_limits<double>::infinity();
   CHECK_THROWS_WITH_AS(
-      (static_cast<void>(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(far), inf))),
+      (static_cast<void>(bs::blossom<double>(sp(sorted_knots), 2, ctrl, sp(beyond_end), inf))),
       "tol must be finite and non-negative, got inf", pantr::value_error);
   // A NaN knot is no more ordered than a decreasing one.
   const std::vector<double> nan_knots{0.0, 0.0, nan, 1.0, 1.0, 1.0};
