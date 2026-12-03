@@ -196,22 +196,22 @@ template <StorageFloat T>
 ///     control_points (mdview<const T, 2>): Control points, extents `(n + 1, rank)`.
 ///     u_values (std::span<const T>): Exactly `p` parameter values; need not be sorted, and may
 ///         coincide.
-///     tol (double): Absolute parametric tolerance for the domain-membership test, non-negative
-///         (not NaN).
+///     tol (double): Absolute parametric tolerance for the domain-membership test, finite and
+///         non-negative.
 ///
 /// Returns:
 ///     std::vector<T>: The blossom value, `rank` entries.
 ///
 /// Note:
-///     The knot vector must be non-decreasing and `tol` must be non-negative: the span search
-///     assumes the first, and with a NaN `tol` no entry would fail the domain test. Both are
-///     refused, at every degree.
+///     The knot vector must be non-decreasing and `tol` finite and non-negative: the span search
+///     assumes the first, and with a NaN or infinite `tol` no entry would fail the domain test.
+///     Both are refused, at every degree.
 ///
 /// Raises:
 ///     value_error: `u_values.size() != degree`; `degree < 0`; the control points do not match the
 ///         knots; fewer than `2 * degree + 2` knots; the knots are not non-decreasing ("knots must
-///         be non-decreasing", a NaN knot included); `tol` is NaN or negative ("tol must be
-///         non-negative, got ..."); or an entry lies outside
+///         be non-decreasing", a NaN knot included); `tol` is NaN, infinite or negative ("tol
+///         must be finite and non-negative, got ..."); or an entry lies outside
 ///         `[knots[degree], knots[size - degree - 1]]` by more than `tol`.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> blossom(std::span<const T> knots, int degree,
@@ -223,9 +223,10 @@ template <StorageFloat T>
   }
   detail::check_net_matches("blossom", control_points.extent(0), knots.size(), degree);
   detail::check_knots_and_degree<T>(knots, degree);
-  // `!(tol >= 0)` and not `tol < 0`: a NaN `tol` makes every comparison of the domain test false.
-  if (!(tol >= 0.0)) {
-    throw value_error("tol must be non-negative, got " + py_repr(tol));
+  // A NaN `tol` makes every comparison of the domain test false, and an infinite one makes
+  // `v > b + tol` false for every `v`: either switches the test off.
+  if (!(std::isfinite(tol) && tol >= 0.0)) {
+    throw value_error("tol must be finite and non-negative, got " + py_repr(tol));
   }
 
   if (degree == 0) {

@@ -33,10 +33,10 @@
 
 ### Rejected where it used to be accepted
 - **The C++ blossom (`pantr::bspline::blossom`) of a knot vector that is not non-decreasing, or
-  with a `tol` that is NaN or negative,** raises `value_error` ("knots must be non-decreasing",
-  "tol must be non-negative, got ..."), at degree 0 too. The previous release returned a value
-  for unsorted knots, and a NaN `tol` switched off the domain test, so any parameter was accepted
-  and extrapolated (#94). No pantr code and no public Python function calls `blossom`; only a C++
+  with a `tol` that is NaN, infinite or negative,** raises `value_error` ("knots must be
+  non-decreasing", "tol must be finite and non-negative, got ..."), at degree 0 too. The previous
+  release returned a value for unsorted knots, and a NaN or infinite `tol` switched off the domain
+  test, so any parameter was accepted and extrapolated (#94). No pantr code and no public Python function calls `blossom`; only a C++
   caller and the private test binding `pantr._testing.evaluate_blossom_1d` see the change.
 - **A periodic `BsplineSpace1D` of degree 1 or more whose seam knot repeats `degree + 1`
   times** (a discontinuous, C^-1, seam) raises `ValueError` at construction, naming the seam knot
