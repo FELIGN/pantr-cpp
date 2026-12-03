@@ -725,6 +725,53 @@ def test_detect_mixed_dtypes_use_the_larger_strict_tolerance_of_each_pair() -> N
     assert detect_interfaces([first32, _f32_patch(1.0, gap)]) == expected
 
 
+def _knot_patch(offset: float, interior_knot: float, dtype: type[np.floating[Any]]) -> Bspline:
+    """Build a patch of degrees ``(1, 2)`` on the unit square shifted by ``offset`` along x.
+
+    Args:
+        offset (float): The shift along x.
+        interior_knot (float): The one interior knot of the quadratic direction.
+        dtype (type[np.floating[Any]]): The storage type of the knots and control points.
+
+    Returns:
+        Bspline: The patch; its control points on the faces of the second direction do not depend
+        on ``interior_knot``.
+    """
+    linear = BsplineSpace1D(np.array([0, 0, 1, 1], dtype=dtype), 1)
+    quadratic = BsplineSpace1D(np.array([0, 0, 0, interior_knot, 1, 1, 1], dtype=dtype), 2)
+    ys = np.array([0.0, 1 / 3, 2 / 3, 1.0])
+    cps = np.array([[[offset + i, y] for y in ys] for i in range(2)], dtype=dtype)
+    return Bspline(BsplineSpace([linear, quadratic]), cps)
+
+
+_DTYPE_PAIRS = [
+    (np.float64, np.float64),
+    (np.float32, np.float32),
+    (np.float32, np.float64),
+    (np.float64, np.float32),
+]
+
+
+@pytest.mark.parametrize(("first", "second"), _DTYPE_PAIRS)
+def test_detect_refuses_patches_whose_interior_knots_disagree_in_any_dtype_pair(
+    first: type[np.floating[Any]], second: type[np.floating[Any]]
+) -> None:
+    """Two patches sharing an edge but not its interior knot are no interface, whatever the dtypes.
+
+    The quadratic direction of the first patch has its interior knot at ``0.3``, the second's at
+    ``0.7``, far above any tolerance of either dtype, and the edge control points are the same.
+    Oracle: the contract that a face pair disagreeing in interior knots is not an interface, and
+    the control case, the same patches with equal knots, which is one interface in every pair.
+    """
+    different = detect_interfaces([_knot_patch(0.0, 0.3, first), _knot_patch(1.0, 0.7, second)])
+    equal = detect_interfaces([_knot_patch(0.0, 0.3, first), _knot_patch(1.0, 0.3, second)])
+
+    assert different == ()
+    assert equal == (
+        Interface(patch_a=0, face_a=1, patch_b=1, face_b=0, axis_map=(1,), flips=(False,)),
+    )
+
+
 def _periodic_ring(dtype: type[np.floating[Any]]) -> Bspline:
     """Build a patch with a periodic degree-1 direction of 3 intervals and a linear one.
 

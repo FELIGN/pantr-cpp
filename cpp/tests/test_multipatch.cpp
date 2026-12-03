@@ -860,6 +860,41 @@ TEST_CASE(
   CHECK(mp::detail::detect_interfaces<double>(view(p), one_loose, 1e-12).empty());
 }
 
+TEST_CASE("detect: patches converted from float disagree where their interior knots disagree") {
+  // The detail overload the binding uses: a float patch is widened to double (`astype` keeps its
+  // float tolerance) and graded at the float tier. Interior knots 0.25 and 0.75 are far above the
+  // knot resolution of either type, and the shared edge's control points agree, so the knots alone
+  // decide. Oracle: the contract that patches disagreeing in interior knots share no interface,
+  // and the control case of equal knots, which is one.
+  const double strict_f = static_cast<double>(pantr::tolerance::get_strict<float>());
+  const double strict_d = static_cast<double>(pantr::tolerance::get_strict<double>());
+  const std::vector<double> float_float = {strict_f, strict_f};
+  const std::vector<double> float_double = {strict_f, strict_d};
+  const std::vector<double> double_float = {strict_d, strict_f};
+  const std::vector<Dir> quarter = {dir3(), Dir{clamped(2, {0.25}), 2}};
+  const std::vector<Dir> three_quarters = {dir3(), Dir{clamped(2, {0.75}), 2}};
+  const bs::Bspline<float> first_f = lattice<float>(quarter, {0.0, 0.0});
+  const bs::Bspline<float> second_f = lattice<float>(three_quarters, {1.0, 0.0});
+  const std::vector<mp::Interface> one = {iface(0, 1, 1, 0, {1}, {false})};
+
+  const std::vector<bs::Bspline<double>> both_float = {bs::astype<double>(first_f),
+                                                       bs::astype<double>(second_f)};
+  CHECK(mp::detail::detect_interfaces<double>(view(both_float), float_float, std::nullopt).empty());
+  const std::vector<bs::Bspline<double>> float_first = {
+      bs::astype<double>(first_f), lattice<double>(three_quarters, {1.0, 0.0})};
+  CHECK(
+      mp::detail::detect_interfaces<double>(view(float_first), float_double, std::nullopt).empty());
+  const std::vector<bs::Bspline<double>> float_second = {lattice<double>(quarter, {0.0, 0.0}),
+                                                         bs::astype<double>(second_f)};
+  CHECK(mp::detail::detect_interfaces<double>(view(float_second), double_float, std::nullopt)
+            .empty());
+
+  const std::vector<bs::Bspline<double>> equal_knots = {bs::astype<double>(first_f),
+                                                        lattice<double>(quarter, {1.0, 0.0})};
+  CHECK(mp::detail::detect_interfaces<double>(view(equal_knots), float_double, std::nullopt) ==
+        one);
+}
+
 TEST_CASE("detect: the result does not depend on the number of threads") {
   // A grid of unit boxes, 5 per side: 125 patches, 750 sides, so the loop is above the work model's
   // threshold and runs on the pool. The interfaces follow from the construction: each patch meets
