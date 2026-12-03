@@ -403,3 +403,25 @@ class TestRuled:
         np.testing.assert_array_equal(
             r.control_points, np.stack([a.control_points, b.control_points], axis=1)
         )
+
+    @pytest.mark.parametrize("swap", [False, True], ids=["in-order", "swapped"])
+    def test_ruled_accepts_one_knot_vector_at_two_stored_tolerances(self, swap: bool) -> None:
+        """Test that one knot vector at two stored tolerances is accepted (#69).
+
+        ``[-1, 0, 1e-9, 1, 1]`` at degree 1 with the stored tolerance 1e-2 has an end class of
+        three knots before and at the start, with 1e-12 two. Classified each at its own tolerance,
+        the end classes differed and the pair was refused; ``make_compat`` groups both at the first
+        input's, so the classes are counted at that one. The data are small integers, so the
+        arrays are exact.
+        """
+        knots = np.array([-1.0, 0.0, 1e-9, 1.0, 1.0])
+        loose = BsplineSpace1D._from_state(knots, 1, False, 1e-2)
+        tight = BsplineSpace1D._from_state(knots, 1, False, 1e-12)
+        cp_up = self._END_CLASS_CP + self._END_CLASS_SHIFT
+        a = Bspline(BsplineSpace([loose]), self._END_CLASS_CP)
+        b = Bspline(BsplineSpace([tight]), cp_up)
+        first, second = (b, a) if swap else (a, b)
+        r = create_ruled(first, second)
+        np.testing.assert_array_equal(r.space.spaces[0].knots, knots)
+        nets = [cp_up, self._END_CLASS_CP] if swap else [self._END_CLASS_CP, cp_up]
+        np.testing.assert_array_equal(r.control_points, np.stack(nets, axis=1))

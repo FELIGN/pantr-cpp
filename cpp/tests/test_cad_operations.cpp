@@ -526,6 +526,35 @@ TEST_CASE_TEMPLATE("create_ruled: knots outside the domain that make another bas
   CHECK(control_points_of(bs::boundary<T>(r, 1, 1)) == cp_up);
 }
 
+TEST_CASE_TEMPLATE(
+    "create_ruled: one knot vector at two stored tolerances is accepted, in either order", T, float,
+    double) {
+  // Issue #69. `[-1, 0, 1e-9, 1, 1]` at degree 1 is one knot vector, but a space with the stored
+  // tolerance 1e-2 groups the knot 1e-9 with the start (an end class of 3 knots before and at the
+  // start) and one with 1e-12 does not (2): classified each at its own tolerance, the end classes
+  // differed and the pair was refused. `make_compat` groups both at the first input's, so the
+  // classes are counted at that one. The control points are small integers, exact in either type.
+  const std::vector<T> knots = bspline_test::cast_all<T>({-1, 0, 1e-9, 1, 1});
+  const std::vector<double> cp = {0, 0, 1, 2, 2, 0};
+  const std::vector<double> cp_up = {0, 3, 1, 5, 2, 3};  // `cp` moved by (0, 3)
+  const auto curve_at = [&knots](double stored_tol, const std::vector<double>& pts) {
+    const std::vector<T> c = bspline_test::cast_all<T>(pts);
+    return bs::Bspline<T>(bs::BsplineSpace<T>({bs::BsplineSpace1D<T>::from_state(
+                              bspline_test::sp(knots), 1, false, stored_tol)}),
+                          bspline_test::sp(c), false);
+  };
+  const bs::Bspline<T> loose = curve_at(1e-2, cp);
+  const bs::Bspline<T> tight = curve_at(1e-12, cp_up);
+  const bs::Bspline<T> loose_up = curve_at(1e-2, cp_up);
+  const bs::Bspline<T> tight_plain = curve_at(1e-12, cp);
+  const bs::Bspline<T> r1 = cad::create_ruled<T>(loose, tight);
+  CHECK(knots_as_double(r1, 0) == knots_as_double(loose, 0));
+  CHECK(control_points_of(r1) == std::vector<double>{0, 0, 0, 3, 1, 2, 1, 5, 2, 0, 2, 3});
+  const bs::Bspline<T> r2 = cad::create_ruled<T>(tight_plain, loose_up);
+  CHECK(knots_as_double(r2, 0) == knots_as_double(tight_plain, 0));
+  CHECK(control_points_of(r2) == std::vector<double>{0, 0, 0, 3, 1, 2, 1, 5, 2, 0, 2, 3});
+}
+
 TEST_CASE_TEMPLATE("make_compat: interior knots within the tolerance of each other are one class",
                    T, float, double) {
   // A seeded property test of 100 pairs of curves (each of degree 2 or 3) whose interior knots are
