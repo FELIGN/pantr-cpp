@@ -406,14 +406,19 @@ TEST_CASE("derivative: an unsnapped periodic seam pair within the tolerance is r
   // The knot vector of period 1 over `domain`: the last `degree` domain knots less 1, the domain
   // knots, then the first `degree + 1` plus 1.
   const auto periodic_vector = [](const std::vector<double>& domain, int degree) {
+    // Sized once and written by index: GCC 14 at x86-64-v3 reads a push_back then insert as an
+    // overflow (-Wstringop-overflow), a false positive that -Werror turns into a build failure.
     const auto p = static_cast<std::size_t>(degree);
-    std::vector<double> k;
-    for (std::size_t i = domain.size() - p; i < domain.size(); ++i) {
-      k.push_back(domain[i] - 1.0);
+    const std::size_t n = domain.size();
+    std::vector<double> k(p + n + p + 1);
+    for (std::size_t i = 0; i < p; ++i) {
+      k[i] = domain[n - p + i] - 1.0;
     }
-    k.insert(k.end(), domain.begin(), domain.end());
+    for (std::size_t i = 0; i < n; ++i) {
+      k[p + i] = domain[i];
+    }
     for (std::size_t i = 0; i <= p; ++i) {
-      k.push_back(domain[i] + 1.0);
+      k[p + n + i] = domain[i] + 1.0;
     }
     return k;
   };
