@@ -1566,8 +1566,10 @@
   clamped end, so there it exceeded the floor although the removal moved the curve far less: one
   copy of `1/64` inserted into a degree-4 curve with interior knots `1/4` and `3/4` stayed in most
   seeds. A first copy whose deviation exceeds the floor is now removed when the largest change of
-  a control point, the knot inserted back into the result, is within the floor; the spline moves
-  by no more than that, its basis being non-negative and summing to one. The floor's magnitude,
+  a control point, the knot inserted back into the result, is within the floor, up to the
+  rounding of one re-insertion; the spline moves by no more than that, its basis being
+  non-negative and summing to one. For a rational B-spline the bound and the floor bound the move
+  of the homogeneous form only, not of the projected curve. The floor's magnitude,
   later copies, every removal under an explicit `tol` and the forced removal of
   `reduce_degree` are graded as before, and `cad::join`'s removal of the junction knots gains the
   same rule. A copy whose control net moves by more than the floor still stays, also where the

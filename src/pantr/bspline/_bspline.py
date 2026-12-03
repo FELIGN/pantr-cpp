@@ -997,9 +997,11 @@ class Bspline:
                 than the first copy's and capped at the conservative tier ``4096 * eps *
                 scale * sqrt(n)`` (below degree 512). A copy whose deviation exceeds its
                 floor stays, except a first copy whose removal moves the control net, and
-                so the B-spline, by no more than the first-copy floor once the knot is
-                inserted back: close to the start of a clamped domain the deviation is the
-                net's rounding amplified far beyond that move.
+                so the B-spline (its homogeneous form, for a rational B-spline, not the
+                projected curve), by no more than the first-copy floor, up to the
+                rounding of one re-insertion, once the knot is inserted back: close to the
+                start of a clamped domain the deviation is the net's rounding amplified
+                far beyond that move.
 
         Returns:
             Bspline: New B-spline with the same geometry (within tolerance)
