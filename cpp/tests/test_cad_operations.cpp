@@ -97,6 +97,15 @@ bs::Bspline<T> surface(int deg_u, const std::vector<double>& in_u, int deg_v,
                         rational, seed);
 }
 
+/// A non-rational curve of the given degree on `knots`, with `pts` (rank 2) as control points.
+template <class T>
+bs::Bspline<T> ruled_curve(const std::vector<double>& knots, int degree,
+                           const std::vector<double>& pts) {
+  const std::vector<T> c = bspline_test::cast_all<T>(pts);
+  return bs::Bspline<T>(bspline_test::space_of<T>({Dir{knots, degree}}), bspline_test::sp(c),
+                        false);
+}
+
 double max_abs_of(const std::vector<double>& v) {
   double m = 0.0;
   for (const double x : v) {
@@ -473,6 +482,48 @@ TEST_CASE_TEMPLATE("create_ruled: end knots differing within one class are accep
     CHECK(knots_as_double(r, 0) == knots_as_double(*first, 0));
     CHECK(control_points_of(r) == stacked);
   }
+}
+
+TEST_CASE_TEMPLATE("create_ruled: knots outside the domain that make another basis are refused", T,
+                   float, double) {
+  // Issue #69. At degree 2, `[0, 0, 0, 0.5, 1, 1, 1]` and `[-1, -0.5, 0, 0.5, 1, 1.5, 2]` have
+  // the same end counts (3, 3) and the same net shape, so every earlier check passes, but their
+  // four basis functions on [0, 1] differ: the result, built on the first's knots, had a `t = 1`
+  // edge that was not the second input, with no error. The control is the second input's points
+  // on the first's knots. The control points are small integers, exact in either type.
+  const std::vector<double> cp = {0, 0, 1, 2, 2, 0, 3, 1};
+  const std::vector<double> cp_up = {0, 3, 1, 5, 2, 3, 3, 4};  // `cp` moved by (0, 3)
+  const std::vector<double> on_domain = {0, 0, 0, 0.5, 1, 1, 1};
+  const std::vector<double> off_domain = {-1, -0.5, 0, 0.5, 1, 1.5, 2};
+  const auto message = [](const bs::Bspline<T>& a, const bs::Bspline<T>& b) {
+    return message_of([&] { static_cast<void>(cad::create_ruled<T>(a, b)); });
+  };
+  const std::string refusal = "ruled requires B-splines with the same basis on the domain";
+  const bs::Bspline<T> a = ruled_curve<T>(on_domain, 2, cp);
+  const bs::Bspline<T> b = ruled_curve<T>(off_domain, 2, cp_up);
+  const std::string forward = message(a, b);
+  const std::string backward = message(b, a);
+  CHECK(forward.find(refusal) != std::string::npos);
+  CHECK(forward.find("in direction 0") != std::string::npos);
+  CHECK(backward.find(refusal) != std::string::npos);
+  CHECK(backward.find("in direction 0") != std::string::npos);
+
+  // A surface whose bases differ in direction 1 only: the message names that direction.
+  const std::vector<double> plain = {0, 0, 1, 1};
+  const bs::Bspline<T> s1 = make_spline<T>({Dir{plain, 1}, Dir{on_domain, 2}}, 3, false, 1);
+  const bs::Bspline<T> s2 = make_spline<T>({Dir{plain, 1}, Dir{off_domain, 2}}, 3, false, 2);
+  CHECK(message(s1, s2).find("in direction 1") != std::string::npos);
+  CHECK(message(s2, s1).find("in direction 1") != std::string::npos);
+
+  // The control: the result is the two nets stacked on the first's knots, and `t = 1` is the input.
+  const bs::Bspline<T> same = ruled_curve<T>(on_domain, 2, cp_up);
+  const bs::Bspline<T> r = cad::create_ruled<T>(a, same);
+  CHECK(knots_as_double(r, 0) == on_domain);
+  CHECK(knots_as_double(r, 1) == std::vector<double>{0, 0, 1, 1});
+  CHECK(control_points_of(r) ==
+        std::vector<double>{0, 0, 0, 3, 1, 2, 1, 5, 2, 0, 2, 3, 3, 1, 3, 4});
+  CHECK(control_points_of(bs::boundary<T>(r, 1, 0)) == cp);
+  CHECK(control_points_of(bs::boundary<T>(r, 1, 1)) == cp_up);
 }
 
 TEST_CASE_TEMPLATE("make_compat: interior knots within the tolerance of each other are one class",
