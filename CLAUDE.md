@@ -156,6 +156,12 @@ The local suite passing is necessary but not sufficient. Known traps:
   how long a ticker thread is blocked, so a busy machine can starve the ticker or the call. Before
   reading a failure there as a regression, wait for the host to quiet down and rerun the file
   alone.
+- **A failed build can leave the previous binary in place.** `make ext` removes the installed
+  modules under `src/pantr` while it rebuilds them, so a pytest run started meanwhile in the same
+  tree imports a half-installed package; and a C++ test binary whose rebuild fails (a mutant that
+  breaks `-Werror`, say) is still on disk from the last good build, so running it tests the old
+  code. Run tests only after the build has exited 0, and check that exit status before reading a
+  mutation result.
 - **CI is the finish line, not the push.** After creating a PR, watch it (`gh pr checks <n> --watch`)
   and do not report the work as done until every required check passes. Avoid pushing twice in quick
   succession: `ci.yaml` sets `cancel-in-progress: true`, so a second push cancels the first run's
