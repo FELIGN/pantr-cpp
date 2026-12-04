@@ -5,13 +5,13 @@
 
 #include "pantr/basis/bernstein.hpp"
 #include "pantr/basis/cardinal_bspline.hpp"
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/basis/lagrange.hpp"
 #include "pantr/basis/lagrange_variant.hpp"
 #include "pantr/basis/legendre.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
+#include "pantr/core/for_each_chunk.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/ndarray.hpp"
 #include "pantr/core/scalar.hpp"
@@ -169,22 +169,22 @@ void tabulate_tensor(Family family, std::span<const int> degrees, LagrangeVarian
   const std::size_t total_fun = checked_product(n_fun);
   pantr::detail::check_out<T, 2>(out, {total_pts, total_fun});
   T* data = out.data_handle();
-  detail::for_each_chunk(total_pts, 2.0 * static_cast<double>(total_fun), sizeof(T) * total_fun,
-                         [&](std::size_t begin, std::size_t end) {
-                           std::vector<T> scratch(total_fun);
-                           std::vector<const T*> rows(dim);
-                           for (std::size_t p = begin; p < end; ++p) {
-                             std::size_t rest = p;
-                             for (std::size_t s = 0; s < dim; ++s) {
-                               const std::size_t d = order == Order::C ? dim - 1 - s : s;
-                               const std::size_t q = rest % n_pts[d];
-                               rest /= n_pts[d];
-                               rows[d] = tables[d].data() + q * n_fun[d];
-                             }
-                             detail::kron_row<T>(rows, n_fun, order, data + p * total_fun,
-                                                 scratch.data());
-                           }
-                         });
+  pantr::detail::for_each_chunk(total_pts, 2.0 * static_cast<double>(total_fun),
+                                sizeof(T) * total_fun, [&](std::size_t begin, std::size_t end) {
+                                  std::vector<T> scratch(total_fun);
+                                  std::vector<const T*> rows(dim);
+                                  for (std::size_t p = begin; p < end; ++p) {
+                                    std::size_t rest = p;
+                                    for (std::size_t s = 0; s < dim; ++s) {
+                                      const std::size_t d = order == Order::C ? dim - 1 - s : s;
+                                      const std::size_t q = rest % n_pts[d];
+                                      rest /= n_pts[d];
+                                      rows[d] = tables[d].data() + q * n_fun[d];
+                                    }
+                                    detail::kron_row<T>(rows, n_fun, order, data + p * total_fun,
+                                                        scratch.data());
+                                  }
+                                });
 }
 
 /// Evaluate a tensor-product basis at scattered points into `out`.
@@ -231,18 +231,18 @@ void tabulate_tensor(Family family, std::span<const int> degrees, LagrangeVarian
   const std::size_t total_fun = checked_product(n_fun);
   pantr::detail::check_out<T, 2>(out, {n, total_fun});
   T* data = out.data_handle();
-  detail::for_each_chunk(n, 2.0 * static_cast<double>(total_fun), sizeof(T) * total_fun,
-                         [&](std::size_t begin, std::size_t end) {
-                           std::vector<T> scratch(total_fun);
-                           std::vector<const T*> rows(dim);
-                           for (std::size_t p = begin; p < end; ++p) {
-                             for (std::size_t d = 0; d < dim; ++d) {
-                               rows[d] = tables[d].data() + p * n_fun[d];
-                             }
-                             detail::kron_row<T>(rows, n_fun, order, data + p * total_fun,
-                                                 scratch.data());
-                           }
-                         });
+  pantr::detail::for_each_chunk(n, 2.0 * static_cast<double>(total_fun), sizeof(T) * total_fun,
+                                [&](std::size_t begin, std::size_t end) {
+                                  std::vector<T> scratch(total_fun);
+                                  std::vector<const T*> rows(dim);
+                                  for (std::size_t p = begin; p < end; ++p) {
+                                    for (std::size_t d = 0; d < dim; ++d) {
+                                      rows[d] = tables[d].data() + p * n_fun[d];
+                                    }
+                                    detail::kron_row<T>(rows, n_fun, order, data + p * total_fun,
+                                                        scratch.data());
+                                  }
+                                });
 }
 
 }  // namespace pantr::basis

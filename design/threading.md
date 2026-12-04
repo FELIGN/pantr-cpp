@@ -25,7 +25,7 @@ the Python suite stay the oracle across thread counts. Architecture: `design/por
   bytes each item writes to `ceil(chunk_bytes / bytes_per_item)` so a cheap, memory-bound item still
   gets a chunk that streams enough to amortize its claim, and a loop below `parallel_min_ops` total
   operations runs serially: `parallel_for` runs the same chunks in order, and a kernel may instead
-  run the whole range as one chunk (`basis/detail/tabulate_1d.hpp` does). Either is exact because
+  run the whole range as one chunk (`core/for_each_chunk.hpp` does). Either is exact because
   a chunk body gives each item the same result whatever chunk holds it. No parallel loop reduces
   across chunks, so a result does not depend on the thread count. A future reduction must fix its
   chunk order.

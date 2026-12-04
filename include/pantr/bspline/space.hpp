@@ -2,11 +2,11 @@
 /// @brief `BsplineSpace`: the tensor product of 1D B-spline spaces, with its basis at points.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
+#include "pantr/core/for_each_chunk.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/ndarray.hpp"
@@ -193,7 +193,7 @@ class BsplineSpace {
     }
     const std::vector<std::size_t> orders = orders_of();
     const std::size_t nfun = num_local_functions();
-    basis::detail::for_each_chunk(n, 2.0 * static_cast<double>(nfun), sizeof(T) * nfun,
+    pantr::detail::for_each_chunk(n, 2.0 * static_cast<double>(nfun), sizeof(T) * nfun,
                                   [&](std::size_t begin, std::size_t end) {
                                     std::vector<P> scratch(nfun);
                                     std::vector<const P*> rows(dim());
@@ -257,7 +257,7 @@ class BsplineSpace {
     }
     const std::vector<std::size_t> orders = orders_of();
     const std::size_t nfun = num_local_functions();
-    basis::detail::for_each_chunk(n, 2.0 * static_cast<double>(nfun), sizeof(L) * nfun,
+    pantr::detail::for_each_chunk(n, 2.0 * static_cast<double>(nfun), sizeof(L) * nfun,
                                   [&](std::size_t begin, std::size_t end) {
                                     std::vector<L> scratch(nfun);
                                     std::vector<const L*> rows(dim());

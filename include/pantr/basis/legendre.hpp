@@ -2,9 +2,9 @@
 /// @brief The orthonormal shifted Legendre basis on `[0, 1]`.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/checks.hpp"
+#include "pantr/core/for_each_chunk.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/ndarray.hpp"
 #include "pantr/core/scalar.hpp"
@@ -40,8 +40,8 @@ void tabulate_legendre_1d_kernel(int degree, std::span<const T> pts, mdview<T, 2
   T* data = out.data_handle();
   const std::size_t stride = static_cast<std::size_t>(degree) + 1;
   if (degree == 0) {
-    detail::for_each_point(pts.size(), 1.0, sizeof(T),
-                           [&](std::size_t j) { data[j] = static_cast<T>(1); });
+    pantr::detail::for_each_point(pts.size(), 1.0, sizeof(T),
+                                  [&](std::size_t j) { data[j] = static_cast<T>(1); });
     return;
   }
   std::vector<double> a(stride, 0.0), b(stride, 0.0);
@@ -54,17 +54,17 @@ void tabulate_legendre_1d_kernel(int degree, std::span<const T> pts, mdview<T, 2
     b[static_cast<std::size_t>(i)] = ((id - 1.0) / id) * (s_p1 / s_m3);
   }
   const double sqrt3 = std::sqrt(3.0);
-  detail::for_each_point(pts.size(), legendre_ops_per_point(degree), sizeof(T) * stride,
-                         [&](std::size_t j) {
-                           T* row = data + j * stride;
-                           const double x = 2.0 * static_cast<double>(pts[j]) - 1.0;
-                           row[0] = static_cast<T>(1);
-                           row[1] = static_cast<T>(sqrt3 * x);
-                           for (std::size_t i = 2; i < stride; ++i) {
-                             row[i] = static_cast<T>(a[i] * x * static_cast<double>(row[i - 1]) -
-                                                     b[i] * static_cast<double>(row[i - 2]));
-                           }
-                         });
+  pantr::detail::for_each_point(
+      pts.size(), legendre_ops_per_point(degree), sizeof(T) * stride, [&](std::size_t j) {
+        T* row = data + j * stride;
+        const double x = 2.0 * static_cast<double>(pts[j]) - 1.0;
+        row[0] = static_cast<T>(1);
+        row[1] = static_cast<T>(sqrt3 * x);
+        for (std::size_t i = 2; i < stride; ++i) {
+          row[i] = static_cast<T>(a[i] * x * static_cast<double>(row[i - 1]) -
+                                  b[i] * static_cast<double>(row[i - 2]));
+        }
+      });
 }
 
 }  // namespace detail
