@@ -195,6 +195,10 @@ def _grown(
     scale and releases it at a larger one, as an estimate too low would make it, still fails.
     Growing past it cannot hide a held GIL: it only lengthens the block.
 
+    A large stall can put the target past what the caps allow. Where growth has to stop, by the
+    memory cap or the last doubling, at a scale whose try reached the floor, that scale is returned:
+    it tells, and only the target's margin for the later tries is missing.
+
     Args:
         name (str): The case, for the failure message.
         sized (_Sized): The case.
@@ -202,19 +206,20 @@ def _grown(
 
     Returns:
         tuple[Callable[[], object], tuple[float, float], list[str]]: The call at the first scale
-        long enough, its arguments built; that try's duration and largest gap; and each scale tried,
-        with its try's duration and traced memory.
+        long enough, or at the last one growth reached where that one reached the floor, its
+        arguments built; that try's duration and largest gap; and each scale tried, with its try's
+        duration and traced memory.
 
     Raises:
         pytest.fail.Exception: With each scale tried, if the doublings are spent or the next one
-            would pass ``_MAX_TRACED_BYTES``.
+            would pass ``_MAX_TRACED_BYTES`` short of the floor.
     """
     floor = _floor(stall)
     target = _TARGET_FACTOR * floor
     tried: list[str] = []
     judged = False
     scale = 1
-    for _ in range(_MAX_DOUBLINGS + 1):
+    for doubling in range(_MAX_DOUBLINGS + 1):
         # Already on when Python runs with ``-X tracemalloc``: then it is left on, and only what
         # this scale adds is counted.
         tracing = tracemalloc.is_tracing()
@@ -236,8 +241,11 @@ def _grown(
         if duration >= floor and not judged:
             _judge(name, [(duration, gap), *(_largest_gap(call) for _ in range(2))], tried, stall)
             judged = True
+        capped = 2 * peak > _MAX_TRACED_BYTES  # the input grows about in proportion to the scale
+        if duration >= floor and (capped or doubling == _MAX_DOUBLINGS):
+            return call, (duration, gap), tried
         del call  # the next scale's input is not built beside this one
-        if 2 * peak > _MAX_TRACED_BYTES:  # the input grows about in proportion to the scale
+        if capped:
             pytest.fail(
                 f"{name}: a doubling would pass the memory cap of {_MAX_TRACED_BYTES} bytes "
                 f"short of {target} s; tried {tried}"
@@ -782,6 +790,33 @@ def _swelling(scale: int) -> _Setup:
         return lambda: buffer.size
 
     return setup
+
+
+def test_growth_returns_a_telling_scale_the_memory_cap_stops() -> None:
+    """A case that reaches the floor where the memory cap stops its growth is returned, not failed.
+
+    A runner that stalls the ticker for tens of milliseconds raises the target past what a case's
+    memory allows; the scale that reached the floor still tells. Its call sleeps one and a half
+    floors, between the floor and the target, beside an input of six tenths of the cap.
+    """
+    stall = _control_stall()
+    nap = 1.5 * _floor(stall)
+
+    def heavy(scale: int) -> _Setup:
+        def setup() -> Callable[[], object]:
+            buffer = np.zeros(scale * (6 * _MAX_TRACED_BYTES // 10), dtype=np.uint8)
+
+            def call() -> int:
+                time.sleep(nap)
+                return buffer.size
+
+            return call
+
+        return setup
+
+    _call, (duration, _gap), tried = _grown("heavy", heavy, stall)
+    assert len(tried) == 1, tried
+    assert duration >= _floor(stall)
 
 
 def _sleeping(scale: int) -> _Setup:
