@@ -249,11 +249,21 @@ ds = DistributedSpace(space, partition, mesh.comm)
 ### Distributed calls from several Python threads
 
 pantr's collectives release the GIL while a rank waits for the others, as mpi4py's do, so other
-Python threads keep running. Two threads that each make distributed calls can then be inside MPI at
-the same time, which `MPI_THREAD_SERIALIZED` forbids: keep MPI at `MPI_THREAD_MULTIPLE` for that.
-mpi4py asks for it by default; setting `mpi4py.rc.thread_level` to `"serialized"` or lower before
-importing `mpi4py.MPI` gives it up. One thread making distributed calls needs only
-`MPI_THREAD_FUNNELED`, from the thread that initialized MPI.
+Python threads keep running. What two threads that each make distributed calls (on different
+communicators) get depends on the thread level MPI provides, which mpi4py fixes when `mpi4py.MPI`
+is first imported (`mpi4py.rc.thread_level`, `"multiple"` by default):
+
+- **`MPI_THREAD_MULTIPLE`**: the two threads' collectives run inside MPI at the same time.
+- **`MPI_THREAD_SERIALIZED`**: the level forbids two threads inside MPI at once, so pantr starts
+  each collective nonblocking and polls it to completion, its MPI calls taken one at a time under
+  a lock. Both threads' collectives make progress, whatever order the ranks enter them in, and
+  their MPI calls never overlap. This covers pantr's own calls only: mpi4py calls made from several
+  threads at this level must still be kept apart by the program.
+- **`MPI_THREAD_FUNNELED`**: only the thread that initialized MPI may make distributed calls; a
+  call from another thread raises `RuntimeError`.
+
+One thread making distributed calls needs only `MPI_THREAD_FUNNELED`, from the thread that
+initialized MPI.
 
 ## Testing distributed code
 

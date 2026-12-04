@@ -10,8 +10,11 @@
 /// refuses an MPI initialized below that level, and each collective refuses a call from another
 /// thread than the one that initialized MPI unless MPI was initialized at `MPI_THREAD_SERIALIZED`
 /// or above. The Python bindings call a collective with the GIL released, so two Python threads can
-/// be inside MPI at once: concurrent distributed calls from several threads need
-/// `MPI_THREAD_MULTIPLE`, since `MPI_THREAD_SERIALIZED` only promises calls that do not overlap.
+/// call collectives at once. At `MPI_THREAD_MULTIPLE` both are inside MPI at the same time. At
+/// `MPI_THREAD_SERIALIZED`, which forbids that, each collective is started nonblocking and polled
+/// to completion, every MPI call under one lock (`collective`): the calls never overlap, and no
+/// thread waits inside MPI, which could deadlock two ranks that enter two communicators'
+/// collectives in different orders.
 ///
 /// An MPI error code becomes `PANTR_MPI_ERR_RUNTIME` with `MPI_Error_string`'s text (under the
 /// default error handler, `MPI_ERRORS_ARE_FATAL`, MPI aborts first). An `allreduce_sum` over
@@ -30,7 +33,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace pantr::mpi {
@@ -43,14 +48,14 @@ namespace detail {
 ///     comm (MPI_Comm): The communicator (owned by the caller, not freed here).
 ///     rank (int): This process's rank, read when the table was made.
 ///     size (int): The number of ranks, read when the table was made.
-///     funneled (bool): Whether only the main thread may call MPI.
+///     thread_level (int): The thread level MPI provides (`MPI_THREAD_FUNNELED` and above).
 ///     keep (void*): What `drop` releases with the table (a reference keeping `comm` alive).
 ///     drop (void (*)(void*)): Called once with `keep` on release; may be null.
 struct MpiTableCtx {
   MPI_Comm comm;
   int rank;
   int size;
-  bool funneled;
+  int thread_level;
   void* keep;
   void (*drop)(void*);
 };
@@ -82,7 +87,7 @@ inline MpiTableCtx& ctx_of(void* ctx) noexcept { return *static_cast<MpiTableCtx
 
 /// `PANTR_MPI_OK`, or `ERR_RUNTIME` when only the main thread may call MPI and this is another.
 inline int check_thread(const MpiTableCtx& c, char* msg, std::size_t len) noexcept {
-  if (!c.funneled) {
+  if (c.thread_level != MPI_THREAD_FUNNELED) {
     return PANTR_MPI_OK;
   }
   int is_main = 0;
@@ -97,6 +102,44 @@ inline int check_thread(const MpiTableCtx& c, char* msg, std::size_t len) noexce
     return PANTR_MPI_ERR_RUNTIME;
   }
   return PANTR_MPI_OK;
+}
+
+/// The lock serializing the MPI calls of every table at `MPI_THREAD_SERIALIZED`, one per binary
+/// that includes this header (the `_pantr_mpi` module, or a C++ program).
+inline std::mutex& mpi_call_lock() noexcept {
+  static std::mutex lock;
+  return lock;
+}
+
+/// Run one collective of `c` and return its MPI error code.
+///
+/// At `MPI_THREAD_FUNNELED` and `MPI_THREAD_MULTIPLE`, `blocking()` makes the blocking call. At
+/// `MPI_THREAD_SERIALIZED`, `start(&request)` starts the nonblocking twin, and `MPI_Test` polls it
+/// to completion, each call under `mpi_call_lock` and the thread yielding between polls: two
+/// threads' collectives then never overlap inside MPI, as the level requires, and neither holds the
+/// lock while it waits for the other ranks, so collectives on different communicators complete
+/// whatever order the ranks entered them in (a lock held across a blocking call deadlocks there).
+template <class Blocking, class Start>
+[[nodiscard]] int collective(const MpiTableCtx& c, const Blocking& blocking,
+                             const Start& start) noexcept {
+  if (c.thread_level != MPI_THREAD_SERIALIZED) {
+    return blocking();
+  }
+  MPI_Request request = MPI_REQUEST_NULL;
+  int code = MPI_SUCCESS;
+  {
+    const std::lock_guard<std::mutex> hold(mpi_call_lock());
+    code = start(&request);
+  }
+  int done = 0;
+  // Ends when the collective completes, the condition `MPI_Wait` would block on: like the blocking
+  // call it replaces, it has no bound of its own.
+  while (code == MPI_SUCCESS && done == 0) {
+    std::this_thread::yield();
+    const std::lock_guard<std::mutex> hold(mpi_call_lock());
+    code = MPI_Test(&request, &done, MPI_STATUS_IGNORE);
+  }
+  return code;
 }
 
 inline int table_rank(void* ctx, std::int32_t* out, char* /*msg*/, std::size_t /*len*/) noexcept {
@@ -145,8 +188,13 @@ inline int table_allgatherv(void* ctx, int dtype, const void* data, const std::i
   }
   try {
     std::vector<std::int64_t> shapes(3 * static_cast<std::size_t>(c.size));
-    st = mpi_status(MPI_Allgather(shape, 3, MPI_INT64_T, shapes.data(), 3, MPI_INT64_T, c.comm),
-                    "MPI_Allgather", msg, len);
+    const auto gather_shapes = [&c, shape, &shapes] {
+      return MPI_Allgather(shape, 3, MPI_INT64_T, shapes.data(), 3, MPI_INT64_T, c.comm);
+    };
+    const auto start_shapes = [&c, shape, &shapes](MPI_Request* request) {
+      return MPI_Iallgather(shape, 3, MPI_INT64_T, shapes.data(), 3, MPI_INT64_T, c.comm, request);
+    };
+    st = mpi_status(collective(c, gather_shapes, start_shapes), "MPI_Allgather", msg, len);
     if (st != PANTR_MPI_OK) {
       return st;
     }
@@ -168,9 +216,16 @@ inline int table_allgatherv(void* ctx, int dtype, const void* data, const std::i
       return PANTR_MPI_ERR_VALUE;
     }
     std::vector<unsigned char> out(static_cast<std::size_t>(total) * bytes);
-    st = mpi_status(MPI_Allgatherv(data, counts[static_cast<std::size_t>(c.rank)], type, out.data(),
-                                   counts.data(), displs.data(), type, c.comm),
-                    "MPI_Allgatherv", msg, len);
+    const int mine = counts[static_cast<std::size_t>(c.rank)];
+    const auto gather = [&c, data, mine, type, &out, &counts, &displs] {
+      return MPI_Allgatherv(data, mine, type, out.data(), counts.data(), displs.data(), type,
+                            c.comm);
+    };
+    const auto start = [&c, data, mine, type, &out, &counts, &displs](MPI_Request* request) {
+      return MPI_Iallgatherv(data, mine, type, out.data(), counts.data(), displs.data(), type,
+                             c.comm, request);
+    };
+    st = mpi_status(collective(c, gather, start), "MPI_Allgatherv", msg, len);
     if (st != PANTR_MPI_OK) {
       return st;
     }
@@ -207,8 +262,13 @@ inline int table_allreduce_sum(void* ctx, int dtype, const void* send, void* rec
   }
   const std::array<std::int64_t, 2> mine{count, -count};
   std::array<std::int64_t, 2> extremes{};
-  st = mpi_status(MPI_Allreduce(mine.data(), extremes.data(), 2, MPI_INT64_T, MPI_MAX, c.comm),
-                  "MPI_Allreduce", msg, len);
+  const auto reduce_counts = [&c, &mine, &extremes] {
+    return MPI_Allreduce(mine.data(), extremes.data(), 2, MPI_INT64_T, MPI_MAX, c.comm);
+  };
+  const auto start_counts = [&c, &mine, &extremes](MPI_Request* request) {
+    return MPI_Iallreduce(mine.data(), extremes.data(), 2, MPI_INT64_T, MPI_MAX, c.comm, request);
+  };
+  st = mpi_status(collective(c, reduce_counts, start_counts), "MPI_Allreduce", msg, len);
   if (st != PANTR_MPI_OK) {
     return st;
   }
@@ -223,8 +283,14 @@ inline int table_allreduce_sum(void* ctx, int dtype, const void* send, void* rec
     put_message(msg, len, "allreduce_sum: the tensor exceeds INT_MAX elements.");
     return PANTR_MPI_ERR_VALUE;
   }
-  return mpi_status(MPI_Allreduce(send, recv, static_cast<int>(count), type, MPI_SUM, c.comm),
-                    "MPI_Allreduce", msg, len);
+  const int n = static_cast<int>(count);
+  const auto reduce = [&c, send, recv, n, type] {
+    return MPI_Allreduce(send, recv, n, type, MPI_SUM, c.comm);
+  };
+  const auto start = [&c, send, recv, n, type](MPI_Request* request) {
+    return MPI_Iallreduce(send, recv, n, type, MPI_SUM, c.comm, request);
+  };
+  return mpi_status(collective(c, reduce, start), "MPI_Allreduce", msg, len);
 }
 
 inline void table_release(void* ctx) noexcept {
@@ -285,6 +351,8 @@ inline void table_release(void* ctx) noexcept {
   }
   int rank = 0;
   int size = 0;
+  // Under the lock: at MPI_THREAD_SERIALIZED another thread may be polling a collective.
+  const std::lock_guard<std::mutex> hold(detail::mpi_call_lock());
   if (detail::mpi_status(MPI_Comm_rank(comm, &rank), "MPI_Comm_rank", msg, msg_len) !=
           PANTR_MPI_OK ||
       detail::mpi_status(MPI_Comm_size(comm, &size), "MPI_Comm_size", msg, msg_len) !=
@@ -293,7 +361,7 @@ inline void table_release(void* ctx) noexcept {
   }
   try {
     auto ctx = std::make_unique<detail::MpiTableCtx>(
-        detail::MpiTableCtx{comm, rank, size, provided < MPI_THREAD_SERIALIZED, keep, drop});
+        detail::MpiTableCtx{comm, rank, size, provided, keep, drop});
     auto table = std::make_unique<pantr_mpi_comm>();
     table->abi_version = PANTR_MPI_COMM_ABI_VERSION;
     table->struct_size = static_cast<std::uint32_t>(sizeof(pantr_mpi_comm));
