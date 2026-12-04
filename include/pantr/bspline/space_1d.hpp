@@ -15,7 +15,6 @@
 #include "pantr/core/scalar.hpp"
 
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -99,8 +98,7 @@ void check_knots_and_degree(std::span<const T> knots, int degree) {
 template <StorageFloat T>
 [[noreturn]] void refuse_seam_above_degree(T knot, std::int64_t count, int degree,
                                            const std::string& context) {
-  const std::string name = std::same_as<T, float> ? py_repr_f32(static_cast<float>(knot))
-                                                  : py_repr(static_cast<double>(knot));
+  const std::string name = py_repr_of<T>(knot);
   const std::string d = std::to_string(degree);
   throw value_error(context + "a periodic space of degree " + d + " repeats its seam knot " + name +
                     " " + std::to_string(count) + " times, more than degree = " + d +

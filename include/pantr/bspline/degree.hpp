@@ -144,7 +144,7 @@ void check_clamped_knots(std::span<const T> knots, int degree, std::string_view 
     }
     if (i - run_start > static_cast<std::size_t>(degree) + 1) {
       throw value_error(std::string(what) + " cannot walk a knot vector that repeats the knot " +
-                        detail::repr_of<T>(knots[run_start]) + " " + std::to_string(i - run_start) +
+                        py_repr_of<T>(knots[run_start]) + " " + std::to_string(i - run_start) +
                         " times at degree " + std::to_string(degree) +
                         ": a knot may repeat at most degree + 1 = " + std::to_string(degree + 1) +
                         " times.");

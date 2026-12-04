@@ -391,9 +391,9 @@ template <StorageFloat T>
           "ruled requires B-splines with the same basis on the domain after making them "
           "compatible: in direction " +
           std::to_string(a) + ", knot " + std::to_string(i) + " is " +
-          bspline::detail::repr_of<T>(dir1.knots()[i]) + " and " +
-          bspline::detail::repr_of<T>(dir2.knots()[i]) + " (the knots from the second to the " +
-          "last but one are compared, within " + py_repr(knot_tol) + ").");
+          py_repr_of<T>(dir1.knots()[i]) + " and " + py_repr_of<T>(dir2.knots()[i]) +
+          " (the knots from the second to the " + "last but one are compared, within " +
+          py_repr(knot_tol) + ").");
     }
   }
 

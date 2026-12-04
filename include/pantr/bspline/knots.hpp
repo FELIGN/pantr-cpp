@@ -428,9 +428,7 @@ void check_no_class_exceeds_degree_plus_one(const KnotClasses<T>& classes, int d
     if (m <= degree + 1LL) {
       continue;
     }
-    const std::string knot = std::same_as<T, float>
-                                 ? py_repr_f32(static_cast<float>(classes.knots[c]))
-                                 : py_repr(static_cast<double>(classes.knots[c]));
+    const std::string knot = py_repr_of<T>(classes.knots[c]);
     throw value_error("the knot " + knot + " repeats " + std::to_string(m) + " times at degree " +
                       std::to_string(degree) + ": a knot may repeat at most degree + 1 = " +
                       std::to_string(degree + 1) + " times.");
@@ -478,9 +476,7 @@ void check_no_class_exceeds_degree_plus_one(const KnotClasses<T>& classes, int d
 template <StorageFloat T>
 void check_periodic_structure(std::span<const T> knots, int degree, const KnotClasses<T>& classes,
                               std::pair<std::size_t, std::size_t> domain_classes, double tol) {
-  const auto spell = [](double x) {
-    return std::same_as<T, float> ? py_repr_f32(static_cast<float>(x)) : py_repr(x);
-  };
+  const auto spell = [](double x) { return py_repr_of<T>(static_cast<T>(x)); };
   std::size_t before = 0;
   for (std::size_t c = 0; c < domain_classes.first; ++c) {
     before += static_cast<std::size_t>(classes.multiplicities[c]);

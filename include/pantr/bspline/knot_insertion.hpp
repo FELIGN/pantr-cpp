@@ -85,7 +85,7 @@ template <StorageFloat T>
   for (const T v : new_knots) {
     if (!is_in_domain<T, T>(knots, degree, v, tol)) {
       bad += bad.empty() ? "" : " ";
-      bad += detail::repr_of<T>(v);
+      bad += py_repr_of<T>(v);
     }
   }
   if (!bad.empty()) {
