@@ -797,16 +797,21 @@ def _sleeping(scale: int) -> _Setup:
 def test_growth_returns_the_first_scale_long_enough() -> None:
     """Growth doubles from 1 and returns the call at the first scale whose try reaches the target.
 
-    Unloaded, the sleeps put scale 8 first at the target; a loaded machine's longer sleeps can stop
-    it earlier, so the test reads which scale that was from the log.
+    The floor and the target follow the stall measured on the control, as in a long case: a sleep
+    releases the GIL, so a floor held at ``_MIN_DURATION`` would let a stalled ticker fail it. A
+    scale's sleep lasts at least its nominal ``0.01 * scale`` s, so the first power of two whose
+    nominal sleep reaches the target bounds the scale returned; a loaded machine's longer sleeps can
+    stop it earlier, so the test reads which scale that was from the log.
     """
-    target = _TARGET_FACTOR * _MIN_DURATION  # no stall: the floor is ``_MIN_DURATION``
-    call, (duration, gap), tried = _grown("sleeping", _sleeping, 0.0)
+    stall = _control_stall()
+    target = _TARGET_FACTOR * _floor(stall)
+    bound = 2 ** math.ceil(math.log2(target / 0.01))
+    call, (duration, gap), tried = _grown("sleeping", _sleeping, stall)
     scales = [int(t.split(":")[0].removeprefix("scale ")) for t in tried]
     durations = [float(t.split(": ")[1].split(" s")[0]) for t in tried]
     assert scales == [2**k for k in range(len(scales))]
     assert all(d < target for d in durations[:-1])
-    assert call() == scales[-1] <= 8
+    assert call() == scales[-1] <= bound, f"control stall {stall:.4f} s, target {target:.4f} s"
     assert duration >= target
     assert gap < 0.5 * duration
 
@@ -940,6 +945,16 @@ def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil() -> None:
     """
     with _gil_stalls(0.013, 0.004):
         _check_case("sleeping", _sleeping)
+
+
+def test_growth_survives_a_stalled_ticker() -> None:
+    """The growth test holds where the ticker is stalled as the CI runners stall it.
+
+    With its floor held at ``_MIN_DURATION`` it failed so on the macOS wheel job: a sleeping call
+    judged at 20 ms against a stall of more than half of that.
+    """
+    with _gil_stalls(0.013, 0.004):
+        test_growth_returns_the_first_scale_long_enough()
 
 
 _SWITCH_INTERVAL = 0.02  # long beside a short call, so a release shows as a wait of about this
