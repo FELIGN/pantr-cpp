@@ -966,6 +966,12 @@ class Bspline:
         With no ``tol`` the operation is **lossless**: only knots the spline does not
         actually need are removed, to within round-off (for a later copy of a knot,
         round-off amplified by the reconstruction, at most the conservative tier).
+        For a rational B-spline that is the guarantee for its **homogeneous** form, the
+        weighted points and the weights ``[w x, w]`` the floor and the deviation are
+        taken on, and not for the projected curve: the weight column is graded against
+        the same absolute floor as the coordinate columns, so the projected curve can
+        move by more than round-off, by an amount that grows linearly with the
+        coordinate scale over the weight. For a projected bound, pass a ``tol``.
         Not every such knot is removed: the test can overstate how far a removal moves
         the curve, and a copy it overstates past the floor stays.
         Removing a knot at the cost of a geometric error is a trade only the caller can
@@ -987,10 +993,13 @@ class Bspline:
                 (projected coordinates, for a rational B-spline). ``None`` (default)
                 derives the round-off floor ``8 * (degree + 1) * eps * scale *
                 sqrt(n)``, with ``scale = max(control-net bounding-box diagonal, largest
-                ||P_i||)`` and ``n`` the number of control points the removal test spans
-                at once (one for a curve, the product of the other directions' basis
-                counts for a surface or a volume), so a knot is removed only when doing
-                so is exact to the arithmetic. That is the floor for the first copy of a
+                ||P_i||)`` taken on the control net the removal runs on (the homogeneous
+                one, for a rational B-spline, so the floor bounds its homogeneous form and
+                not the projected curve, which can move by more) and ``n`` the number of
+                control points the removal test spans at once (one for a curve, the
+                product of the other directions' basis counts for a surface or a
+                volume), so a knot is removed only when doing so is exact to the
+                arithmetic. That is the floor for the first copy of a
                 knot; each later copy removed in the same call amplifies the net's
                 rounding by a factor fixed by the knots, and its floor is the first
                 copy's times the ratio of that factor to the first copy's, never less

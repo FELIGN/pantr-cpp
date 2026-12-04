@@ -479,6 +479,12 @@ def _nurbs_curve(  # noqa: PLR0913
 class TestDefaultToleranceIsARoundOffFloor:
     """With no ``tol``, removal is lossless and its verdict is scale covariant.
 
+    Lossless to round-off in the homogeneous form, for a rational spline, and covariant
+    under a uniform scaling of the net (the weights included).  Scaling the coordinates of
+    a rational spline alone is not: the floor follows the coordinate scale while the weight
+    column is graded against the same absolute number, so the weight error the default
+    admits grows with it (issue #136).
+
     The old default was an absolute ``1e-10``, which is a geometric budget wearing no
     units: the same exactly-removable knot came out at geometry scale 1e-6, 1 and 1e3
     and was silently refused at 1e6 and 1e9.  The default is now
@@ -801,6 +807,50 @@ class TestRationalDeviationIsMeasuredInProjectedSpace:
         result = inserted.remove_knots(0.37)
 
         assert result.space.spaces[0].knots.size == before - 1
+
+    @pytest.mark.parametrize("scale", [1.0, 1.0e3])
+    def test_the_default_floor_bounds_the_homogeneous_move_and_not_the_projected_one(
+        self, scale: float
+    ) -> None:
+        """The default guarantee of a rational B-spline is its homogeneous form's (issue #136).
+
+        A degree-1 curve through ``[0, X/2, X]`` with unit weights, its middle weight off by
+        just under the floor taken on the homogeneous net: the default removes the knot, and
+        the homogeneous curve moves by at most that floor, as documented.  The projected
+        curve moves by about ``X d / 2`` for the weight error ``d``, which at ``X = 1000``
+        is far above round-off times the coordinate scale; the docstring says so and this
+        test does not pin that number.  With the weight error just above the floor the
+        copy stays at both scales, so the floor itself is unchanged.
+
+        Oracle: the exactly removable net ``[w x, w]`` with ``x = 0, X/2, X`` and ``w = 1``,
+        perturbed by a known weight error ``d``; the homogeneous move is at most ``d`` (the
+        mid-point of the two outer rows against the middle row), so within the floor.
+        """
+        from pantr._testing import roundoff_deviation_floor  # noqa: PLC0415
+
+        knots = np.array([0.0, 0.0, 0.5, 1.0, 1.0])
+        space = BsplineSpace([BsplineSpace1D(knots, 1)])
+        base = np.array([[0.0, 1.0], [scale / 2.0, 1.0], [scale, 1.0]])
+        floor_h = roundoff_deviation_floor(base, 1, 1)
+        t = np.linspace(0.0, 1.0, 1001)
+
+        for factor, removed in ((0.99, True), (1.01, False)):
+            cp = base.copy()
+            cp[1, 1] += factor * floor_h
+            spline = Bspline(space, cp, is_rational=True)
+
+            result = spline.remove_knots(0.5)
+
+            assert (result.space.spaces[0].knots.size < knots.size) is removed
+            if removed:
+                before = Bspline(space, cp)  # the homogeneous curve, evaluated as a plain one
+                after = Bspline(result.space, np.asarray(result.control_points))
+                move = float(
+                    np.linalg.norm(
+                        np.asarray(after.evaluate(t)) - np.asarray(before.evaluate(t)), axis=1
+                    ).max()
+                )
+                assert move <= floor_h
 
     def test_the_conversion_is_the_published_formula(self) -> None:
         """``TOL = d * w_min / (1 + |P|_max)``, checked against a direct computation."""

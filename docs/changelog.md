@@ -1971,6 +1971,17 @@
   both Lagrange builders with "Degree must at least 1". A negative degree is refused with "Degree
   must be non-negative", the message of the other change-of-basis builders.
 
+### Documentation
+- **The `Bspline.remove_knots` docstring states what `tol=None` guarantees for a rational
+  B-spline: round-off in the homogeneous form, not in the projected curve** (#136). The floor and
+  the deviation it is compared with are taken on the homogeneous control net, where the weight
+  column is graded against the same absolute floor as the coordinate columns, so the projected
+  curve can move by more than round-off, by an amount that grows linearly with the coordinate
+  scale over the weight (a degree-1 curve through `[0, X/2, X]` with unit weights and its middle
+  weight off by just under the floor is removed, and its projected curve moves by about
+  `X d / 2` for the weight error `d`). The floor itself is unchanged. Pass a `tol` for a bound
+  in projected units.
+
 ## 0.7.0 (2026-08-19)
 
 ### Added
