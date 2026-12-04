@@ -77,6 +77,11 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 > a test name containing one selects nothing; `ctest -R` is a case-sensitive regex (`-R thb` skips
 > the `THBSplineSpace:` tests). Check the reported test count, not just the exit status.
 
+> **The shared C++ test nets cannot exercise round-off.** `values()` in
+> `cpp/tests/bspline_test_support.hpp` returns multiples of 1/64, so with dyadic knots an
+> insertion or removal is exact and a test of a round-off floor passes before the fix as after
+> it. Scale the net (by 1/3, say) or use a non-dyadic knot, and see the test fail first.
+
 ## Local green is not CI green
 
 The local suite passing is necessary but not sufficient. Known traps:
@@ -238,6 +243,10 @@ own CI cannot see breakage there.
 - Parallel loops run on pantr's own thread pool (`include/pantr/parallel/`, `design/threading.md`):
   capacity from the affinity mask, lowered by `PANTR_NUM_THREADS`; per-thread setting
   (`pantr.set_num_threads`).
+- A 1D space's intervals, unique knots, extraction operators, open ends and Bezier-likeness read
+  its stored knots exactly (`stored_knots_class_tol` in `include/pantr/bspline/knots.hpp`), as
+  `evaluate` and `slice` do; the tolerance governs snapping, the domain test, the construction
+  refusals and `num_basis`. An unsnapped space can therefore have sub-tolerance intervals.
 
 ### Optional MPI layer (`pantr.mpi`)
 
