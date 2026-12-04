@@ -9,8 +9,11 @@
 /// Bézier operator times a change-of-basis matrix.
 ///
 /// Each operator comes as a raw entry point on a knot vector, a degree and an absolute tolerance
-/// (the knots are validated, the output shape is checked), and as one on a `BsplineSpace1D`, whose
-/// knots, degree and tolerance are already validated and whose knot classes are already known.
+/// (the knots are validated, the output shape is checked, and two knots within the tolerance are
+/// one knot), and as one on a `BsplineSpace1D`, whose knots and degree are already validated and
+/// whose knot classes are already known: the stored knots, read value by value as evaluation reads
+/// them (`stored_knots_class_tol`), so a space built without snapping has a piece per stored
+/// interval.
 #pragma once
 
 #include "pantr/basis/lagrange_variant.hpp"
@@ -49,7 +52,7 @@ namespace detail {
 /// Args:
 ///     knots (std::span<const T>): The knot vector.
 ///     degree (int): The degree.
-///     tol (double): Absolute parametric tolerance.
+///     tol (double): Absolute parametric tolerance the classes of `mults` were cut with.
 ///     mults (std::span<const std::int64_t>): Multiplicities of the in-domain knot classes, one
 ///         more than the intervals.
 ///     out (T*): `(mults.size() - 1) * (degree + 1)^2` values, written.
@@ -288,7 +291,7 @@ void bezier_extraction_operators(const BsplineSpace1D<T>& space, mdview<T, 3> ou
   pantr::detail::check_out<T, 3>(
       out,
       detail::extraction_extents(static_cast<std::size_t>(space.num_intervals()), space.degree()));
-  detail::bezier_extraction_core<T>(space.knots(), space.degree(), space.tolerance(),
+  detail::bezier_extraction_core<T>(space.knots(), space.degree(), stored_knots_class_tol,
                                     space.unique_knots_and_multiplicity(true).second,
                                     out.data_handle());
 }
@@ -399,7 +402,7 @@ void cardinal_extraction_operators(const BsplineSpace1D<T>& space, mdview<T, 3> 
   const auto matrix = change_basis::cached<T>(change_basis::Kind::cardinal_to_bernstein,
                                               space.degree(), basis::LagrangeVariant::equispaces);
   // The space's own classes, as the Bézier overload reads them, and its own cardinal flags.
-  detail::bezier_extraction_core<T>(space.knots(), space.degree(), space.tolerance(),
+  detail::bezier_extraction_core<T>(space.knots(), space.degree(), stored_knots_class_tol,
                                     space.unique_knots_and_multiplicity(true).second,
                                     out.data_handle());
   detail::right_multiply_in_place<T>(out, *matrix);

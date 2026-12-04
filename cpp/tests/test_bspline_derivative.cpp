@@ -395,6 +395,99 @@ TEST_CASE("derivative: refusals and their messages") {
   CHECK_NOTHROW(static_cast<void>(bs::derivative_keep_degree_nonrational<double>(l, 0)));
 }
 
+TEST_CASE("derivative: an unsnapped periodic seam pair within the tolerance is read at it") {
+  // A periodic space built without snapping whose seam is the pair {0, d}, d below the tolerance:
+  // stored, the pair is two knots; at the tolerance, as the refusals read the knots (#107), it is
+  // one knot twice. At degree 2 that is a C^0 seam, refused by name for every such d, never by
+  // the construction of the degree-1 result's space; at degrees 3 and 4 the seam is C^1 and the
+  // derivative is served (its values are checked in Python, `tests/test_bspline_derivative.py`:
+  // the file's `gamma_4` bound does not cover a hodograph across a sub-tolerance interval).
+  //
+  // The knot vector of period 1 over `domain`: the last `degree` domain knots less 1, the domain
+  // knots, then the first `degree + 1` plus 1.
+  const auto periodic_vector = [](const std::vector<double>& domain, int degree) {
+    // Sized once and written by index: GCC 14 at x86-64-v3 reads a push_back then insert as an
+    // overflow (-Wstringop-overflow), a false positive that -Werror turns into a build failure.
+    const auto p = static_cast<std::size_t>(degree);
+    const std::size_t n = domain.size();
+    std::vector<double> k(p + n + p + 1);
+    for (std::size_t i = 0; i < p; ++i) {
+      k[i] = domain[n - p + i] - 1.0;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      k[p + i] = domain[i];
+    }
+    for (std::size_t i = 0; i <= p; ++i) {
+      k[p + n + i] = domain[i] + 1.0;
+    }
+    return k;
+  };
+  for (const int degree : {2, 3, 4}) {
+    const std::vector<double> probe =
+        periodic_vector({0.0, 1e-16, 1.0 / 6, 2.0 / 6, 3.0 / 6, 4.0 / 6, 5.0 / 6}, degree);
+    const double tol = bs::BsplineSpace1D<double>(sp(probe), degree, true, false).tolerance();
+    for (const double fraction : {0.3, 0.9}) {
+      CAPTURE(degree);
+      CAPTURE(fraction);
+      const double d = fraction * tol;
+      const std::vector<double> k =
+          periodic_vector({0.0, d, 1.0 / 6, 2.0 / 6, 3.0 / 6, 4.0 / 6, 5.0 / 6}, degree);
+      const bs::BsplineSpace1D<double> space(sp(k), degree, true, false);
+      REQUIRE(space.tolerance() == tol);
+      REQUIRE(space.knots()[static_cast<std::size_t>(degree) + 1] == d);
+      const std::vector<double> cp =
+          bspline_test::values(static_cast<std::size_t>(space.num_basis()), 71U);
+      const bs::Bspline<double> b(
+          bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{space}), sp(cp), false);
+      if (degree == 2) {
+        CHECK_THROWS_WITH_AS(
+            static_cast<void>(bs::derivative_nonrational<double>(b, 0)),
+            "Cannot differentiate a periodic B-spline in direction 0 whose seam is not C^1 (seam "
+            "multiplicity 2 >= degree 2): its derivative is discontinuous at the seam and has no "
+            "periodic representation. Differentiate the open form instead: to_open_bspline, then "
+            "derivative.",
+            pantr::value_error);
+      } else {
+        const bs::Bspline<double> der = bs::derivative_nonrational<double>(b, 0);
+        CHECK(der.space().spaces()[0].periodic());
+        CHECK(der.degrees()[0] == static_cast<std::size_t>(degree - 1));
+      }
+    }
+  }
+}
+
+TEST_CASE("common refinement: an unsnapped pair within the tolerance meets a single knot") {
+  // `a` holds the pair {0.5, 0.5 + d}, d below the tolerance, stored without snapping; `b` the
+  // single knot 0.5. The refinement compares the two knot vectors at the tolerance, where the pair
+  // is 0.5 twice, so `b` receives a second 0.5 and both end with as many control points, each
+  // representing its spline unchanged.
+  const int p = 2;
+  const std::vector<double> kb = {0, 0, 0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1, 1, 1};
+  const double tol = bs::BsplineSpace1D<double>(sp(kb), p, false, false).tolerance();
+  const double d = 0.5 * tol;
+  std::vector<double> ka = kb;
+  ka.insert(ka.begin() + 7, 0.5 + d);
+  const bs::BsplineSpace1D<double> sa(sp(ka), p, false, false);
+  const bs::BsplineSpace1D<double> sb(sp(kb), p, false, false);
+  REQUIRE(sa.tolerance() == tol);
+  REQUIRE(sa.knots()[7] == 0.5 + d);
+  const std::vector<double> ca =
+      bspline_test::values(static_cast<std::size_t>(sa.num_basis()), 81U);
+  const std::vector<double> cb =
+      bspline_test::values(static_cast<std::size_t>(sb.num_basis()), 82U);
+  const bs::Bspline<double> a(bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{sa}),
+                              sp(ca), false);
+  const bs::Bspline<double> b(bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{sb}),
+                              sp(cb), false);
+  const auto [ra, rb] = bs::refine_to_common_space_1d<double>(a, b, 0);
+  CHECK(ra.space().spaces()[0].num_basis() == 11);
+  CHECK(rb.space().spaces()[0].num_basis() == 11);
+  const std::vector<double> rkb = knots_of<double>(rb, 0);
+  CHECK(std::count(rkb.begin(), rkb.end(), 0.5) == 2);
+  CHECK(exact_difference<double>(ra, a) <= tier_tolerance(a));
+  CHECK(exact_difference<double>(rb, b) <= tier_tolerance(b));
+}
+
 TEST_CASE("common refinement: the knots one lacks and the other has") {
   // Specification of the walk: for each unique knot of the other, the multiplicities it exceeds
   // by, and nothing for a knot within the tolerance.

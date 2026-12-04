@@ -11,6 +11,7 @@
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"
+#include "pantr/bspline/detail/oslo.hpp"
 #include "pantr/bspline/detail/refine_common.hpp"
 #include "pantr/bspline/knots.hpp"
 #include "pantr/bspline/space.hpp"
@@ -66,10 +67,29 @@ namespace pantr::bspline {
 /// graded against this floor times `kappa_t / kappa_0`, which is 1 for the first copy. That assumes
 /// the net carries a rounding of about `floor / kappa_0` per point, which is admitted and not
 /// derived: it is the level the first-copy floor already implies. Where the net carries more, an
-/// exactly removable copy can still stay although its ratio is under the cap, as a single copy can
-/// under the first-copy floor; observed for knots close to a clamped end, where `kappa_0` itself is
-/// large (at degree 5 with interior knots `1/4` and `3/4`, about `3.9e5` for a single copy `1/1024`
-/// from the end, against about 85 for one at `1/16`).
+/// exactly removable later copy can still stay although its ratio is under the cap.
+///
+/// **The first copy near a clamped end.** `kappa_0` itself grows towards a clamped end (at degree
+/// 5 with interior knots `1/4` and `3/4`, about `3.9e5` for a single copy `1/1024` from the end,
+/// against about 85 at `1/16`), so there the first copy's deviation exceeds this floor although
+/// the removal moves the spline far less. The floor was derived as the rounding level of the
+/// deviation, not of that move; since the curve moves by at most the deviation up to rounding, a
+/// deviation within the floor already implied a move within it, and `detail::removal_change_bound`
+/// tests that move directly. Inserting the knot back into the result
+/// reproduces, in real arithmetic, every control row from its own step of the two one-sided
+/// reconstructions, except the row where they meet: that row moves by the deviation itself (A5.8's
+/// even case) or by the deviation times one of the step's blending weights, which lie in `(0, 1)`
+/// (the odd case), and the spline moves by no more than its control net. Near the start of a
+/// clamped domain that weight is the small `alpha` whose `1 / alpha` amplified the rounding, which
+/// is where the deviation overstates the move; near its end A5.8 keeps the amplified one of its two
+/// estimates, the weight is close to 1, and the net does move by about the deviation, so the copy
+/// still stays where that exceeds the floor. So the first copy is removed when its deviation, or
+/// else its change bound, is within this floor: the bound is at most the deviation up to rounding
+/// (and up to the difference between the requested and the stored knot value), so the deviation is
+/// the cheap test made first, and the bound decides only what it would refuse. The bound is not
+/// sharp where the moved basis function peaks below 1: in the even case it equals the deviation,
+/// and a copy whose bound exceeds the floor stays though the spline moves by somewhat less. Later
+/// copies keep the grading below.
 ///
 /// The ratio is clamped (`detail::removal_floor_growth`) to at least 1, so no copy is graded below
 /// the first and a single removal is graded exactly as before; and to at most
@@ -190,10 +210,10 @@ template <StorageFloat T>
 /// reconstruction is round-off: the net's own, sent through the reconstruction, and the
 /// reconstruction's. A budget at that level therefore aims at "remove what is genuinely redundant
 /// and nothing else", which for the first copy is the one default that needs no constant beyond the
-/// admitted `removal_floor_safety`. It falls short of the first half where the net carries more
-/// rounding than the floor assumes, close to a clamped end (see `removal_floor_safety`), and keeps
-/// the copy there. Anything looser is a statement about how much geometry the
-/// caller is willing to lose, which only the caller can make.
+/// admitted `removal_floor_safety`. Close to the start of a clamped domain the first copy's
+/// deviation overstates how far the removal moves the spline, and a copy it would refuse is graded
+/// on a bound of that move instead (see `removal_floor_safety`). Anything looser is a statement
+/// about how much geometry the caller is willing to lose, which only the caller can make.
 ///
 /// **Why `sqrt(num_stacked)`.** For a curve the kernel compares one control point against one
 /// control point. For a surface or a volume it does not: the flattening collapses every *other*
@@ -261,7 +281,8 @@ enum class RemovalBudget : std::uint8_t {
   /// Every copy against the budget as given: an explicit tolerance, or an infinite budget.
   fixed,
   /// Copy `t` against the budget times `detail::removal_floor_growth`: the budget is the
-  /// first-copy round-off floor of `roundoff_deviation_floor`.
+  /// first-copy round-off floor of `roundoff_deviation_floor`. A first copy whose deviation
+  /// exceeds it is removed when `detail::removal_change_bound` is within it.
   roundoff_floor,
 };
 
@@ -602,6 +623,55 @@ template <StorageFloat T>
   return growth;
 }
 
+/// Get a bound on how far a removal moves the spline: its largest control-point change.
+///
+/// `max_k ||P_k - P'_k||`, `P` the control points before the removal and `P'` those of `coarse`
+/// re-expressed in the space before it, by inserting the removed knots back (the Oslo refinement
+/// of `insert_knots_core`); each distance is the Euclidean one over a row, as the kernel's. The
+/// removal moves the spline by `sum_k N_k (P_k - P'_k)`, and the basis is non-negative and sums
+/// to one, so at every parameter the move is at most this maximum: a bound on the change of the
+/// spline (of its homogeneous form, for a rational one) over the whole domain, exact in real
+/// arithmetic. Computed in `double` from `P'`, which carries the rounding of one refinement of
+/// the result, as stored, in the storage type.
+///
+/// Args:
+///     degree (int): Polynomial degree.
+///     knots (std::span<const T>): The knot vector before the removal.
+///     ctrl (mdview<const T, 2>): The control points before the removal, extents `(n + 1, rank)`.
+///     coarse (const RemovalResult<T>&): The removal's result, whose knots are `knots` less the
+///         removed copies.
+///
+/// Returns:
+///     double: The bound; NaN when a coordinate is NaN.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed). For general use, call
+///     `remove_knot_1d`.
+template <StorageFloat T>
+[[nodiscard]] double removal_change_bound(int degree, std::span<const T> knots,
+                                          mdview<const T, 2> ctrl, const RemovalResult<T>& coarse) {
+  const NdArray<T> back = insert_knots_core<T>(degree, std::span<const T>(coarse.knots),
+                                               coarse.ctrl.template view<2>(), knots);
+  const std::size_t rows = ctrl.extent(0);
+  const std::size_t rank = ctrl.extent(1);
+  double worst = 0.0;
+  for (std::size_t k = 0; k < rows; ++k) {
+    double sq = 0.0;
+    for (std::size_t d = 0; d < rank; ++d) {
+      const double diff = static_cast<double>(ctrl.data_handle()[k * rank + d]) -
+                          static_cast<double>(back.data()[k * rank + d]);
+      const double square = diff * diff;  // its own statement: no contraction
+      sq += square;
+    }
+    const double dist = std::sqrt(sq);
+    if (std::isnan(dist)) {
+      return dist;
+    }
+    worst = (std::max)(worst, dist);
+  }
+  return worst;
+}
+
 /// Remove a single knot value up to `num` times from a 1D B-spline.
 ///
 /// Implements Algorithm A5.8 from *The NURBS Book* (Piegl and Tiller, 1997). Each removal is
@@ -622,7 +692,8 @@ template <StorageFloat T>
 ///     num (int): The most removals to attempt. **Load-bearing for memory safety**: see the note.
 ///     tol (double): The largest Euclidean distance between the two intermediate control-point
 ///         approximations that still accepts a removal; under `RemovalBudget::roundoff_floor`, the
-///         first-copy floor, which pass `t` multiplies by `removal_floor_growth`.
+///         first-copy floor, which pass `t` multiplies by `removal_floor_growth`, and which the
+///         first pass also accepts on `removal_change_bound` (see `removal_floor_safety`).
 ///     budget (RemovalBudget): How `tol` is applied to each pass. Defaults to
 ///         `RemovalBudget::fixed`, every pass against `tol` as given.
 ///
@@ -679,6 +750,42 @@ template <StorageFloat T>
   };
 
   const Index fout = (2 * r - s - degree) / 2;  // first output row that changes (non-negative)
+
+  // The result of `count` accepted passes, from the working rows `rows` they were written back
+  // into: the knots after the removed copies, and the control rows after the removed ones, shift
+  // down to close the gaps.
+  const auto compacted = [&wk, &at, r, m, n, fout, rank](std::vector<T> rows, int count) {
+    std::vector<T> new_knots = wk;
+    for (Index k = r + 1; k <= m; ++k) {
+      new_knots[static_cast<std::size_t>(k - count)] = new_knots[static_cast<std::size_t>(k)];
+    }
+    new_knots.resize(new_knots.size() - static_cast<std::size_t>(count));
+
+    // The gap boundaries after the alternating shift:
+    Index j_out = fout;
+    Index i_out = j_out;
+    for (Index k = 1; k < count; ++k) {
+      if (k % 2 == 1) {
+        ++i_out;
+      } else {
+        --j_out;
+      }
+    }
+    Index dest = j_out;
+    for (Index k = i_out + 1; k <= n; ++k) {
+      for (std::size_t d = 0; d < rank; ++d) {
+        at(rows, dest, d) = at(rows, k, d);
+      }
+      ++dest;
+    }
+
+    const std::size_t new_rows = static_cast<std::size_t>(n + 1 - count);
+    NdArray<T> new_ctrl({new_rows, rank}, for_overwrite);
+    std::copy(rows.begin(), rows.begin() + static_cast<std::ptrdiff_t>(new_rows * rank),
+              new_ctrl.data());
+    return RemovalResult<T>{std::move(new_knots), std::move(new_ctrl), count};
+  };
+
   Index first = r - degree;
   Index last = r - s;
 
@@ -757,22 +864,48 @@ template <StorageFloat T>
       accepted = dist <= tol_t;
     }
 
+    // Write pass `t`'s reconstruction from `temp` into the control rows it replaces.
+    const auto write_back = [&temp, &at, rank, first, last, t, off](std::vector<T>& rows) {
+      Index lo = first;
+      Index hi = last;
+      while (hi - lo > t) {
+        for (std::size_t d = 0; d < rank; ++d) {
+          at(rows, lo, d) = at(temp, lo - off, d);
+          at(rows, hi, d) = at(temp, hi - off, d);
+        }
+        ++lo;
+        --hi;
+      }
+    };
+
+    // The first copy under the round-off floor: the deviation can overstate how far the removal
+    // moves the spline (near the start of a clamped domain), so a deviation above the floor is
+    // settled by the change bound instead (rationale in `removal_floor_safety`). Only the first
+    // copy: later copies keep the grading by `removal_floor_growth` (the factor `kappa_t /
+    // kappa_0`), and the bound there would change what a test pins, that a copy whose norm ratio is
+    // below 1 is graded at the first-copy floor (the default equal to the explicit floor).
+    //
+    // `P'` is computed by one insertion, each row of it one convex combination of two rows `Q_i` of
+    // the coarse net with weights from one ratio, so its rounding is at most `4 u max ||Q_k||`,
+    // `u = eps / 2`, that is `2 eps max ||Q_k||`; `get_strict` (4 eps: one convex combination, then
+    // a subtract) times the coarse net's scale covers it and is added to the bound. The insertion
+    // contracts multiply-adds where the deviation path does not, so at the margin the verdict can
+    // differ between instruction-set rungs in the last bits; it moves no verdict soundly accepted.
+    if (!accepted && t == 0 && budget == RemovalBudget::roundoff_floor) {
+      std::vector<T> rows = wc;
+      write_back(rows);
+      const RemovalResult<T> coarse = compacted(std::move(rows), 1);
+      const double insertion_rounding =
+          static_cast<double>(tolerance::get_strict<T>()) *
+          control_point_scale<T>(std::span<const T>(coarse.ctrl.data(), coarse.ctrl.size()), rank);
+      accepted = removal_change_bound<T>(degree, knots, ctrl, coarse) + insertion_rounding <= tol;
+    }
+
     if (!accepted) {
       break;
     }
 
-    // Accept the removal: write temp back into the working control points.
-    i = first;
-    j = last;
-    while (j - i > t) {
-      for (std::size_t d = 0; d < rank; ++d) {
-        at(wc, i, d) = at(temp, i - off, d);
-        at(wc, j, d) = at(temp, j - off, d);
-      }
-      ++i;
-      --j;
-    }
-
+    write_back(wc);
     --first;
     ++last;
     ++removals;
@@ -784,36 +917,7 @@ template <StorageFloat T>
               same.data());
     return RemovalResult<T>{std::vector<T>(knots.begin(), knots.end()), std::move(same), 0};
   }
-
-  // Compact the knot vector: shift the entries after the removed knots.
-  for (Index k = r + 1; k <= m; ++k) {
-    wk[static_cast<std::size_t>(k - removals)] = wk[static_cast<std::size_t>(k)];
-  }
-  wk.resize(knots.size() - static_cast<std::size_t>(removals));
-
-  // Compact the control points: shift the entries to fill the removed rows. The gap boundaries
-  // after the alternating shift:
-  Index j_out = fout;
-  Index i_out = j_out;
-  for (Index k = 1; k < removals; ++k) {
-    if (k % 2 == 1) {
-      ++i_out;
-    } else {
-      --j_out;
-    }
-  }
-  Index dest = j_out;
-  for (Index k = i_out + 1; k <= n; ++k) {
-    for (std::size_t d = 0; d < rank; ++d) {
-      at(wc, dest, d) = at(wc, k, d);
-    }
-    ++dest;
-  }
-
-  const std::size_t new_rows = ctrl.extent(0) - static_cast<std::size_t>(removals);
-  NdArray<T> new_ctrl({new_rows, ctrl.extent(1)}, for_overwrite);
-  std::copy(wc.begin(), wc.begin() + static_cast<std::ptrdiff_t>(new_rows * rank), new_ctrl.data());
-  return RemovalResult<T>{std::move(wk), std::move(new_ctrl), removals};
+  return compacted(std::move(wc), removals);
 }
 
 }  // namespace detail
@@ -920,7 +1024,8 @@ template <StorageFloat T>
 ///         value uses the round-off floor of `roundoff_deviation_floor`, grown for each later copy
 ///         of a knot as `removal_floor_safety` describes: a copy is removed only when its deviation
 ///         is within that floor (round-off for the first copy, at most the conservative tier for a
-///         later one), and a copy the spline does not need may stay close to a clamped end.
+///         later one), or, for the first copy, when the bound `detail::removal_change_bound` puts
+///         on its change of the spline is within the first-copy floor.
 ///
 /// Returns:
 ///     Bspline<T>: The B-spline with the reduced knot vectors.

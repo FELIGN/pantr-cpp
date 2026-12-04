@@ -100,7 +100,9 @@ void check_derivative_request(const Bspline<T>& b, long long direction, const ch
 /// `C^0` seam) would become discontinuous, so it is refused here, by name, before the result's
 /// space is built and refuses it with a message about a space the caller never made. At `p = 1` the
 /// derivative has degree 0, which does not limit a seam. A non-periodic direction is not concerned.
-/// Either seam class counts, as the space's own check reads both.
+/// Either seam class counts, as the space's own check reads both. The seam is read at the space's
+/// tolerance, as the refusals at its construction are, so a seam pair stored apart within the
+/// tolerance (a space built without snapping) is one knot repeated here too.
 ///
 /// Args:
 ///     space (const BsplineSpace1D<T>&): The space of the direction differentiated.
@@ -116,7 +118,8 @@ void check_periodic_derivative_seam(const BsplineSpace1D<T>& space, std::size_t 
   if (!space.periodic() || p < 2) {
     return;
   }
-  const std::span<const std::int64_t> mults = space.unique_knots_and_multiplicity(true).second;
+  const std::vector<std::int64_t> mults =
+      unique_knots_and_multiplicity<T>(space.knots(), p, space.tolerance(), true).multiplicities;
   const std::int64_t m = (std::max)(mults.front(), mults.back());
   if (m < p) {
     return;
@@ -369,7 +372,9 @@ template <StorageFloat T>
 /// Refine two B-splines to share a knot vector in one direction.
 ///
 /// Computes the knots missing from each in `direction` (up to the larger of the two directions'
-/// tolerances) and inserts them, so both have the same knots there.
+/// tolerances) and inserts them, so both have the same knots there. Each knot vector is grouped
+/// into classes at its own space's tolerance, as its construction checks it, so a pair stored apart
+/// within it (a space built without snapping) counts as one knot twice against the other's.
 ///
 /// Args:
 ///     a (const Bspline<T>&): The first B-spline.
@@ -399,8 +404,14 @@ template <StorageFloat T>
   const BsplineSpace1D<T> space_b = b.space().spaces()[direction];
   const double tol = (std::max)(space_a.tolerance(), space_b.tolerance());
 
-  const auto [unique_a, mults_a] = space_a.unique_knots_and_multiplicity(true);
-  const auto [unique_b, mults_b] = space_b.unique_knots_and_multiplicity(true);
+  const KnotClasses<T> classes_a = unique_knots_and_multiplicity<T>(
+      space_a.knots(), space_a.degree(), space_a.tolerance(), true);
+  const KnotClasses<T> classes_b = unique_knots_and_multiplicity<T>(
+      space_b.knots(), space_b.degree(), space_b.tolerance(), true);
+  const std::span<const T> unique_a(classes_a.knots);
+  const std::span<const std::int64_t> mults_a(classes_a.multiplicities);
+  const std::span<const T> unique_b(classes_b.knots);
+  const std::span<const std::int64_t> mults_b(classes_b.multiplicities);
 
   // Knots to insert into `a` (present in `b` but missing or of lower multiplicity in `a`), and into
   // `b`, the other way.

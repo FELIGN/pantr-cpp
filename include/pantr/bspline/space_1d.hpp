@@ -38,12 +38,13 @@ namespace detail {
 ///     periodic (bool): Periodicity.
 ///     tol (double): Absolute parametric tolerance (`knot_tolerance` of the knots as given).
 ///     num_basis (long long): Number of basis functions.
-///     classes (KnotClasses<T>): Every knot class.
+///     classes (KnotClasses<T>): Every class of the stored knots, read as stored: each class is
+///         one value (`stored_knots_class_tol`).
 ///     lo_class (std::size_t): The class holding the first domain knot.
 ///     hi_class (std::size_t): The class holding the last domain knot.
 ///     first_basis (std::vector<std::int64_t>): First supported function of each interval.
-///     left_open (bool): The first `degree + 1` knots are one knot (never for a periodic space).
-///     right_open (bool): The last `degree + 1` knots are one knot (never for a periodic space).
+///     left_open (bool): The first `degree + 1` knots are equal (never for a periodic space).
+///     right_open (bool): The last `degree + 1` knots are equal (never for a periodic space).
 ///     bezier_like (bool): Non-periodic, open at both ends and `num_basis == degree + 1`.
 template <StorageFloat T>
 struct BsplineSpace1DRep {
@@ -163,10 +164,12 @@ struct [[nodiscard]] BasisDerivatives {
 /// `degree + 1` times, so every basis function is non-zero somewhere.
 ///
 /// The tolerance (`tolerance()`) is an absolute parametric length, `8 eps * max(span, |knots[0]|,
-/// |knots[-1]|)` of the knots as given: two knots closer than it are one knot, a point within it
-/// of an end is in the domain, two intervals differing by less are the same length. A window from
-/// `BsplineSpace1D::restrict` carries its parent's tolerance instead, and a space from
-/// `from_state` the stored one.
+/// |knots[-1]|)` of the knots as given: snapping merges two knots closer than it, a point within
+/// it of an end is in the domain, two intervals differing by less are the same length. A window
+/// from `BsplineSpace1D::restrict` carries its parent's tolerance instead, and a space from
+/// `from_state` the stored one. The intervals, the open ends and everything evaluated on the
+/// space read the stored knots value by value (`stored_knots_class_tol`): in a space built without
+/// snapping, knots closer than the tolerance stay two knots, with an interval between them.
 ///
 /// Attributes:
 ///     rep_ (std::shared_ptr<const detail::BsplineSpace1DRep<T>>): The shared representation.
@@ -242,12 +245,13 @@ class BsplineSpace1D {
   [[nodiscard]] double tolerance() const noexcept { return rep_->tol; }
   /// The number of basis functions.
   [[nodiscard]] long long num_basis() const noexcept { return rep_->num_basis; }
-  /// The number of in-domain intervals, at least 1.
+  /// The number of in-domain intervals, one per pair of consecutive distinct stored knots of the
+  /// domain, at least 1.
   [[nodiscard]] long long num_intervals() const noexcept {
     return static_cast<long long>(rep_->hi_class - rep_->lo_class);
   }
-  /// The distinct knots (each class's first) and their multiplicities, all of them or only the
-  /// classes from the first domain knot's to the last's (whole classes).
+  /// The distinct stored knots and how many times each is stored, all of them or only those from
+  /// the first domain knot to the last.
   ///
   /// Returns:
   ///     std::pair<std::span<const T>, std::span<const std::int64_t>>: Views into the space.
@@ -266,9 +270,9 @@ class BsplineSpace1D {
     const auto d = static_cast<std::size_t>(rep_->degree);
     return {rep_->knots[d], rep_->knots[rep_->knots.size() - d - 1]};
   }
-  /// Whether the first `degree + 1` knots are one knot (false for a periodic space).
+  /// Whether the first `degree + 1` knots are equal (false for a periodic space).
   [[nodiscard]] bool has_left_end_open() const noexcept { return rep_->left_open; }
-  /// Whether the last `degree + 1` knots are one knot (false for a periodic space).
+  /// Whether the last `degree + 1` knots are equal (false for a periodic space).
   [[nodiscard]] bool has_right_end_open() const noexcept { return rep_->right_open; }
   /// Whether both ends are open.
   [[nodiscard]] bool has_open_knots() const noexcept { return rep_->left_open && rep_->right_open; }
@@ -305,7 +309,7 @@ class BsplineSpace1D {
       throw value_error("Output array has shape " + py_repr(std::span<const std::size_t>(got)) +
                         ", but expected shape " + py_repr(std::span<const std::size_t>(want)));
     }
-    bspline::cardinal_intervals<T>(knots(), degree(), tolerance(), out);
+    bspline::cardinal_intervals<T>(knots(), degree(), stored_knots_class_tol, tolerance(), out);
   }
 
   /// Whether `pt` lies in the domain up to the tolerance.
@@ -619,17 +623,23 @@ class BsplineSpace1D {
       check_snapping_kept_an_interval<T>(raw, rep->knots, rep->tol);
     }
     const std::span<const T> k(rep->knots);
-    rep->classes = std::move(cls.classes);
-    rep->lo_class = cls.lo_class;
-    rep->hi_class = cls.hi_class;
-    check_space_has_an_interval<T>(k, degree, static_cast<long long>(rep->hi_class - rep->lo_class),
+    // The refusals read the knots by tolerance class, as snapping does, so a vector is refused or
+    // accepted alike snapped or not.
+    check_space_has_an_interval<T>(k, degree, static_cast<long long>(cls.hi_class - cls.lo_class),
                                    rep->tol);
-    check_no_class_exceeds_degree_plus_one<T>(rep->classes, degree);
+    check_no_class_exceeds_degree_plus_one<T>(cls.classes, degree);
     if (periodic) {
-      detail::check_periodic_seam<T>(rep->classes, {rep->lo_class, rep->hi_class}, degree);
-      check_periodic_structure<T>(k, degree, rep->classes, {rep->lo_class, rep->hi_class},
-                                  rep->tol);
+      detail::check_periodic_seam<T>(cls.classes, {cls.lo_class, cls.hi_class}, degree);
+      check_periodic_structure<T>(k, degree, cls.classes, {cls.lo_class, cls.hi_class}, rep->tol);
     }
+    // The space's own classes read the stored knots value by value, as evaluation does. A class
+    // of the stored knots lies inside one tolerance class, so the in-domain intervals are at least
+    // the tolerance classes' (`check_space_has_an_interval`), and no class holds more than
+    // `degree + 1` knots.
+    KnotClassification<T> stored = classify_knots<T>(k, degree, stored_knots_class_tol);
+    rep->classes = std::move(stored.classes);
+    rep->lo_class = stored.lo_class;
+    rep->hi_class = stored.hi_class;
     rep->num_basis = bspline::num_basis<T>(k, degree, periodic, rep->tol);
     // The functions non-zero on the span starting at knot index p are p - degree .. p, p the last
     // position of the span's starting knot; the classes whose last position lies in
@@ -643,9 +653,11 @@ class BsplineSpace1D {
     }
     const auto d = static_cast<std::size_t>(degree);
     if (!periodic) {
-      rep->left_open = std::abs(static_cast<double>(k[0]) - static_cast<double>(k[d])) <= rep->tol;
-      rep->right_open = std::abs(static_cast<double>(k[k.size() - d - 1]) -
-                                 static_cast<double>(k.back())) <= rep->tol;
+      // As stored: an end within the tolerance of one knot without being one is a cluster the
+      // basis reads knot by knot, not a Bézier end (a non-decreasing run is equal at its ends only
+      // if it is equal throughout).
+      rep->left_open = k[0] == k[d];
+      rep->right_open = k[k.size() - d - 1] == k.back();
     }
     rep->bezier_like = !periodic && rep->left_open && rep->right_open &&
                        rep->num_basis == static_cast<long long>(degree) + 1;

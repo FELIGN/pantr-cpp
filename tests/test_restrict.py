@@ -548,8 +548,9 @@ class TestPiecesKeepTheParentTolerance:
 
     They used to be built with a tolerance derived from their own knots. With the far knot
     ``1e6`` setting the parent's, the window ``[0, 2]`` derived a smaller one, and ``1`` and
-    ``1 + 1e-12``, one knot of the unsnapped parent, became two knots of the result, as
-    ``BsplineSpace1D.restrict`` no longer does.
+    ``1 + 1e-12``, within the parent's tolerance, became two knots of the result for that reason.
+    The spaces now read their knots as stored, so the pair is two knots of parent and result alike
+    and the window ``[0, 2]`` has three intervals, as the parent has over it.
     """
 
     _KNOTS = (0, 0, 0, 1, 1 + 1e-12, 2, 3, 4, 1e6, 1e6, 1e6)
@@ -557,16 +558,16 @@ class TestPiecesKeepTheParentTolerance:
     _TOL = 1.7763568394002505e-09
 
     def test_reproduction(self) -> None:
-        """The issue's reproduction: 2 intervals and the parent's tolerance, exactly."""
+        """The issue's reproduction: the parent's intervals over the range and its tolerance."""
         spl = _make_squares(self._KNOTS, 2, np.float64, False)
         sp = spl.space.spaces[0]
         assert sp.tolerance == self._TOL
         assert sp.restrict(0, 2)[0].num_intervals == 2
         r = spl.restrict((0.0, 2.0)).space.spaces[0]
-        assert (r.num_intervals, r.tolerance) == (2, self._TOL)
+        assert (r.num_intervals, r.tolerance) == (3, self._TOL)
         left, right = spl.split(0, 2.0)
         lsp = left.space.spaces[0]
-        assert (lsp.num_intervals, lsp.tolerance) == (2, self._TOL)
+        assert (lsp.num_intervals, lsp.tolerance) == (3, self._TOL)
         assert right.space.spaces[0].tolerance == self._TOL
 
     def test_a_direction_not_cut_keeps_its_space(self) -> None:

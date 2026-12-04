@@ -1501,6 +1501,35 @@
   the number of copies after the domain start, and the control points rolled with them. A space
   whose domain starts on the last copy, as the periodic knot vectors the library builds do, is
   reversed as before.
+- **A space built with `snap_knots=False` (or restored from a pickle) reads its stored knots value
+  by value everywhere: its intervals, its Bézier pieces and its Bézier-like test follow
+  `evaluate` and `slice`** (#107). Knots closer than the space's tolerance stay apart in such a
+  space, and `evaluate` and `slice` read them as stored (#29, #34, #58): across a cluster the
+  function moves from one control point to the next. Extraction read them by tolerance class
+  instead, as one knot, so a piece of `to_beziers` (and the Bézier, Lagrange and cardinal
+  extraction operators) evaluated inside or at the start of the cluster was off by order 1 from
+  `evaluate` (`[-1, 0, 1e-15, 1, 2]` at degree 1, control points `[3, 1, 5]`: the piece gave 1 at
+  `u = 0` where the curve is 3), with no exception. The interval queries now count one interval per
+  pair of consecutive distinct stored knots, sub-tolerance ones included: `num_intervals`,
+  `get_unique_knots_and_multiplicity` (whose knots are the distinct stored values and whose
+  multiplicities count equal knots), `first_basis_per_interval`, `get_cardinal_intervals`, the
+  extraction operators and `to_beziers` (that vector has two intervals now, `[0, 1e-15]` and
+  `[1e-15, 1]`). An end is open, and a space Bézier-like, only where its `degree + 1` end knots
+  are equal as stored: a space whose first `degree + 1` knots are within the tolerance without
+  being equal (`[0, 0, 1.7e-15, 1, 1, 1]` at degree 2) is no longer Bézier-like, so `evaluate` and
+  `tabulate_basis` take the Cox-de Boor recurrence on its stored knots, as `slice` does, where
+  they took the Bernstein form on the domain and differed from `slice` by more than
+  `8 (p + 1) u max|P|`; `has_left_end_open`, `has_right_end_open` and
+  `has_open_knots` say false there. The tolerance still decides everything else: snapping, the
+  domain test, the refusals at construction (a domain whose in-domain knots are all within the
+  tolerance has no interval; a knot class of more than `degree + 1` knots) and the equal-length
+  test of the cardinal flags. A snapped space stores one value per class, so both readings
+  coincide and its results do not change. Where an unsnapped space's first or last `degree + 1`
+  knots are within the tolerance but unequal, that end now reads as not open: `to_open_bspline()`
+  converts the curve instead of refusing it as already open, and `multiply`, `create_ruled` and
+  `make_compat` give different results there (`multiply` by a curve on the same space comes closer
+  to the pointwise product, by other partners it varies, and either reading can exceed
+  `8 (p + 1) u max|P|` on such clusters).
 - **`insert_knots` at a periodic seam is served while the seam stays within the degree** (issue
   #106). A periodic direction whose seam repeats `m <= degree - 1` times takes one more copy, a
   value at either end of the domain being one copy of the seam, and the result is the same
@@ -1578,10 +1607,26 @@
   removal, and every removal under an explicit `tol`, is graded as before. The C++
   `pantr::bspline::remove_knot_1d` and `detail::remove_knot_kernel` take a defaulted
   `RemovalBudget` (`fixed`, the previous behavior, or `roundoff_floor`), and `cad::join`'s removal
-  of the junction knots uses the grown floor too. Copies of a knot close to a clamped end, the
-  first one included, can still stay although the spline does not need them, as a single copy
-  always could: the first copy's own amplification is large there, and the first-copy floor is
-  unchanged.
+  of the junction knots uses the grown floor too. A first copy is also graded on how far its
+  removal moves the spline (next entry).
+- **`Bspline.remove_knots` with `tol=None` removes a first copy of a knot whose removal moves the
+  spline by no more than the round-off floor, close to the start of a clamped domain too** (issue
+  #61). The deviation
+  Algorithm A5.8 measures is the net's rounding sent through a map whose norm grows towards a
+  clamped end, so there it exceeded the floor although the removal moved the curve far less: one
+  copy of `1/64` inserted into a degree-4 curve with interior knots `1/4` and `3/4` stayed in most
+  seeds. A first copy whose deviation exceeds the floor is now removed when the largest change of
+  a control point, the knot inserted back into the result, is within the floor, up to the
+  rounding of one re-insertion; the spline moves by no more than that, its basis being
+  non-negative and summing to one. For a rational B-spline the bound and the floor bound the move
+  of the homogeneous form only, not of the projected curve. The floor's magnitude,
+  later copies, every removal under an explicit `tol` and the forced removal of
+  `reduce_degree` are graded as before, and `cad::join`'s removal of the junction knots gains the
+  same rule. A copy whose control net moves by more than the floor still stays, also where the
+  spline itself moves by somewhat less (one copy of `1/1024` at degree 3, in some seeds). Close to
+  the end of a clamped domain A5.8 keeps the amplified one of its two estimates of the control
+  point where its reconstructions meet, so the net moves by about the deviation there and such a
+  copy stays where that exceeds the floor, as before.
 - **A periodic B-spline whose knot vector starts its domain at the first copy of a repeated seam
   knot can be opened, restricted and split**, and refined, degree-elevated and differentiated with
   `keep_degree=True`, which open it first. The conversion to open form counted the copies of a
