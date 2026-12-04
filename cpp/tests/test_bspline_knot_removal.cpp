@@ -402,9 +402,8 @@ TEST_CASE("knot removal: the default removes a single copy a sixty-fourth from a
   // third of them is not dyadic, so the insertion leaves the rounding the issue is about. Scaling
   // a whole row, the weight included, leaves a rational curve's points where they were.
   //
-  // Only the start of the domain: at 63/64 A5.8 keeps the amplified one of its two estimates of
-  // the meeting control point, and the removal moves the curve by more than the floor in some
-  // seeds, so the copy rightly stays there.
+  // The start of the domain only: its mirror image, a copy at 63/64, gets the same verdict
+  // (issue #135) and is pinned by the Python sweep in `tests/test_knot_removal.py`.
   constexpr int degree = 4;
   constexpr double knot = 1.0 / 64.0;
   constexpr double third = 1.0 / 3.0;

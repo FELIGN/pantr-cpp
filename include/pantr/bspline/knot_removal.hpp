@@ -79,17 +79,19 @@ namespace pantr::bspline {
 /// reproduces, in real arithmetic, every control row from its own step of the two one-sided
 /// reconstructions, except the row where they meet: that row moves by the deviation itself (A5.8's
 /// even case) or by the deviation times one of the step's blending weights, which lie in `(0, 1)`
-/// (the odd case), and the spline moves by no more than its control net. Near the start of a
-/// clamped domain that weight is the small `alpha` whose `1 / alpha` amplified the rounding, which
-/// is where the deviation overstates the move; near its end A5.8 keeps the amplified one of its two
-/// estimates, the weight is close to 1, and the net does move by about the deviation, so the copy
-/// still stays where that exceeds the floor. So the first copy is removed when its deviation, or
-/// else its change bound, is within this floor: the bound is at most the deviation up to rounding
-/// (and up to the difference between the requested and the stored knot value), so the deviation is
-/// the cheap test made first, and the bound decides only what it would refuse. The bound is not
-/// sharp where the moved basis function peaks below 1: in the even case it equals the deviation,
-/// and a copy whose bound exceeds the floor stays though the spline moves by somewhat less. Later
-/// copies keep the grading below.
+/// (the odd case), and the spline moves by no more than its control net. Near a clamped end that
+/// weight is the small `alpha` whose `1 / alpha` amplified the rounding of the estimate the
+/// removal discards, which is where the deviation overstates the move. In the odd case the kernel
+/// keeps the estimate whose chain divides by the larger product of blending weights, the less
+/// amplified one (A5.8 keeps a fixed one, which near the far end of a clamped domain is the
+/// amplified one, and a copy came out near the start and stayed near the end), so a net and its
+/// mirror image get the same verdict up to rounding. So the first copy is removed when its
+/// deviation, or else its change bound, is within this floor: the bound is at most the deviation up
+/// to rounding (and up to the difference between the requested and the stored knot value), so the
+/// deviation is the cheap test made first, and the bound decides only what it would refuse. The
+/// bound is not sharp where the moved basis function peaks below 1: in the even case it equals the
+/// deviation, and a copy whose bound exceeds the floor stays though the spline moves by somewhat
+/// less. Later copies keep the grading below.
 ///
 /// The ratio is clamped (`detail::removal_floor_growth`) to at least 1, so no copy is graded below
 /// the first and a single removal is graded exactly as before; and to at most
@@ -753,8 +755,10 @@ template <StorageFloat T>
 
   // The result of `count` accepted passes, from the working rows `rows` they were written back
   // into: the knots after the removed copies, and the control rows after the removed ones, shift
-  // down to close the gaps.
-  const auto compacted = [&wk, &at, r, m, n, fout, rank](std::vector<T> rows, int count) {
+  // down to close the gaps. The removed rows are the `count` consecutive ones from `gap_lo` when
+  // it has a value, otherwise from the first one A5.8 removes (`j_out` below).
+  const auto compacted = [&wk, &at, r, m, n, fout, rank](std::vector<T> rows, int count,
+                                                         std::optional<Index> gap_lo) {
     std::vector<T> new_knots = wk;
     for (Index k = r + 1; k <= m; ++k) {
       new_knots[static_cast<std::size_t>(k - count)] = new_knots[static_cast<std::size_t>(k)];
@@ -770,6 +774,10 @@ template <StorageFloat T>
       } else {
         --j_out;
       }
+    }
+    if (gap_lo.has_value()) {
+      j_out = *gap_lo;
+      i_out = j_out + count - 1;
     }
     Index dest = j_out;
     for (Index k = i_out + 1; k <= n; ++k) {
@@ -790,6 +798,7 @@ template <StorageFloat T>
   Index last = r - s;
 
   int removals = 0;
+  std::optional<Index> accepted_gap_lo;  // `pass_gap_lo` of the last accepted pass
   for (Index t = 0; t < num; ++t) {
     const Index off = first - 1;
     // Seed the temp buffer.
@@ -803,6 +812,12 @@ template <StorageFloat T>
     Index ii = 1;
     Index j = last;
     Index jj = last - off;
+
+    // The products of the divisors of each chain: the left one divides by `alpha_i` at every step,
+    // the right one by `1 - alpha_j`. A chain's rounding is amplified by about the reciprocal of
+    // its product, which the odd case below uses to keep the better of its two estimates.
+    double divisor_left = 1.0;
+    double divisor_right = 1.0;
 
     while (j - i > t) {
       const double alpha_i = removal_alpha<T>(knot_value, wk[static_cast<std::size_t>(i)],
@@ -826,6 +841,8 @@ template <StorageFloat T>
         at(temp, jj, d) =
             static_cast<T>((static_cast<double>(at(wc, j, d)) - from_right) / (1.0 - alpha_j));
       }
+      divisor_left *= alpha_i;
+      divisor_right *= 1.0 - alpha_j;
 
       ++i;
       ++ii;
@@ -836,9 +853,26 @@ template <StorageFloat T>
     // Check deviation.
     const double tol_t = growth.empty() ? tol : tol * growth[static_cast<std::size_t>(t)];
     bool accepted = false;
+    // Where the rows this pass removes begin when they are not where A5.8 puts them; see below.
+    std::optional<Index> pass_gap_lo;
     if (j - i < t) {
       // Odd case: the distance between the two meeting points. The differences are of the storage
       // type, their squares too, and the sum of `double`.
+      //
+      // The two estimates sit in rows `i - 1` (from the left chain) and `j + 1` (from the right
+      // one), the first and the last row of a span of `t + 2` rows, of which the removal drops
+      // `t + 1`. A5.8 drops all but the last when `t` is even and all but the first when it is
+      // odd, whichever chain divided by the larger product, so near one end of a clamped domain it
+      // kept the amplified estimate and near the other the accurate one, and the default floor
+      // refused at one end a removal it makes at the other (issue #135). Keep the estimate whose
+      // chain divides by the larger product. If the products are equal the chains amplify alike
+      // and A5.8's choice stands. Only the last accepted pass's choice reaches the result: a later
+      // pass does not read the rows an earlier pass's estimates sit in.
+      if (divisor_left > divisor_right) {
+        pass_gap_lo = i;
+      } else if (divisor_right > divisor_left) {
+        pass_gap_lo = i - 1;
+      }
       double dist = 0.0;
       for (std::size_t d = 0; d < rank; ++d) {
         const T diff = static_cast<T>(at(temp, ii - 1, d) - at(temp, jj + 1, d));
@@ -894,7 +928,7 @@ template <StorageFloat T>
     if (!accepted && t == 0 && budget == RemovalBudget::roundoff_floor) {
       std::vector<T> rows = wc;
       write_back(rows);
-      const RemovalResult<T> coarse = compacted(std::move(rows), 1);
+      const RemovalResult<T> coarse = compacted(std::move(rows), 1, pass_gap_lo);
       const double insertion_rounding =
           static_cast<double>(tolerance::get_strict<T>()) *
           control_point_scale<T>(std::span<const T>(coarse.ctrl.data(), coarse.ctrl.size()), rank);
@@ -906,6 +940,7 @@ template <StorageFloat T>
     }
 
     write_back(wc);
+    accepted_gap_lo = pass_gap_lo;
     --first;
     ++last;
     ++removals;
@@ -917,7 +952,7 @@ template <StorageFloat T>
               same.data());
     return RemovalResult<T>{std::vector<T>(knots.begin(), knots.end()), std::move(same), 0};
   }
-  return compacted(std::move(wc), removals);
+  return compacted(std::move(wc), removals, accepted_gap_lo);
 }
 
 }  // namespace detail

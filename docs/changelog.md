@@ -1624,9 +1624,18 @@
   `reduce_degree` are graded as before, and `cad::join`'s removal of the junction knots gains the
   same rule. A copy whose control net moves by more than the floor still stays, also where the
   spline itself moves by somewhat less (one copy of `1/1024` at degree 3, in some seeds). Close to
-  the end of a clamped domain A5.8 keeps the amplified one of its two estimates of the control
-  point where its reconstructions meet, so the net moves by about the deviation there and such a
-  copy stays where that exceeds the floor, as before.
+  the end of a clamped domain the same copy comes out too (next entry).
+- **`Bspline.remove_knots` with `tol=None` gives a spline and its mirror image the same verdict
+  near a clamped end: a single copy near the end of the domain comes out where the one near the
+  start does** (#135). Algorithm A5.8's odd case builds two estimates of the control point where
+  its two reconstructions meet and keeps a fixed one, which is the amplified one near the end of
+  the domain: one copy of `1/64` inserted into a degree-4 curve with interior knots `1/4` and
+  `3/4` came out in every seed of a 128-seed sweep, and its mirror at `63/64` (the same net
+  reflected) stayed in 80 (non-rational) and 115 (rational). The kernel now keeps the estimate
+  whose chain divides by the larger product of blending weights, so the removal at `63/64` moves
+  the curve as little as the one at `1/64`, and more copies come out near the right end of a
+  clamped domain. Which of the two estimates a removal keeps changes under an explicit `tol` too;
+  whether a removal under an explicit `tol` is accepted, and the grading of later copies, do not.
 - **A periodic B-spline whose knot vector starts its domain at the first copy of a repeated seam
   knot can be opened, restricted and split**, and refined, degree-elevated and differentiated with
   `keep_degree=True`, which open it first. The conversion to open form counted the copies of a
@@ -1982,6 +1991,17 @@
   `compute_bernstein_to_lagrange_1d(0)` return `[[1.]]`. The previous release refused degree 0 in
   both Lagrange builders with "Degree must at least 1". A negative degree is refused with "Degree
   must be non-negative", the message of the other change-of-basis builders.
+
+### Documentation
+- **The `Bspline.remove_knots` docstring states what `tol=None` guarantees for a rational
+  B-spline: round-off in the homogeneous form, not in the projected curve** (#136). The floor and
+  the deviation it is compared with are taken on the homogeneous control net, where the weight
+  column is graded against the same absolute floor as the coordinate columns, so the projected
+  curve can move by more than round-off, by an amount that grows linearly with the coordinate
+  scale over the weight (a degree-1 curve through `[0, X/2, X]` with unit weights and its middle
+  weight off by just under the floor is removed, and its projected curve moves by about
+  `X d / 2` for the weight error `d`). The floor itself is unchanged. Pass a `tol` for a bound
+  in projected units.
 
 ## 0.7.0 (2026-08-19)
 

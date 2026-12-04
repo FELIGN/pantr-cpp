@@ -479,6 +479,12 @@ def _nurbs_curve(  # noqa: PLR0913
 class TestDefaultToleranceIsARoundOffFloor:
     """With no ``tol``, removal is lossless and its verdict is scale covariant.
 
+    Lossless to round-off in the homogeneous form, for a rational spline, and covariant
+    under a uniform scaling of the net (the weights included).  Scaling the coordinates of
+    a rational spline alone is not: the floor follows the coordinate scale while the weight
+    column is graded against the same absolute number, so the weight error the default
+    admits grows with it (issue #136).
+
     The old default was an absolute ``1e-10``, which is a geometric budget wearing no
     units: the same exactly-removable knot came out at geometry scale 1e-6, 1 and 1e3
     and was silently refused at 1e6 and 1e9.  The default is now
@@ -606,9 +612,8 @@ class TestDefaultToleranceIsARoundOffFloor:
         Oracle: the original knot vector, and an explicit ``tol=1e-10`` removal on the same
         input (the issue's control), which removes the copy and so shows it is removable.
 
-        Only the start of the domain: at ``63/64`` A5.8 keeps the amplified one of its two
-        estimates of the meeting control point, and the removal moves the curve by more than
-        the floor in some seeds, so the copy rightly stays there.
+        The mirror image, a copy at ``63/64``, is pinned by
+        ``test_a_single_copy_near_either_clamped_end_gets_the_same_default_verdict``.
         """
         degree, knot = 4, 1.0 / 64.0
         control_tol = 1e-10  # the issue's control: an explicit budget far above round-off
@@ -630,6 +635,60 @@ class TestDefaultToleranceIsARoundOffFloor:
             if by_default.space.spaces[0].knots.size != knots.size:
                 left_by_default.append(seed)
         assert left_by_default == []
+
+    @pytest.mark.parametrize("rational", [True, False])
+    def test_a_single_copy_near_either_clamped_end_gets_the_same_default_verdict(
+        self, rational: bool
+    ) -> None:
+        """A spline and its mirror image get the same default verdict.
+
+        Regression for issue #135.  A5.8's odd case builds two estimates of the control
+        point where its two reconstructions meet, and keeps one.  Keeping the right-hand
+        one always kept the amplified estimate near the end of the domain (its chain divides
+        by the small blending weights) and the accurate one near the start, so the copy at
+        ``1/64`` came out in every seed while the copy at ``63/64`` of the same net reflected
+        bit for bit stayed in most.  The kept estimate is now the one whose chain divides by
+        the larger product of blending weights.
+
+        Oracle: the mirror symmetry itself, a metamorphic relation.  ``u -> 1 - u`` with the
+        control rows reversed is the same curve, so the counts of seeds that keep the copy
+        at the two ends must agree; at ``1/64`` the count is 0 (issue #61), which is the
+        control that the nets are removable at round-off.
+        """
+        degree = 4
+        knots = np.array([0.0] * (degree + 1) + [0.25, 0.75] + [1.0] * (degree + 1))
+        space = BsplineSpace1D(knots, degree)
+
+        def kept(spline: Bspline, knot: float) -> bool:
+            before = spline.space.spaces[0].knots.size
+            return bool(spline.remove_knots(knot).space.spaces[0].knots.size == before)
+
+        kept_at_start: list[int] = []
+        kept_at_end: list[int] = []
+        for seed in range(128):
+            rng = np.random.default_rng(seed)
+            cp = rng.uniform(-1.0, 1.0, (space.num_basis, 3))
+            if rational:
+                cp[:, 2] = 1.5 + cp[:, 2] / 2.0  # a positive weight column
+            fine = Bspline(BsplineSpace([space]), cp, is_rational=rational).insert_knots(
+                np.array([1.0 / 64.0])
+            )
+            mirrored_knots = np.ascontiguousarray(
+                1.0 - np.asarray(fine.space.spaces[0].knots)[::-1]
+            )
+            mirrored = Bspline(
+                BsplineSpace([BsplineSpace1D(mirrored_knots, degree)]),
+                np.ascontiguousarray(np.asarray(fine.control_points)[::-1]),
+                is_rational=rational,
+            )
+            if kept(fine, 1.0 / 64.0):
+                kept_at_start.append(seed)
+            if kept(mirrored, 63.0 / 64.0):
+                kept_at_end.append(seed)
+        assert len(kept_at_end) == len(kept_at_start), (
+            f"copy kept at 1/64 in {len(kept_at_start)}/128 seeds, at its mirror 63/64 in "
+            f"{len(kept_at_end)}/128 (seeds {kept_at_end})"
+        )
 
     @pytest.mark.parametrize(
         ("degree", "knot"), [(4, 1.0 / 64.0), (3, 1.0 / 1024.0), (5, 1.0 / 1024.0)]
@@ -748,6 +807,50 @@ class TestRationalDeviationIsMeasuredInProjectedSpace:
         result = inserted.remove_knots(0.37)
 
         assert result.space.spaces[0].knots.size == before - 1
+
+    @pytest.mark.parametrize("scale", [1.0, 1.0e3])
+    def test_the_default_floor_bounds_the_homogeneous_move_and_not_the_projected_one(
+        self, scale: float
+    ) -> None:
+        """The default guarantee of a rational B-spline is its homogeneous form's (issue #136).
+
+        A degree-1 curve through ``[0, X/2, X]`` with unit weights, its middle weight off by
+        just under the floor taken on the homogeneous net: the default removes the knot, and
+        the homogeneous curve moves by at most that floor, as documented.  The projected
+        curve moves by about ``X d / 2`` for the weight error ``d``, which at ``X = 1000``
+        is far above round-off times the coordinate scale; the docstring says so and this
+        test does not pin that number.  With the weight error just above the floor the
+        copy stays at both scales, so the floor itself is unchanged.
+
+        Oracle: the exactly removable net ``[w x, w]`` with ``x = 0, X/2, X`` and ``w = 1``,
+        perturbed by a known weight error ``d``; the homogeneous move is at most ``d`` (the
+        mid-point of the two outer rows against the middle row), so within the floor.
+        """
+        from pantr._testing import roundoff_deviation_floor  # noqa: PLC0415
+
+        knots = np.array([0.0, 0.0, 0.5, 1.0, 1.0])
+        space = BsplineSpace([BsplineSpace1D(knots, 1)])
+        base = np.array([[0.0, 1.0], [scale / 2.0, 1.0], [scale, 1.0]])
+        floor_h = roundoff_deviation_floor(base, 1, 1)
+        t = np.linspace(0.0, 1.0, 1001)
+
+        for factor, removed in ((0.99, True), (1.01, False)):
+            cp = base.copy()
+            cp[1, 1] += factor * floor_h
+            spline = Bspline(space, cp, is_rational=True)
+
+            result = spline.remove_knots(0.5)
+
+            assert (result.space.spaces[0].knots.size < knots.size) is removed
+            if removed:
+                before = Bspline(space, cp)  # the homogeneous curve, evaluated as a plain one
+                after = Bspline(result.space, np.asarray(result.control_points))
+                move = float(
+                    np.linalg.norm(
+                        np.asarray(after.evaluate(t)) - np.asarray(before.evaluate(t)), axis=1
+                    ).max()
+                )
+                assert move <= floor_h
 
     def test_the_conversion_is_the_published_formula(self) -> None:
         """``TOL = d * w_min / (1 + |P|_max)``, checked against a direct computation."""
