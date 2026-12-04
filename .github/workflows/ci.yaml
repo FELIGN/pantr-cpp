@@ -384,14 +384,16 @@ jobs:
         run: mpiexec --oversubscribe -n 2 python -m pytest tests/mpi/ -p no:cacheprovider
       - name: MPI tests, 3 ranks
         run: mpiexec --oversubscribe -n 3 python -m pytest tests/mpi/ -p no:cacheprovider
-      # The runs above get MPI_THREAD_MULTIPLE, mpi4py's default; the two-thread tests also hold at
-      # MPI_THREAD_SERIALIZED, which mpi4py requests when the variable says so.
-      - name: Two-thread MPI tests at MPI_THREAD_SERIALIZED, 2 and 3 ranks
+      # The runs above get MPI_THREAD_MULTIPLE, mpi4py's default. At MPI_THREAD_SERIALIZED, which
+      # mpi4py requests when the variable says so, the collectives take their nonblocking path: the
+      # first line checks that the ranks got that level.
+      - name: MPI tests at MPI_THREAD_SERIALIZED, 2 and 3 ranks
         env:
           MPI4PY_RC_THREAD_LEVEL: serialized
         run: |
-          mpiexec --oversubscribe -n 2 python -m pytest tests/mpi/test_threads_mpi.py -p no:cacheprovider
-          mpiexec --oversubscribe -n 3 python -m pytest tests/mpi/test_threads_mpi.py -p no:cacheprovider
+          mpiexec --oversubscribe -n 2 python -c "from mpi4py import MPI; assert MPI.Query_thread() == MPI.THREAD_SERIALIZED, MPI.Query_thread()"
+          mpiexec --oversubscribe -n 2 python -m pytest tests/mpi/ -p no:cacheprovider
+          mpiexec --oversubscribe -n 3 python -m pytest tests/mpi/ -p no:cacheprovider
 
   # --- 10 -----------------------------------------------------------------------------------------
   sweep:

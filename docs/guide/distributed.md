@@ -255,10 +255,12 @@ is first imported (`mpi4py.rc.thread_level`, `"multiple"` by default):
 
 - **`MPI_THREAD_MULTIPLE`**: the two threads' collectives run inside MPI at the same time.
 - **`MPI_THREAD_SERIALIZED`**: the level forbids two threads inside MPI at once, so pantr starts
-  each collective nonblocking and polls it to completion, its MPI calls taken one at a time under
-  a lock. Both threads' collectives make progress, whatever order the ranks enter them in, and
-  their MPI calls never overlap. This covers pantr's own calls only: mpi4py calls made from several
-  threads at this level must still be kept apart by the program.
+  each collective on an `mpi4py` communicator nonblocking and polls it to completion, its MPI calls
+  taken one at a time under a lock. Both threads' collectives make progress, whatever order the
+  ranks enter them in, and the MPI calls of those collectives never overlap. Not covered: calls
+  made through `mpi4py`, by the program or by pantr's Python layer, which reads a communicator's
+  `rank` and `size` there, and a duck-typed communicator, whose collectives pantr calls as it is
+  given.
 - **`MPI_THREAD_FUNNELED`**: only the thread that initialized MPI may make distributed calls; a
   call from another thread raises `RuntimeError`.
 

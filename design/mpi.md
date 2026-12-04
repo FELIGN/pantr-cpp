@@ -41,8 +41,8 @@ Architecture: `design/port_design.md` §5.
   GIL, except inside a real-MPI collective (a capsule's table), which they call with it released,
   as mpi4py releases it in its own blocking collectives. Two Python threads of a rank can then be
   in collectives at once: at `MPI_THREAD_SERIALIZED` the table starts each collective nonblocking
-  and polls it, every MPI call under one lock never held while waiting, so the calls do not
-  overlap and collectives on two communicators complete in any order; a lock or the GIL held
+  and polls it, each of its MPI calls under one lock never held while waiting, so those calls do
+  not overlap and collectives on two communicators complete in any order; a lock or the GIL held
   across the blocking call deadlocks two ranks that enter the two communicators in different
   orders. `FUNNELED` and `MULTIPLE` keep the blocking calls.
 - **The MPI family check** runs before `_pantr_mpi` is first imported: the family recorded at

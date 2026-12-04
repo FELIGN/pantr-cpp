@@ -12,9 +12,9 @@
 /// or above. The Python bindings call a collective with the GIL released, so two Python threads can
 /// call collectives at once. At `MPI_THREAD_MULTIPLE` both are inside MPI at the same time. At
 /// `MPI_THREAD_SERIALIZED`, which forbids that, each collective is started nonblocking and polled
-/// to completion, every MPI call under one lock (`collective`): the calls never overlap, and no
-/// thread waits inside MPI, which could deadlock two ranks that enter two communicators'
-/// collectives in different orders.
+/// to completion, every MPI call of the table under one lock (`collective`): its calls never
+/// overlap, and no thread waits inside MPI, which could deadlock two ranks that enter two
+/// communicators' collectives in different orders.
 ///
 /// An MPI error code becomes `PANTR_MPI_ERR_RUNTIME` with `MPI_Error_string`'s text (under the
 /// default error handler, `MPI_ERRORS_ARE_FATAL`, MPI aborts first). An `allreduce_sum` over
@@ -319,6 +319,8 @@ inline void table_release(void* ctx) noexcept {
 [[nodiscard]] inline pantr_mpi_comm* make_mpi_table(MPI_Comm comm, char* msg, std::size_t msg_len,
                                                     void* keep = nullptr,
                                                     void (*drop)(void*) = nullptr) noexcept {
+  // Under the lock: at MPI_THREAD_SERIALIZED another thread may be polling a collective.
+  const std::lock_guard<std::mutex> hold(detail::mpi_call_lock());
   int flag = 0;
   if (detail::mpi_status(MPI_Initialized(&flag), "MPI_Initialized", msg, msg_len) != PANTR_MPI_OK) {
     return nullptr;
@@ -351,8 +353,6 @@ inline void table_release(void* ctx) noexcept {
   }
   int rank = 0;
   int size = 0;
-  // Under the lock: at MPI_THREAD_SERIALIZED another thread may be polling a collective.
-  const std::lock_guard<std::mutex> hold(detail::mpi_call_lock());
   if (detail::mpi_status(MPI_Comm_rank(comm, &rank), "MPI_Comm_rank", msg, msg_len) !=
           PANTR_MPI_OK ||
       detail::mpi_status(MPI_Comm_size(comm, &size), "MPI_Comm_size", msg, msg_len) !=
