@@ -992,6 +992,31 @@ def test_growth_survives_a_stalled_ticker() -> None:
         test_growth_returns_the_first_scale_long_enough()
 
 
+def _capped_sleeping(scale: int) -> _Setup:
+    """A call that sleeps, releasing the GIL, as ``_sleeping`` does, but never past 0.2 s.
+
+    A case whose input cannot grow past the memory cap is such a call: no scale makes it longer.
+    """
+
+    def sleep() -> int:
+        time.sleep(0.01 * min(scale, 20))
+        return scale
+
+    return lambda: sleep
+
+
+def test_a_stall_of_several_floors_does_not_fail_a_call_that_releases_the_gil() -> None:
+    """A call that releases the GIL passes where one stall is several times a short call's floor.
+
+    Bursts of 80 ms, every 200 ms, are four times the 20 ms a call needs where the machine does not
+    stall, and the size of the stalls the macOS wheel job showed on the runs that failed it. The
+    call cannot grow past 0.2 s, as a case held by the memory cap cannot. Judging the largest gap
+    against a floor that is a multiple of such a stall asked for a longer call than it can be.
+    """
+    with _gil_stalls(0.08, 0.12):
+        _check_case("capped", _capped_sleeping)
+
+
 _SWITCH_INTERVAL = 0.02  # long beside a short call, so a release shows as a wait of about this
 _SHORT_TRIES = 10
 
