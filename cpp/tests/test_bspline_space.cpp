@@ -447,13 +447,14 @@ TEST_CASE(
   const std::vector<double> again(snapped.knots().begin(), snapped.knots().end());
   const bs::BsplineSpace1D<double> twice(sp(again), 2);
   CHECK(std::equal(twice.knots().begin(), twice.knots().end(), snapped.knots().begin()));
-  // Without snapping the stored knots are the supplied ones, and the classes are the same.
+  // Without snapping the stored knots are the supplied ones, and the space reads them as stored:
+  // the two values near 0.5 are two knots, with an interval between them.
   const bs::BsplineSpace1D<double> kept(sp(raw), 2, false, false);
   CHECK(kept.knots()[4] == near_half);
-  CHECK(kept.num_intervals() == 2);
+  CHECK(kept.num_intervals() == 3);
   const auto uk = kept.unique_knots_and_multiplicity(true);
   CHECK(std::vector<std::int64_t>(uk.second.begin(), uk.second.end()) ==
-        std::vector<std::int64_t>{3, 2, 3});
+        std::vector<std::int64_t>{3, 1, 1, 3});
   // A float32 mesh finer than the type resolves at 1e6 is refused with the diagnosis, not as flat.
   const std::vector<float> fine = {1e6F,        1e6F,        1e6F,       1e6F + 0.5F,
                                    1e6F + 1.0F, 1e6F + 1.0F, 1e6F + 1.0F};
@@ -469,10 +470,11 @@ TEST_CASE("space1d: from_state keeps the stored knots and tolerance, and does no
   const std::vector<double> raw = {0, 0, 0, 1, 1.25, 2, 2, 2};
   const bs::BsplineSpace1D<double> built(sp(raw), 2);
   REQUIRE(built.num_intervals() == 3);
-  // The stored tolerance wins: at 0.3 the knots 1 and 1.25 (0.25 apart) are one knot.
+  // The stored tolerance is kept. Knots 1 and 1.25 are within it (0.25 apart), but the space reads
+  // its knots as stored, so they stay two knots and the interval between them counts.
   const auto widened = bs::BsplineSpace1D<double>::from_state(sp(raw), 2, false, 0.3);
   CHECK(widened.tolerance() == 0.3);
-  CHECK(widened.num_intervals() == 2);
+  CHECK(widened.num_intervals() == 3);
   CHECK(std::equal(widened.knots().begin(), widened.knots().end(), raw.begin()));  // not snapped
   // Round trip: the state of a space rebuilds an equal space.
   const std::vector<double> state(built.knots().begin(), built.knots().end());
@@ -658,15 +660,14 @@ TEST_CASE("space1d: restricting to intervals gives the parent's functions on the
   }
 }
 
-// The window keeps the parent's tolerance. A parent built with snap_knots == false that holds
-// knots 1 and 1 + 1e-12 (one knot at the parent's tolerance of 1.8e-9, because of the 1e6 at its
-// far end) gives a window over the first two intervals; a tolerance derived from that slice alone
-// (7e-15) would make the pair two knots, three intervals for a range of two (the previous release
-// did so).
+// The window keeps the parent's tolerance and has one interval per interval of the range. A parent
+// built with snap_knots == false that holds knots 1 and 1 + 1e-12 (within the parent's tolerance
+// of 1.8e-9, because of the 1e6 at its far end) reads them as stored, two knots with an interval
+// between them, and so does a window over its first two intervals.
 TEST_CASE("space1d: restricting an unsnapped space keeps the interval count") {
   const std::vector<double> knots = {0, 0, 0, 1, 1 + 1e-12, 2, 3, 4, 1e6, 1e6, 1e6};
   const bs::BsplineSpace1D<double> s(sp(knots), 2, false, false);
-  REQUIRE(s.num_intervals() == 5);
+  REQUIRE(s.num_intervals() == 6);
   const auto [w, map] = s.restrict(0, 2);
   CHECK(w.tolerance() == s.tolerance());
   CHECK(w.num_intervals() == 2);

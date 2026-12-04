@@ -54,11 +54,10 @@ struct SliceSpan {
 /// of the domain is taken as that end, any other by binary search over the knot vector. Each end
 /// takes its span by an exact rule, as `span_and_first` does: the start the span starting at the
 /// last knot equal to it, the end the last span of non-zero length. In a space built without
-/// snapping, a knot within `tol` of an end is then a knot of its own, as evaluation takes it
-/// outside a Bézier-like space (one Bézier piece: non-periodic, ends open within `tol`,
-/// `degree + 1` functions; `has_bezier_like_knots`). Evaluation there takes the Bernstein form,
-/// which ignores such an offset, so the slice differs from it by an amount that vanishes with the
-/// offset, as it does at interior values.
+/// snapping, a knot within `tol` of an end is then a knot of its own, as evaluation takes it: such
+/// a space is not Bézier-like (one Bézier piece: non-periodic, ends equal as stored, `degree + 1`
+/// functions; `has_bezier_like_knots`), so evaluation takes the Cox-de Boor recurrence on the
+/// stored knots, as the slice does.
 ///
 /// Args:
 ///     knots (std::span<const T>): The knot vector.

@@ -640,8 +640,8 @@ def test_a_1d_space_pickled_by_the_previous_release_loads_with_its_stored_state(
 def test_a_stored_tolerance_is_used_not_derived_again(protocol: int) -> None:
     """The old state's ``_tol`` wins over the one the knots would give, and the knots are kept.
 
-    With ``_tol = 0.3`` the knots 1 and 1.25 are one knot (two intervals, not three), and the
-    near-duplicate pair is not snapped on load.
+    The knots 1 and 1.25 lie within ``_tol = 0.3`` and are not snapped on load; the space reads
+    its knots as stored, so they stay two knots and the three intervals count.
     """
     knots = np.array([0, 0, 0, 1, 1.25, 2, 2, 2])
     assert BsplineSpace1D(knots, 2).num_intervals == 3
@@ -654,7 +654,7 @@ def test_a_stored_tolerance_is_used_not_derived_again(protocol: int) -> None:
     loaded = pickle.loads(data)
 
     assert loaded.tolerance == 0.3
-    assert loaded.num_intervals == 2
+    assert loaded.num_intervals == 3
     np.testing.assert_array_equal(loaded.knots, knots)
 
 

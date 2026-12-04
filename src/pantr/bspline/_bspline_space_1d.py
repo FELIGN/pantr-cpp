@@ -413,9 +413,11 @@ class BsplineSpace1D:
         It is in the units of the knot vector, being the dimensionless strict
         preset of :mod:`pantr.tolerance` scaled by the knot vector's own magnitude
         (``max(span, |knots[0]|, |knots[-1]|)``) and doubled for one extra rounding
-        upstream. Two knots closer than this are the same knot, a point within this
-        of an end is inside the domain, and two knot intervals differing by less
-        than this are the same length. A window from :meth:`restrict` and a space
+        upstream. Snapping merges two knots closer than this into one, a point within
+        this of an end is inside the domain, and two knot intervals differing by less
+        than this are the same length. The intervals and the evaluation read the
+        stored knots as they are, so in a space built with ``snap_knots=False`` two
+        knots closer than this stay two knots. A window from :meth:`restrict` and a space
         restored from its pickled state carry the tolerance of the space they came
         from instead.
 
@@ -462,8 +464,9 @@ class BsplineSpace1D:
 
         Returns:
             tuple[npt.NDArray[np.float32 | np.float64], npt.NDArray[numpy.intp]]: Tuple of
-            (unique_knots, multiplicities) where unique_knots contains the distinct knot values
-            and multiplicities contains the corresponding multiplicity counts.
+            (unique_knots, multiplicities) where unique_knots contains the distinct stored knot
+            values and multiplicities how many times each is stored (in a space built with
+            ``snap_knots=False``, knots closer than the tolerance are distinct values).
         """
         return self._unique_in_domain if in_domain else self._unique_all
 
@@ -498,6 +501,10 @@ class BsplineSpace1D:
     @property
     def num_intervals(self) -> int:
         """Get the number of intervals in the domain.
+
+        There is one interval per pair of consecutive distinct stored knots of the domain. In a
+        space built with ``snap_knots=False``, two knots closer than the space's tolerance stay
+        two knots, with an interval between them.
 
         Returns:
             int: Number of intervals.
@@ -596,8 +603,10 @@ class BsplineSpace1D:
         """Check if the knot vector represents a Bézier-like configuration.
 
         A Bézier-like configuration is non-periodic, open at both ends (the first and the last
-        ``degree + 1`` knots each equal up to the space's tolerance) and has exactly
-        ``degree + 1`` basis functions, so its basis is the Bernstein basis on the domain.
+        ``degree + 1`` knots each equal as stored) and has exactly ``degree + 1`` basis
+        functions, so its basis is the Bernstein basis on the domain. In a space built with
+        ``snap_knots=False``, end knots within the space's tolerance of each other but not equal
+        are read as stored, as evaluation reads them, so such a space is not Bézier-like.
 
         Returns:
             bool: True if the space is non-periodic, open at both ends and has ``degree + 1``
