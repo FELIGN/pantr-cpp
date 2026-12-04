@@ -1557,10 +1557,26 @@
   removal, and every removal under an explicit `tol`, is graded as before. The C++
   `pantr::bspline::remove_knot_1d` and `detail::remove_knot_kernel` take a defaulted
   `RemovalBudget` (`fixed`, the previous behavior, or `roundoff_floor`), and `cad::join`'s removal
-  of the junction knots uses the grown floor too. Copies of a knot close to a clamped end, the
-  first one included, can still stay although the spline does not need them, as a single copy
-  always could: the first copy's own amplification is large there, and the first-copy floor is
-  unchanged.
+  of the junction knots uses the grown floor too. A first copy is also graded on how far its
+  removal moves the spline (next entry).
+- **`Bspline.remove_knots` with `tol=None` removes a first copy of a knot whose removal moves the
+  spline by no more than the round-off floor, close to the start of a clamped domain too** (issue
+  #61). The deviation
+  Algorithm A5.8 measures is the net's rounding sent through a map whose norm grows towards a
+  clamped end, so there it exceeded the floor although the removal moved the curve far less: one
+  copy of `1/64` inserted into a degree-4 curve with interior knots `1/4` and `3/4` stayed in most
+  seeds. A first copy whose deviation exceeds the floor is now removed when the largest change of
+  a control point, the knot inserted back into the result, is within the floor, up to the
+  rounding of one re-insertion; the spline moves by no more than that, its basis being
+  non-negative and summing to one. For a rational B-spline the bound and the floor bound the move
+  of the homogeneous form only, not of the projected curve. The floor's magnitude,
+  later copies, every removal under an explicit `tol` and the forced removal of
+  `reduce_degree` are graded as before, and `cad::join`'s removal of the junction knots gains the
+  same rule. A copy whose control net moves by more than the floor still stays, also where the
+  spline itself moves by somewhat less (one copy of `1/1024` at degree 3, in some seeds). Close to
+  the end of a clamped domain A5.8 keeps the amplified one of its two estimates of the control
+  point where its reconstructions meet, so the net moves by about the deviation there and such a
+  copy stays where that exceeds the floor, as before.
 - **A periodic B-spline whose knot vector starts its domain at the first copy of a repeated seam
   knot can be opened, restricted and split**, and refined, degree-elevated and differentiated with
   `keep_degree=True`, which open it first. The conversion to open form counted the copies of a

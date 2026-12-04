@@ -388,6 +388,106 @@ TEST_CASE("knot removal: the default removes every copy of a repeated knot that 
   CHECK(left_a_copy == 0);
 }
 
+TEST_CASE("knot removal: the default removes a single copy a sixty-fourth from a clamped end") {
+  // Oracle: the original knot vector, and the explicit tolerance of the conservative tier on the
+  // same input, which removes the copy: it is redundant by construction.
+  //
+  // Degree 4, interior knots 1/4 and 3/4, one copy of 1/64 (issue #61). The deviation
+  // A5.8 measures there is the net's rounding sent through a map whose norm grows towards a clamped
+  // end, and it exceeded the first-copy floor in most seeds, although removing the copy moves the
+  // curve by a small fraction of that floor. The rounding of the insertion decides which seeds, so
+  // they differ between instruction-set rungs: the sweep asks that no seed keeps the copy.
+  //
+  // The support's nets are multiples of 1/64, on which inserting a dyadic knot rounds nothing; a
+  // third of them is not dyadic, so the insertion leaves the rounding the issue is about. Scaling
+  // a whole row, the weight included, leaves a rational curve's points where they were.
+  //
+  // Only the start of the domain: at 63/64 A5.8 keeps the amplified one of its two estimates of
+  // the meeting control point, and the removal moves the curve by more than the floor in some
+  // seeds, so the copy rightly stays there.
+  constexpr int degree = 4;
+  constexpr double knot = 1.0 / 64.0;
+  constexpr double third = 1.0 / 3.0;
+  for (const bool rational : {false, true}) {
+    CAPTURE(rational);
+    int left_a_copy = 0;
+    for (unsigned seed = 0; seed < 128; ++seed) {
+      CAPTURE(seed);
+      const auto dirs = std::vector<Dir>{{clamped(degree, {0.25, 0.75}), degree}};
+      const bs::Bspline<double> dyadic = make_spline<double>(dirs, 2, rational, seed);
+      std::vector<double> cp(dyadic.control_points().begin(), dyadic.control_points().end());
+      for (double& x : cp) {
+        x *= third;
+      }
+      const bs::Bspline<double> original(dyadic.space(), sp(cp), rational);
+      const bs::Bspline<double> inserted = insert_in<double>(original, 0, {knot});
+
+      const bs::Bspline<double> explicit_tol =
+          remove_in<double>(inserted, 0, {knot}, std::nullopt, tier_tolerance(original));
+      CHECK(knots_of<double>(explicit_tol, 0) == knots_of<double>(original, 0));
+
+      const bs::Bspline<double> by_default =
+          remove_in<double>(inserted, 0, {knot}, std::nullopt, std::nullopt);
+      if (knots_of<double>(by_default, 0).size() > knots_of<double>(original, 0).size()) {
+        ++left_a_copy;
+      }
+    }
+    CHECK(left_a_copy == 0);
+  }
+}
+
+TEST_CASE("knot removal: the change bound bounds the move and is the net's change") {
+  // Oracles. The exact-rational evaluation of the curves before and after a removal, which the
+  // bound must not undercut beyond its own rounding: the knot inserted back into the result is one
+  // two-term convex combination per row, then a subtraction, at most 3 eps times the scale, within
+  // the strict tier. And a net moved at one row by a known vector, whose bound is that vector's
+  // length, to the same rounding.
+  constexpr int degree = 4;
+  constexpr double knot = 1.0 / 64.0;
+  const double strict = static_cast<double>(pantr::tolerance::get_strict<double>());
+  const auto dirs = std::vector<Dir>{{clamped(degree, {0.25, 0.75}), degree}};
+  for (unsigned seed = 0; seed < 8; ++seed) {
+    CAPTURE(seed);
+    const bs::Bspline<double> dyadic = make_spline<double>(dirs, 2, false, seed);
+    std::vector<double> cp(dyadic.control_points().begin(), dyadic.control_points().end());
+    for (double& x : cp) {
+      x /= 3.0;
+    }
+    const bs::Bspline<double> original(dyadic.space(), sp(cp), false);
+    const bs::Bspline<double> inserted = insert_in<double>(original, 0, {knot});
+    const std::vector<double> fine = knots_of<double>(inserted, 0);
+    const std::vector<double> net(inserted.control_points().begin(),
+                                  inserted.control_points().end());
+    const std::size_t rows = net.size() / 2;
+    const pantr::mdview<const double, 2> view(net.data(), rows, std::size_t{2});
+    const double scale = bs::control_point_scale<double>(sp(net), 2);
+
+    // A removal forced by an infinite budget, then its bound against the exact move of the curve.
+    const bs::Bspline<double> removed = remove_in<double>(inserted, 0, {knot}, std::nullopt,
+                                                          std::numeric_limits<double>::infinity());
+    REQUIRE(knots_of<double>(removed, 0) == knots_of<double>(original, 0));
+    pantr::NdArray<double> removed_net({rows - 1, std::size_t{2}});
+    std::copy(removed.control_points().begin(), removed.control_points().end(), removed_net.data());
+    const bs::RemovalResult<double> forced{knots_of<double>(removed, 0), std::move(removed_net), 1};
+    const double bound = bs::detail::removal_change_bound<double>(degree, sp(fine), view, forced);
+    CHECK(exact_difference<double>(removed, inserted) <= bound + strict * scale);
+
+    // Moving one row of the fine net by (3, 4) eps * scale moves the bound to that length.
+    std::vector<double> moved = net;
+    const double unit = std::numeric_limits<double>::epsilon() * scale;
+    moved[4 * 2] += 3.0 * unit;
+    moved[4 * 2 + 1] += 4.0 * unit;
+    const pantr::mdview<const double, 2> moved_view(moved.data(), rows, std::size_t{2});
+    const std::vector<double> coarse_knots = knots_of<double>(original, 0);
+    pantr::NdArray<double> coarse_net({rows - 1, std::size_t{2}});
+    std::copy(cp.begin(), cp.end(), coarse_net.data());
+    const bs::RemovalResult<double> coarse{coarse_knots, std::move(coarse_net), 1};
+    const double moved_bound =
+        bs::detail::removal_change_bound<double>(degree, sp(fine), moved_view, coarse);
+    CHECK(std::abs(moved_bound - 5.0 * unit) <= strict * scale);
+  }
+}
+
 TEST_CASE_TEMPLATE("knot removal: the discrepancy norms are the exact ones", T, double, float) {
   // Oracle: kappa_t computed in exact rational arithmetic, by running A5.8 on the identity net with
   // the knots of each case (an independent replica, not this file's kernel). The kernel's float64
