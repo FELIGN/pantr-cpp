@@ -23,10 +23,11 @@
 //    matrix, a diagonal matrix whose singular values are its entries).
 //
 // Tolerance of a product value (`product_units`, `product_bound`). Write `u` for the unit
-// roundoff of `T` and `S = max(1, M_f) max(1, M_g)`, `M` the largest stored coordinate of an
+// roundoff of `T` and `S = S_f S_g`, `S_f = max(1, M_f)`, `M` the largest stored coordinate of an
 // operand (a rational operand's weight included; a non-rational operand in a rational product has
 // the weight 1). At a point the computed `h` differs from `f g` by at most `K u S`, to first order
-// in `u`, where `K` accumulates the stages of `multiply`:
+// in `u`, plus the move of knots of stage 4 where a case names one (`KnotMoves`), where `K`
+// accumulates the rounding of the stages 1 to 3 of `multiply`:
 //  1. The operands to Bezier form, by the Oslo algorithm. A Bezier control point is a convex
 //     combination of the operand's (the refinement rows are nonnegative and sum to 1), so its
 //     modulus is at most `M`. A row entry is built over `p` levels of a difference, a quotient, a
@@ -56,6 +57,38 @@
 //     `c = 2 (6 r + 1) + 1`. A multi-direction product passes each direction that needs it, at
 //     most every direction, a converted direction passes once more, and the conversion of the
 //     operands to open form repeats stage 1.
+//  4. The move of a knot (`KnotMoves`, `move_bound`), where a case names one. Two operand knots
+//     within the merge tolerance become one breakpoint at their midpoint (`merge_breakpoints`),
+//     and a knot within it of a domain end joins that end's class (`Breakpoints::first_live`).
+//     The product reads each operand as the spline `f~` of the same control points on the knot
+//     vector that has the moved knots at their breakpoint, so up to the rounding of 1 to 3
+//     `h = f~ g~` and `h - f g = (f~ - f) g~ + f (g~ - g)`, with `|g~| <= M_g` (a convex
+//     combination of the control points). The change of `f` is bounded for a degree `p >= 1`, a
+//     moved knot of multiplicity at most `p` (one of `p + 1` is a jump, and the move shifts the
+//     jump) and a point `s` off the interval the knot moved over. de Boor's algorithm gives
+//     `f(s)`, with `s` in the element `mu`, in `p` levels `d_i = (1 - a) d_{i-1} + a d_i`, with
+//     `a = (s - t_i) / (t_j - t_i)` in `[0, 1]` and `t_j` the knot `p + 1 - level` places above
+//     `t_i`. Each `d` is the polar form `F` of the element's polynomial at `p` arguments (knots
+//     and `s`), so the two inputs of a level differ by `(t_j - t_i)` times the slope of `F` in the
+//     argument they differ in, `G / p`, with `G` the polar form of the derivative at the other
+//     arguments. Knots moved by at most `delta` change `a` by `-((1 - a) delta_i + a delta_j) /
+//     (t_j - t_i)`, at most `delta / (t_j - t_i)` in modulus, so `t_j - t_i` cancels: the level
+//     adds at most `delta |G| / p` to the change of `f(s)`, and the later levels pass it on by
+//     convex weights. `G` at the arguments of a level is an intermediate value of de Boor's
+//     algorithm for the derivative, whose control points are the textbook
+//     `c'_k = p (c_{k+1} - c_k) / (t_{k+p+1} - t_{k+1})`, so `|G| <= max |c'_k|` over the `p`
+//     control points `k = mu - p, ..., mu - 1` of the element. The `p` levels add up to, to first
+//     order in `delta`, in the sup norm over the coordinates (a rational operand's weight
+//     included),
+//         |f~(s) - f(s)| <= delta_f D_f(s),   D_f(s) = max_{k = mu - p, ..., mu - 1} max_c |c'_k|,
+//     and `f~ g~ - f g` differs by at most `delta_f D_f(s) S_g + S_f delta_g D_g(s)`, which
+//     `move_bound` adds to `K u S`. The terms beyond first order in `delta` are not bounded here
+//     (observed, not proved: the bound stood on random knots and control points in exact
+//     arithmetic, at moves far above these cases'). `delta` is the largest distance a knot of the
+//     operand moved:
+//     `(n + 1) ulp / 2` for a merged pair `n` ulps of its lower knot apart (`n / 2` to the
+//     midpoint, and a half ulp more for the rounding of the sum when `n` is odd), and the
+//     distance to the end for a knot absorbed into the start class.
 // The derived `K` is under the conservative tier of `pantr::tolerance` (`4096 eps(T) = 8192 u`)
 // for every case below. `derivative_bounds` adds the tier itself for the degree-keeping
 // derivatives, the bound the derivative tests assert for that quantity.
@@ -306,23 +339,87 @@ std::size_t nonopen_directions(const bs::Bspline<T>& b) {
   return count;
 }
 
-/// The bound `K u S` of the file header on the value error of `h = multiply(f, g)`.
+/// `S_f = max(1, M_f)` of the file header: the largest stored coordinate of `b`, at least 1.
+template <class T>
+double operand_scale(const bs::Bspline<T>& b) {
+  return (std::max)(1.0, oracle::max_abs_control_point<T>(b));
+}
+
+/// How far the merge moved the knots of each operand of a one-direction product (stage 4 of the
+/// file header): the largest distance, in the parameter, that a knot of `f` and one of `g` moved
+/// to reach its breakpoint. Zero for an operand none of whose knots moved.
+struct KnotMoves {
+  double f = 0.0;
+  double g = 0.0;
+};
+
+/// `D(s)` of the file header: the largest modulus, over the coordinates, of the control points
+/// `p (c_{k+1} - c_k) / (t_{k+p+1} - t_{k+1})`, `k = mu - p, ..., mu - 1`, of the derivative of the
+/// one-direction spline `b` that act on the element `mu` of `x`. The knots and control points are
+/// read exactly, and the span by the oracle's rule, so the bound rests on nothing of the library.
+template <class T>
+double derivative_control_bound(const bs::Bspline<T>& b, const Rational& x) {
+  REQUIRE(b.dim() == 1);
+  const bs::BsplineSpace1D<T> space = dir_space<T>(b, 0);
+  REQUIRE(space.degree() >= 1);  // a degree-0 move is a jump, which stage 4 does not bound
+  const auto p = static_cast<std::size_t>(space.degree());
+  const std::vector<Rational> t = oracle::exact_knots<T>(space.knots());
+  const std::size_t mu = oracle::span_of(t, space.degree(), x);
+  const std::size_t cols = b.cp_size();
+  const std::span<const T> c = b.control_points();
+  Rational worst = 0;
+  for (std::size_t k = mu - p; k < mu; ++k) {
+    const Rational width = t[k + p + 1] - t[k + 1];
+    REQUIRE(width > 0);
+    for (std::size_t col = 0; col < cols; ++col) {
+      const Rational rise = oracle::exact(static_cast<double>(c[(k + 1) * cols + col])) -
+                            oracle::exact(static_cast<double>(c[k * cols + col]));
+      worst = (std::max)(worst, abs_of(Rational(static_cast<long long>(p)) * rise / width));
+    }
+  }
+  return static_cast<double>(worst);
+}
+
+/// The stage 4 term of the file header: the largest over the grid of `product_error` (`step`) of
+/// `delta_f D_f(s) S_g + S_f delta_g D_g(s)`. Zero, with nothing read, where no knot moved.
+template <class T>
+double move_bound(const bs::Bspline<T>& f, const bs::Bspline<T>& g, const bs::Bspline<T>& h,
+                  const KnotMoves& moves, std::size_t step) {
+  if (moves.f == 0.0 && moves.g == 0.0) {
+    return 0.0;
+  }
+  REQUIRE(f.dim() == 1);
+  REQUIRE(g.dim() == 1);
+  double worst = 0.0;
+  for (const std::vector<Rational>& x : grid_of(domains_of(h), step)) {
+    const double from_f = moves.f == 0.0 ? 0.0 : moves.f * derivative_control_bound<T>(f, x[0]);
+    const double from_g = moves.g == 0.0 ? 0.0 : moves.g * derivative_control_bound<T>(g, x[0]);
+    worst = (std::max)(worst, from_f * operand_scale<T>(g) + operand_scale<T>(f) * from_g);
+  }
+  return worst;
+}
+
+/// The bound `K u S` of the file header on the value error of `h = multiply(f, g)`, plus its
+/// stage 4 term for the knots the case says were moved (none by default, as in a case with no two
+/// knots closer than the merge tolerance and no knot absorbed into an end).
 template <class T>
 double product_bound(const bs::Bspline<T>& f, const bs::Bspline<T>& g, const bs::Bspline<T>& h,
-                     Route route) {
-  const double s = (std::max)(1.0, oracle::max_abs_control_point<T>(f)) *
-                   (std::max)(1.0, oracle::max_abs_control_point<T>(g));
-  return product_units(f.degrees(), g.degrees(), route, nonopen_directions<T>(h)) *
-         unit_roundoff<T>() * s;
+                     Route route, std::size_t step = 1, const KnotMoves& moves = {}) {
+  const double rounding = product_units(f.degrees(), g.degrees(), route, nonopen_directions<T>(h)) *
+                          unit_roundoff<T>() * operand_scale<T>(f) * operand_scale<T>(g);
+  return rounding + move_bound<T>(f, g, h, moves, step);
 }
 
 template <class T>
 void expect_product_values(const bs::Bspline<T>& f, const bs::Bspline<T>& g,
-                           const bs::Bspline<T>& h, Route route, std::size_t step = 1) {
+                           const bs::Bspline<T>& h, Route route, std::size_t step = 1,
+                           const KnotMoves& moves = {}) {
   const double err = product_error<T>(f, g, h, step);
-  const double bound = product_bound<T>(f, g, h, route);
+  const double bound = product_bound<T>(f, g, h, route, step, moves);
   CAPTURE(err);
   CAPTURE(bound);
+  CAPTURE(moves.f);
+  CAPTURE(moves.g);
   CHECK(err <= bound);
 }
 
@@ -1261,6 +1358,32 @@ TEST_CASE_TEMPLATE("product: a periodic degree-0 repeat in a surface keeps its v
   }
 }
 
+TEST_CASE_TEMPLATE(
+    "product: the slope bound of the move term reads the element's own control points", T, double,
+    float) {
+  // Oracle: closed forms. The control points of the derivative of a spline of degree p are
+  // `p (c_{k+1} - c_k) / (t_{k+p+1} - t_{k+1})` (de Boor), and `derivative_control_bound` takes
+  // the largest modulus of the p of them that act on the element, over the coordinates. A
+  // quadratic on the knots 0, 0, 0, 1/4, 1, 1, 1 and the control points 0, 1, 3, 2 has the
+  // derivative control points 2 (1 - 0) / (1/4) = 8, 2 (3 - 1) / 1 = 4 and 2 (2 - 3) / (3/4) =
+  // -8/3. The first element reads the first two, so 8, and the second the last two, so 4: a bound
+  // that took the largest of all would give 8 on the second element too. A second coordinate
+  // 0, 5, 5, 0 has 2 (5 - 0) / (1/4) = 40, 0 and 2 (0 - 5) / (3/4) = -40/3: the largest over the
+  // coordinates is 40 on the first element and 40/3 on the second. The data are exact in `T`, so
+  // the value differs from the closed form by one rounding of the exact quotient to double (`u`),
+  // here with 4 `u` of slack.
+  const Dir quad{clamped(2, {0.25}), 2};
+  const bs::Bspline<T> one = curve<T>(quad, {0.0, 1.0, 3.0, 2.0}, false);
+  const bs::Bspline<T> two = curve<T>(quad, {0.0, 0.0, 1.0, 5.0, 3.0, 5.0, 2.0, 0.0}, false);
+  const Rational first = oracle::exact(0.125);
+  const Rational second = oracle::exact(0.5);
+  const double tol = 4.0 * unit_roundoff<double>();
+  CHECK(derivative_control_bound<T>(one, first) == doctest::Approx(8.0).epsilon(tol));
+  CHECK(derivative_control_bound<T>(one, second) == doctest::Approx(4.0).epsilon(tol));
+  CHECK(derivative_control_bound<T>(two, first) == doctest::Approx(40.0).epsilon(tol));
+  CHECK(derivative_control_bound<T>(two, second) == doctest::Approx(40.0 / 3.0).epsilon(tol));
+}
+
 TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands' multiplicity", T,
                    double, float) {
   // Issue #77. Two operand knots within the tolerance become one breakpoint at their midpoint,
@@ -1271,18 +1394,18 @@ TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands
   // (max(2 + 2, 2 + 2) = 4 = r), n units in the last place apart, from 2 to the most the
   // tolerance merges. Oracle: tabulated structure, one breakpoint of that multiplicity above the
   // lower knot (the case the lookup missed), and the exact values of the operands, multiplied
-  // exactly, against the exact value of the product under the file's bound for the Bezier route.
-  // That bound derives the rounding alone, not the merge's move of the knot by n / 2 units, which
-  // the product's values also carry: at the double knot's widest pair the move reaches the
-  // bound's size, so there only the structure is checked (the old failure was a refusal).
-  // Both operand orders.
+  // exactly, against the exact value of the product under the file's bound for the Bezier route,
+  // with its stage 4 term: the merge moves each operand's knot to the midpoint, by at most
+  // (n + 1) / 2 units in the last place, and the product's values carry that move times the
+  // operand's slope there. At the double knot's widest pair the move is about the size of the
+  // rounding bound, which the data's margin alone absorbed; the term keeps the check inside its
+  // bound by derivation. Both operand orders.
   struct Merged {
     double knot;
     int degree;
     std::int64_t mult;
-    bool values_at_widest;
   };
-  for (const Merged c : {Merged{0.5, 1, 2, true}, Merged{0.3, 2, 4, false}}) {
+  for (const Merged c : {Merged{0.5, 1, 2}, Merged{0.3, 2, 4}}) {
     const auto x = static_cast<T>(c.knot);
     const auto ulp = static_cast<double>(std::nextafter(x, T{1}) - x);
     const std::vector<double> repeat(static_cast<std::size_t>(c.degree), static_cast<double>(x));
@@ -1309,9 +1432,8 @@ TEST_CASE_TEMPLATE("product: knots merged into one breakpoint keep both operands
         const std::vector<Break> got = interior_structure<T>(dir_space<T>(h, 0));
         expect_structure(got, {{c.knot, c.mult}}, tol);
         CHECK(got.at(0).knot > static_cast<double>(x));
-        if (n == 2 || c.values_at_widest) {
-          expect_product_values<T>(a, b, h, Route::bezier);
-        }
+        const double move = 0.5 * (static_cast<double>(n) + 1.0) * ulp;
+        expect_product_values<T>(a, b, h, Route::bezier, 1, KnotMoves{.f = move, .g = move});
       }
     }
   }
@@ -1324,32 +1446,60 @@ TEST_CASE_TEMPLATE("product: the function over a knot absorbed into the start cl
   // `delta`, so there `delta` joins `f`'s start class, which the product takes as one point: the
   // function over `[0, delta)` is treated as zero and each element must read `f` from past it.
   // The first element then reads `f`'s live coefficients over `[delta, 0.5]` as a polynomial
-  // over `[0, 0.5]`, which moves the values by the knot's move times `f`'s slope there, a term the
-  // file's bound does not derive; `f` is constant there (its live coefficients are 2 and 2), so
-  // that term is zero and the bound applies. Nothing is evaluated below `delta`. Oracle: the
-  // exact values of the operands, multiplied exactly, against the exact value of the product
-  // under the file's bound for the Bezier route (both operands linear with no shared interior
-  // knot: `m_h = 1 + 1 = r` at 0.5), and the premise that `delta` was absorbed: the product
-  // keeps no breakpoint but 0.5. Reading `f` from its front takes the coefficient 5 for the
-  // first element, an error of order 1. Both operand orders.
+  // over `[0, 0.5]`: `f~`, the knot `delta` moved to the start, so the values move by `delta`
+  // times `f`'s slope there, the stage 4 term of the file's bound (`f` moved by `delta`, `g` not
+  // at all). Three `f`: constant over `[delta, 0.5]` (live coefficients 2 and 2), where `f~ = f`
+  // and the move term is zero by the data, so no move is named and the rounding bound alone
+  // applies; not constant (2 and 4), where the move shows and the bound has to carry it; and a
+  // rational one whose numerator (2 and 6) and weight (1 and 1.5) both move, which the term's
+  // weight coordinate carries. Nothing is evaluated below `delta`, off the interval the knot moved
+  // over. Oracle: the exact values of the operands, multiplied exactly, against the exact value of
+  // the product under the file's bound for the Bezier route (both operands linear with no shared
+  // interior knot: `m_h = 1 + 1 = r` at 0.5), and the premise that `delta` was absorbed: the
+  // product keeps no breakpoint but 0.5. Reading `f` from its front takes the coefficient 5 for
+  // the first element, an error of order 1. Both operand orders.
+  struct Live {
+    std::string name;
+    std::vector<double> control_points;
+    bool rational;
+    double f_move;
+  };
   const double delta = 0x1p-12;
   const double wide = 0x1p-8;
-  const bs::Bspline<T> f =
-      curve<T>(Dir{{0.0, 0.0, delta, 0.5, 1.0, 1.0}, 1}, {5.0, 2.0, 2.0, 3.0}, false);
   const std::vector<T> kg = cast_all<T>({0.0, 0.0, 1.0, 1.0});
   const bs::Bspline<T> g(
       bs::BsplineSpace<T>({bs::BsplineSpace1D<T>::from_state(sp(kg), 1, false, wide)}),
       sp(cast_all<T>({0.3, 1.7})), false);
-  REQUIRE(dir_space<T>(f, 0).tolerance() < delta);
   REQUIRE(dir_space<T>(g, 0).tolerance() > delta);
-  for (const bool swap : {false, true}) {
-    CAPTURE(swap);
-    const bs::Bspline<T>& a = swap ? g : f;
-    const bs::Bspline<T>& b = swap ? f : g;
-    const bs::Bspline<T> h = bs::multiply<T>(a, b);
-    const bs::BsplineSpace1D<T> s0 = dir_space<T>(h, 0);
-    expect_structure(interior_structure<T>(s0), {{0.5, 2}}, s0.tolerance());
-    expect_product_values<T>(a, b, h, Route::bezier);
+  const std::array<Live, 3> lives = {
+      Live{.name = "constant over the absorbed element",
+           .control_points = {5.0, 2.0, 2.0, 3.0},
+           .rational = false,
+           .f_move = 0.0},
+      Live{.name = "not constant over the absorbed element",
+           .control_points = {5.0, 2.0, 4.0, 3.0},
+           .rational = false,
+           .f_move = delta},
+      Live{.name = "rational, numerator and weight not constant",
+           .control_points = {5.0, 5.0, 2.0, 1.0, 6.0, 1.5, 3.0, 1.0},
+           .rational = true,
+           .f_move = delta}};
+  for (const Live& live : lives) {
+    CAPTURE(live.name);
+    const bs::Bspline<T> f =
+        curve<T>(Dir{{0.0, 0.0, delta, 0.5, 1.0, 1.0}, 1}, live.control_points, live.rational);
+    REQUIRE(dir_space<T>(f, 0).tolerance() < delta);
+    for (const bool swap : {false, true}) {
+      CAPTURE(swap);
+      const bs::Bspline<T>& a = swap ? g : f;
+      const bs::Bspline<T>& b = swap ? f : g;
+      const bs::Bspline<T> h = bs::multiply<T>(a, b);
+      const bs::BsplineSpace1D<T> s0 = dir_space<T>(h, 0);
+      expect_structure(interior_structure<T>(s0), {{0.5, 2}}, s0.tolerance());
+      const KnotMoves moves =
+          swap ? KnotMoves{.f = 0.0, .g = live.f_move} : KnotMoves{.f = live.f_move, .g = 0.0};
+      expect_product_values<T>(a, b, h, Route::bezier, 1, moves);
+    }
   }
 }
 
