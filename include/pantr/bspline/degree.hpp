@@ -769,9 +769,12 @@ namespace detail {
 ///         (`bincoeff_max_n`, also when `degree + increment` overflows `long long`, which the
 ///         message states as a bound and not as a degree); a direction to be elevated repeats a
 ///         knot more than `degree + 1` times (a space of degree 0 can); one is not periodic and its
-///         knot vector is not clamped; or one is periodic and `to_open_1d` refuses it (a seam with
+///         knot vector is not clamped; one is periodic and `to_open_1d` refuses it (a seam with
 ///         more than `degree + 1` copies, which only a space of degree 0 holds, or a knot distinct
-///         from the seam within `tol` of it).
+///         from the seam within `tol` of it); one is periodic of degree 0, whose elevated form
+///         repeats the seam `increment + 1` times, above the new degree, a discontinuous seam that
+///         `to_periodic_1d` refuses (`check_boundary_multiplicity`; elevate the open form
+///         instead).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> elevate_degree(const Bspline<T>& b,
                                         std::span<const long long> increments) {
@@ -927,9 +930,12 @@ inline void check_periodic_reduction_size(int new_degree, int dec, std::int64_t 
 ///     value_error: Invalid decrements (the number does not match the dimension; one is negative;
 ///         none is positive; one exceeds the degree); one is not periodic and its knot vector is
 ///         not clamped; one is periodic and `to_open_1d` refuses it (a knot distinct from the seam
-///         within `tol` of it); one is periodic and its reduced space would have fewer than
-///         `degree + 1` basis functions (`detail::check_periodic_reduction_size`); or a rational
-///         result has a control weight that is not strictly positive.
+///         within `tol` of it); one is periodic and the reduction reaches degree 0, where a
+///         periodic knot vector has no ghost knots (`to_periodic_1d` refuses it by
+///         `check_boundary_multiplicity`; reduce the open form instead); one is periodic and its
+///         reduced space would have fewer than `degree + 1` basis functions
+///         (`detail::check_periodic_reduction_size`); or a rational result has a control weight
+///         that is not strictly positive.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> reduce_degree(const Bspline<T>& b, std::span<const long long> decrements) {
   if (decrements.size() != b.dim()) {
