@@ -1480,6 +1480,27 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`insert_knots`, `elevate_degree`, `reduce_degree` and the derivative of a rational periodic
+  direction, when its domain lies far from the origin** (issue #129) return the result. The knots
+  of a periodic space are periodic only to rounding of their absolute coordinates, so the spline
+  over them has two end values that differ by about one unit in the last place of the offset over
+  the knot spacing, times the control-point magnitude: far from the origin, more than the seam
+  budget, a round-off floor in the control points alone. The four calls raised `ValueError` ("The
+  B-spline is not periodic", or a residual beyond tolerance) on a spline they were given as
+  periodic. The conversion back to periodic form now adds to its budgets the gap those knots imply,
+  `32 degree E M / h` (`E` the largest defect of the periodic structure, `M` the control-point
+  magnitude, `h` the smallest knot gap), from the periodic input of the call; a spline given in
+  open form keeps the budgets it had, and a seam open by `1e-6 M` is still refused. For the
+  derivative of a rational spline the expression is a heuristic, with the derivative's own degree
+  and control-point magnitude, not a derived bound.
+- **`Bspline.reverse` of a periodic direction whose seam knot is repeated** (issue #128) returns the
+  reversed spline. Such a space may start its domain on any copy of the seam knot and ends it on the
+  first copy, and reflecting the knots reversed the order of the copies, so the reflected domain
+  ended on a later copy, which the space refuses: `reverse` raised `ValueError` about a knot vector
+  the caller had not built ("Keep only knots[0] to knots[8]"). The reflected knots are now moved by
+  the number of copies after the domain start, and the control points rolled with them. A space
+  whose domain starts on the last copy, as the periodic knot vectors the library builds do, is
+  reversed as before.
 - **A space built with `snap_knots=False` (or restored from a pickle) reads its stored knots value
   by value everywhere: its intervals, its Bézier pieces and its Bézier-like test follow
   `evaluate` and `slice`** (#107). Knots closer than the space's tolerance stay apart in such a

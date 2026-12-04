@@ -1,6 +1,7 @@
 """Tests for reverse and permute_directions methods on Bspline."""
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D
@@ -155,6 +156,123 @@ class TestBsplineReverse:
         vals_b = b.evaluate(pts)
         vals_rev = rev.evaluate((a + c) - pts)
         np.testing.assert_allclose(vals_b, vals_rev, atol=1e-14)
+
+
+def _seam_layout_knots(degree: int, seam: int, start_copy: int) -> list[float]:
+    """Build the periodic knot vector of period 1 whose seam knot ``0`` has ``seam`` copies.
+
+    The interior knots are ``1/8 .. 7/8`` and the domain ``[0, 1]`` starts on copy ``start_copy``
+    (from 0) of the seam knot and ends on the first copy of ``1``. Knot ``i`` is the knot
+    ``i - degree + start_copy`` of the doubly infinite sequence made of the tile
+    ``0 (seam times), 1/8, ..., 7/8``, shifted by one per tile. Every knot is dyadic.
+
+    Args:
+        degree (int): The degree.
+        seam (int): The number of copies of the seam knot, in ``[1, degree]``.
+        start_copy (int): The copy of the seam knot the domain starts on, in ``[0, seam)``.
+
+    Returns:
+        list[float]: ``2 * degree + 1 + seam + 7 - start_copy`` knots.
+    """
+    period = seam + 7
+    knots = []
+    for i in range(2 * degree + 1 + period - start_copy):
+        tile, at = divmod(i - degree + start_copy, period)
+        knots.append(tile + (0.0 if at < seam else (at - seam + 1) / 8.0))
+    return knots
+
+
+def _rounding_budget(dtype: type[np.floating], degree: int, cp: npt.NDArray[np.floating]) -> float:
+    """Return the bound on two evaluations of one spline by de Boor's algorithm, at one point.
+
+    Each evaluation is ``degree`` levels of convex combinations of values bounded by the largest
+    control point, each level adding at most one rounding of that magnitude and one more for the
+    combination's weights, so ``2 * (degree + 1) * eps * max|cp|`` bounds one, and twice that the
+    difference of two.
+
+    Args:
+        dtype (type[np.floating]): The storage type.
+        degree (int): The degree.
+        cp (npt.NDArray[np.floating]): The control points.
+
+    Returns:
+        float: The bound.
+    """
+    return 4.0 * (degree + 1) * float(np.finfo(dtype).eps) * float(np.max(np.abs(cp)))
+
+
+def _check_reversal(f: Bspline, degree: int) -> None:
+    """Check ``f.reverse()`` against ``f(1 - t)``, the reversed opened ``f``, and a second reversal.
+
+    Args:
+        f (Bspline): A periodic B-spline on ``[0, 1]``.
+        degree (int): Its degree.
+    """
+    dtype = np.float32 if np.dtype(f.dtype) == np.float32 else np.float64
+    tol = _rounding_budget(dtype, degree, f.control_points)
+    t: npt.NDArray[np.floating] = np.asarray(np.linspace(0.0, 1.0, 11), dtype=dtype)
+    r = f.reverse()
+    assert r.space.spaces[0].periodic
+    assert r.space.spaces[0].domain == f.space.spaces[0].domain
+    want = np.asarray(f.evaluate(np.asarray(1.0 - t, dtype=dtype)))
+    np.testing.assert_allclose(np.asarray(r.evaluate(t)), want, atol=tol, rtol=0.0)
+    via_open = f.to_open_bspline().reverse()
+    np.testing.assert_allclose(
+        np.asarray(r.evaluate(t)), np.asarray(via_open.evaluate(t)), atol=tol, rtol=0.0
+    )
+    rr = r.reverse()
+    old = f.space.spaces[0]
+    knot_tol = old.tolerance
+    np.testing.assert_allclose(rr.space.spaces[0].knots, old.knots, atol=knot_tol, rtol=0.0)
+    np.testing.assert_allclose(np.asarray(rr.evaluate(t)), np.asarray(f.evaluate(t)), atol=tol)
+
+
+class TestBsplineReversePeriodicSeam:
+    """A periodic direction with a repeated seam knot reverses, from whichever copy it starts."""
+
+    # The knots of the reported case: degree 2, the seam knot 0 doubled, the domain [0, 1] starting
+    # on the first copy of 0 and ending on the first copy of 1.
+    _REPORTED_KNOTS = (-0.5, -0.25, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.25)
+    _REPORTED_CONTROL_POINTS = (0.625, -0.75, 0.25, -0.125, 0.875)
+
+    def test_the_reported_layout(self) -> None:
+        """The doubled seam knot, which ``reverse`` refused, reverses to ``f(1 - t)``."""
+        space = BsplineSpace1D(np.array(self._REPORTED_KNOTS), 2, periodic=True)
+        cp = np.array(self._REPORTED_CONTROL_POINTS).reshape(-1, 1)
+        f = Bspline(BsplineSpace([space]), cp)
+        assert space.num_basis == 5
+        _check_reversal(f, 2)
+
+    def test_the_control_layout_with_a_simple_seam_knot_still_reverses(self) -> None:
+        """The same degree and domain with the seam knot simple."""
+        knots = np.array([-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5])
+        space = BsplineSpace1D(knots, 2, periodic=True)
+        cp = np.array([0.625, -0.75, 0.25, -0.125]).reshape(-1, 1)
+        _check_reversal(Bspline(BsplineSpace([space]), cp), 2)
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize(
+        ("degree", "seam", "start_copy"),
+        [
+            (degree, seam, start_copy)
+            for degree in range(1, 5)
+            for seam in range(1, degree + 1)
+            for start_copy in range(seam)
+        ],
+    )
+    def test_every_seam_layout(
+        self, degree: int, seam: int, start_copy: int, dtype: type[np.floating]
+    ) -> None:
+        """Degrees 1 to 4, seam multiplicities 1 to the degree, every copy the domain starts on."""
+        space = BsplineSpace1D(
+            np.array(_seam_layout_knots(degree, seam, start_copy), dtype=dtype),
+            degree,
+            periodic=True,
+        )
+        assert space.num_basis == seam + 7
+        # Dyadic control points of mixed sign: multiples of 1/8 in [-1, 1], all different in a row.
+        cp = ((np.arange(space.num_basis) * 5 % 17 - 8) / 8.0).astype(dtype).reshape(-1, 1)
+        _check_reversal(Bspline(BsplineSpace([space]), cp), degree)
 
 
 # ===========================================================================

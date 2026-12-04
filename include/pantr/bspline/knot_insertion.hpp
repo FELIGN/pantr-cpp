@@ -497,8 +497,11 @@ template <StorageFloat T>
           split.rest.empty()
               ? std::move(open)
               : insert_knots_1d<T>(open.knots, p, open.ctrl.template view<2>(), split.rest, tol);
-      KnotsAndCtrl<T> per =
-          to_periodic_1d<T>(refined.knots, p, refined.ctrl.template view<2>(), m_bdy, tol);
+      // The stored knots are periodic to rounding, so the open form's seam is open by as much
+      // (`periodic_knot_allowance`).
+      const double allowance = periodic_knot_allowance<T>(space, flat.flat());
+      KnotsAndCtrl<T> per = to_periodic_1d<T>(refined.knots, p, refined.ctrl.template view<2>(),
+                                              m_bdy, tol, std::nullopt, allowance);
       refined_space = BsplineSpace1D<T>(std::span<const T>(per.knots), p, true);
       next = bezier::detail::unflatten_along_axis<T>(per.ctrl.template view<2>(), shape, d);
       shape[d] = per.ctrl.shape()[0];

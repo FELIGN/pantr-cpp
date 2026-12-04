@@ -15,6 +15,8 @@
 #include <pantr/bezier/detail/along_axis.hpp>
 #include <pantr/bspline/blossom.hpp>
 #include <pantr/bspline/bspline.hpp>
+#include <pantr/bspline/degree.hpp>
+#include <pantr/bspline/derivative_rational.hpp>
 #include <pantr/bspline/evaluate.hpp>
 #include <pantr/bspline/knot_factories.hpp>
 #include <pantr/bspline/knot_insertion.hpp>
@@ -715,6 +717,221 @@ TEST_CASE("to_periodic: the budgets are the conservative tier times the magnitud
         static_cast<double>(pantr::tolerance::get_conservative<float>()));
 }
 
+namespace {
+
+/// The exact `k`-th derivative of the homogeneous coordinates of a periodic net at `x`.
+std::vector<Rational> exact_hom(const ExactNet& net, const Rational& x, std::size_t wrap, int k) {
+  oracle::BasisAt at(net.u, net.p, x);
+  const std::size_t cols = net.P[0].size();
+  std::vector<Rational> out(cols, Rational(0));
+  const std::size_t first = at.span() - static_cast<std::size_t>(net.p);
+  for (std::size_t j = 0; j <= static_cast<std::size_t>(net.p); ++j) {
+    const std::size_t i = first + j;
+    const Rational w = at.deriv(i, k);
+    if (w != 0) {
+      for (std::size_t c = 0; c < cols; ++c) {
+        out[c] += w * net.P[i % wrap][c];
+      }
+    }
+  }
+  return out;
+}
+
+/// The knots of the reproduction spline of the far-from-the-origin tests over `start`: degree 2,
+/// `C^1`, 11 intervals of a length that is not dyadic.
+std::vector<double> far_knots(double start) {
+  return bs::uniform_periodic_knots<double>(11, 2, 1, start, start + 0.015914817195152864);
+}
+
+const std::vector<double> kFarNet = {-2.645487450979539,  -1.8692509416647929, 0.6080829130314829,
+                                     1.4067418536557301,  0.81913899529762,    0.8817397837044753,
+                                     0.02424519493729997, -0.6639941433448656, -0.1447436490984641,
+                                     0.903088589276971,   -0.5947862241469354};
+
+ExactNet exact_net_of(const bs::Bspline<double>& b, std::size_t cols) {
+  const auto space = b.space().spaces()[0];
+  return exact_net(std::vector<double>(space.knots().begin(), space.knots().end()), space.degree(),
+                   std::vector<double>(b.control_points().begin(), b.control_points().end()), cols);
+}
+
+Rational abs_rational(const Rational& v) {
+  if (v < 0) {
+    return Rational(-v);
+  }
+  return v;
+}
+
+}  // namespace
+
+TEST_CASE("reduce_degree: a periodic spline far from the origin is not refused") {
+  // Metamorphic relation: the reduction is an approximation, so the oracle is that reducing the
+  // spline translated to the origin gives the same function translated back, to the effect of the
+  // knot defect (taken as the exact end-value gap of the input plus the tolerance of the
+  // refinement test above). Observed, not proved.
+  const double length = 0.015914817195152864;
+  const std::vector<long long> dec{1};
+  const bs::Bspline<double> origin = curve<double>(far_knots(0.0), 2, kFarNet, true);
+  const bs::Bspline<double> origin_reduced =
+      bs::reduce_degree<double>(origin, std::span<const long long>(dec));
+  const ExactNet at_origin = exact_net_of(origin_reduced, 1);
+  const auto origin_n = static_cast<std::size_t>(origin_reduced.space().spaces()[0].num_basis());
+  for (const double start : {1e3, 99999.98545362042}) {
+    CAPTURE(start);
+    const std::vector<double> knots = far_knots(start);
+    const bs::Bspline<double> per = curve<double>(knots, 2, kFarNet, true);
+    bs::Bspline<double> reduced = per;
+    REQUIRE_NOTHROW(reduced = bs::reduce_degree<double>(per, std::span<const long long>(dec)));
+    const auto space = reduced.space().spaces()[0];
+    REQUIRE(space.periodic());
+    CHECK(space.degree() == 1);
+    const ExactNet got = exact_net_of(reduced, 1);
+    const ExactNet input = exact_net(knots, 2, kFarNet, 1);
+    const auto [lo, hi] = per.space().spaces()[0].domain();
+    const Rational gap = abs_rational(exact_curve(input, oracle::exact(lo), kFarNet.size())[0] -
+                                      exact_curve(input, oracle::exact(hi), kFarNet.size())[0]);
+    const double bound = 1e-12 + static_cast<double>(gap);
+    for (int j = 0; j < 100; ++j) {
+      const Rational offset = oracle::exact(length) * Rational(j, 100);
+      const Rational x = oracle::exact(lo) + offset;
+      const Rational d =
+          abs_rational(exact_curve(got, x, static_cast<std::size_t>(space.num_basis()))[0] -
+                       exact_curve(at_origin, offset, origin_n)[0]);
+      CHECK(static_cast<double>(d) <= bound);
+    }
+  }
+}
+
+TEST_CASE("derivative_rational: a periodic spline far from the origin is not refused") {
+  // The oracle is the exact quotient rule over the stored knots, f' = (N' - f W') / W. The result
+  // is exactly periodic, so it cannot agree with f' at both ends better than f' does with itself:
+  // the bound is that gap plus the conservative tier times the derivative's magnitude.
+  const std::vector<double> weights = {1.002738500170148,  1.8574042765875693, 1.0335855753054644,
+                                       1.729655446429944,  1.175655620602559,  1.8631789223498867,
+                                       1.5414612202490918, 1.2997118905373848, 1.4226872211976584,
+                                       1.028319671145463,  1.1242832764995638};
+  const std::vector<double> net = {0.1257302210933933,  -0.1321048632913019, 0.6404226504432821,
+                                   0.10490011715303971, -0.535669373161111,  0.36159505490948474,
+                                   1.3040000451301372,  0.9470809631292422,  -0.7037352358069926,
+                                   -1.2654214710460525, -0.6232744625373522};
+  std::vector<double> hom;
+  for (std::size_t i = 0; i < net.size(); ++i) {
+    hom.push_back(net[i] * weights[i]);
+    hom.push_back(weights[i]);
+  }
+  const double tier = static_cast<double>(pantr::tolerance::get_conservative<double>());
+  for (const double start : {1e3, 99999.98545362042}) {
+    CAPTURE(start);
+    const std::vector<double> knots = far_knots(start);
+    std::vector<bs::BsplineSpace1D<double>> spaces;
+    spaces.push_back(space_1d<double>(knots, 2, true));
+    const bs::Bspline<double> f(bs::BsplineSpace<double>(std::move(spaces)), sp(hom), true);
+    bs::Bspline<double> d = f;
+    REQUIRE_NOTHROW(d = bs::derivative_rational<double>(f, 0));
+    const auto ds = d.space().spaces()[0];
+    REQUIRE(ds.periodic());
+    const ExactNet input = exact_net(knots, 2, hom, 2);
+    const ExactNet got = exact_net_of(d, 2);
+    const auto [lo, hi] = f.space().spaces()[0].domain();
+    const auto want_at = [&](const Rational& x) -> Rational {
+      const auto h0 = exact_hom(input, x, net.size(), 0);
+      const auto h1 = exact_hom(input, x, net.size(), 1);
+      return (h1[0] - h0[0] / h0[1] * h1[1]) / h0[1];
+    };
+    const Rational a = oracle::exact(lo);
+    const Rational b = oracle::exact(hi);
+    const Rational gap = abs_rational(want_at(a) - want_at(b));
+    std::vector<Rational> want;
+    std::vector<Rational> xs;
+    double scale = 0.0;
+    for (int j = 0; j <= 100; ++j) {
+      xs.push_back(a + (b - a) * Rational(j, 100));
+      want.push_back(want_at(xs.back()));
+      scale = (std::max)(scale, std::abs(static_cast<double>(want.back())));
+    }
+    const double bound = tier * scale + static_cast<double>(gap);
+    for (std::size_t j = 0; j < xs.size(); ++j) {
+      const auto h = exact_hom(got, xs[j], static_cast<std::size_t>(ds.num_basis()), 0);
+      CHECK(static_cast<double>(abs_rational(h[0] / h[1] - want[j])) <= bound);
+    }
+  }
+}
+
+TEST_CASE(
+    "periodic_knot_allowance: zero for exact knots, an upper bound on the seam gap otherwise") {
+  const std::vector<double> net = {-2.645487450979539,  -1.8692509416647929, 0.6080829130314829,
+                                   1.4067418536557301,  0.81913899529762,    0.8817397837044753,
+                                   0.02424519493729997, -0.6639941433448656, -0.1447436490984641,
+                                   0.903088589276971,   -0.5947862241469354};
+  const double length = 0.015914817195152864;
+  const double magnitude = bs::control_point_magnitude<double>(sp(net));
+  // Dyadic knots are exactly periodic: nothing to allow for (an exactly representable case).
+  {
+    const std::vector<double> exact = bs::uniform_periodic_knots<double>(8, 2, 1, 0.0, 1.0);
+    const std::vector<double> cp = values(8, 1);
+    CHECK(bs::periodic_knot_allowance<double>(bs::BsplineSpace1D<double>(sp(exact), 2, true),
+                                              sp(cp)) == 0.0);
+  }
+  double allowance_far = 0.0;
+  for (const double start : {0.0, 1e3, 99999.98545362042}) {
+    CAPTURE(start);
+    const std::vector<double> knots =
+        bs::uniform_periodic_knots<double>(11, 2, 1, start, start + length);
+    const bs::BsplineSpace1D<double> space(sp(knots), 2, true);
+    const double allowance = bs::periodic_knot_allowance<double>(space, sp(net));
+    // The oracle: the exact gap between the end values of the spline over the stored knots.
+    const ExactNet input = exact_net(knots, 2, net, 1);
+    const auto [lo, hi] = space.domain();
+    Rational gap = exact_curve(input, oracle::exact(lo), net.size())[0] -
+                   exact_curve(input, oracle::exact(hi), net.size())[0];
+    if (gap < 0) {
+      gap = -gap;
+    }
+    CHECK(static_cast<double>(gap) <= allowance);
+    // Metamorphic: the allowance scales with the control-point magnitude (a power of two is exact).
+    std::vector<double> doubled = net;
+    for (double& v : doubled) {
+      v *= 2.0;
+    }
+    CHECK(bs::periodic_knot_allowance<double>(space, sp(doubled)) == 2.0 * allowance);
+    // Short of the `1e-6 max|ctrl|` of a seam that is genuinely open.
+    CHECK(allowance < 1e-6 * magnitude);
+    allowance_far = allowance;
+  }
+  CHECK(allowance_far > 0.0);
+}
+
+TEST_CASE("to_periodic: a seam open by 1e-6 max|ctrl| is refused with the knot allowance") {
+  const std::vector<double> net = {-2.645487450979539,  -1.8692509416647929, 0.6080829130314829,
+                                   1.4067418536557301,  0.81913899529762,    0.8817397837044753,
+                                   0.02424519493729997, -0.6639941433448656, -0.1447436490984641,
+                                   0.903088589276971,   -0.5947862241469354};
+  const double length = 0.015914817195152864;
+  const double magnitude = bs::control_point_magnitude<double>(sp(net));
+  for (const double start : {0.0, 99999.98545362042}) {
+    CAPTURE(start);
+    const std::vector<double> knots =
+        bs::uniform_periodic_knots<double>(11, 2, 1, start, start + length);
+    const bs::BsplineSpace1D<double> space(sp(knots), 2, true);
+    const double allowance = bs::periodic_knot_allowance<double>(space, sp(net));
+    const double tol = space.tolerance();
+    const bs::KnotsAndCtrl<double> open = bs::to_open_1d<double>(
+        sp(knots), 2, mdview<const double, 2>(net.data(), net.size(), 1), true, tol);
+    std::vector<double> cp(open.ctrl.flat().begin(), open.ctrl.flat().end());
+    const auto convert = [&](const std::vector<double>& c) {
+      return bs::to_periodic_1d<double>(sp(open.knots), 2,
+                                        mdview<const double, 2>(c.data(), c.size(), 1), 2, tol,
+                                        std::nullopt, allowance);
+    };
+    // The control: with the end control points equal the conversion at C^0 succeeds.
+    cp.back() = cp.front();
+    CHECK_NOTHROW(static_cast<void>(convert(cp)));
+    // The ends differ by 1e-6 max|ctrl|: refused as not periodic, allowance and all.
+    cp.back() = cp.front() + 1e-6 * magnitude;
+    CHECK_THROWS_WITH_AS(static_cast<void>(convert(cp)),
+                         doctest::Contains("The B-spline is not periodic"), pantr::value_error);
+  }
+}
+
 TEST_CASE("to_periodic: the ghost knots of a vector with fewer entries than ghosts") {
   // A tile of one entry and three ghosts per side: the left loop takes three passes and keeps
   // them in the order they were made (a vector no space accepts; see build_periodic_knot_vector).
@@ -765,6 +982,64 @@ TEST_CASE_TEMPLATE("insert_knots: a periodic direction stays periodic and keeps 
         d = -d;
       }
       CHECK(static_cast<double>(d) <= tol);
+    }
+  }
+}
+
+TEST_CASE("insert_knots and elevate_degree: a periodic spline far from the origin is not refused") {
+  // 11 intervals of the length below, whose knots are not dyadic: at an offset the stored knots
+  // are periodic only up to the rounding of their coordinates, so the spline over them has two
+  // end values that differ by far more than round-off, and the conversion back to periodic form
+  // refused it as "not periodic". The net is the first of `default_rng(424242)`, refused at both.
+  const double length = 0.015914817195152864;
+  const std::vector<double> net = {-2.645487450979539,  -1.8692509416647929, 0.6080829130314829,
+                                   1.4067418536557301,  0.81913899529762,    0.8817397837044753,
+                                   0.02424519493729997, -0.6639941433448656, -0.1447436490984641,
+                                   0.903088589276971,   -0.5947862241469354};
+  const double tier = static_cast<double>(pantr::tolerance::get_conservative<double>());
+  const double magnitude = 2.65;  // the largest entry of the net in modulus, rounded up
+  for (const double start : {1e3, 99999.98545362042}) {
+    CAPTURE(start);
+    const std::vector<double> knots =
+        bs::uniform_periodic_knots<double>(11, 2, 1, start, start + length);
+    const bs::Bspline<double> per = curve<double>(knots, 2, net, true);
+    const ExactNet input = exact_net(knots, 2, net, 1);
+    // The exact end values of the input over its stored knots, and how far apart they are.
+    const auto [lo, hi] = per.space().spaces()[0].domain();
+    const Rational a = oracle::exact(lo);
+    const Rational b = oracle::exact(hi);
+    Rational defect = exact_curve(input, a, net.size())[0] - exact_curve(input, b, net.size())[0];
+    if (defect < 0) {
+      defect = -defect;
+    }
+    // Beyond the former budget, so this is the input's own property, not an arithmetic error.
+    CHECK(static_cast<double>(defect) > tier * magnitude);
+    // A result is exactly periodic, so it cannot agree with the input at both ends better than
+    // the input's own defect: the bound is that defect plus the conservative tier.
+    const double bound = static_cast<double>(defect) + tier * magnitude;
+
+    const std::vector<double> mid = {0.5 * (lo + hi)};
+    bs::Bspline<double> inserted = per;
+    REQUIRE_NOTHROW(inserted = bs::insert_knots<double>(
+                        per, std::vector<std::span<const double>>{std::span<const double>(mid)}));
+    const std::vector<long long> inc{1};
+    bs::Bspline<double> elevated = per;
+    REQUIRE_NOTHROW(elevated = bs::elevate_degree<double>(per, std::span<const long long>(inc)));
+    for (const bs::Bspline<double>& result : {inserted, elevated}) {
+      const auto space = result.space().spaces()[0];
+      REQUIRE(space.periodic());
+      const std::vector<double> rk(space.knots().begin(), space.knots().end());
+      const std::vector<double> rcp(result.control_points().begin(), result.control_points().end());
+      const ExactNet got = exact_net(rk, space.degree(), rcp, 1);
+      for (int j = 0; j <= 100; ++j) {
+        const Rational x = a + (b - a) * Rational(j, 100);
+        Rational d = exact_curve(input, x, net.size())[0] -
+                     exact_curve(got, x, static_cast<std::size_t>(space.num_basis()))[0];
+        if (d < 0) {
+          d = -d;
+        }
+        CHECK(static_cast<double>(d) <= bound);
+      }
     }
   }
 }
