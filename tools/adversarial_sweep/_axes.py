@@ -74,9 +74,10 @@ SEED: Final = 20260814
 _DEGREES_SMOKE: Final = (0, 1, 3)
 _DEGREES_FULL: Final = (0, 1, 2, 3, 15, 62)
 """Degree axis. 0-3 are the corners; 15 is high enough for binomial and Vandermonde
-conditioning to bite; 62 is the exact cliff where ``_bincoeff``'s integer recurrence
-wraps int64 (``_bspline_degree_core.py:22-67``), so any operation whose combined degree
-reaches it is a candidate for silent corruption."""
+conditioning to bite; 62 is the first degree past ``bincoeff_max_n`` (61, in
+``include/pantr/core/binomial.hpp``), the largest upper index the exact-integer binomial
+kernel serves, so any operation whose combined degree reaches it must refuse by name
+rather than return a corrupted value."""
 
 _DOMAIN_UNIT: Final = (0.0, 1.0)
 _DOMAINS_FULL: Final = (
