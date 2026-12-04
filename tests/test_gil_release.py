@@ -34,8 +34,10 @@ What it gives up. The criterion asks for ``_N_MIN`` ticks, not for ticks through
 releases the GIL for only part of its duration passes if that part is long enough to show them,
 where a comparison of the largest gap with half the call would have failed any call that holds it
 for more than half. The test shows that a call releases the GIL, not that it releases it for all of
-its work. The same holds for a case that builds its input inside the timed call (``_untimed``): a
-NumPy generator releases the GIL while it fills an array, so those ticks count for the call.
+its work. For the same reason each case builds its input outside the timed call: a NumPy generator
+releases the GIL while it fills an array, so ticks drawn there would count for the call. The one
+exception is ``quasi_interpolate_bspline``, which samples the user's function, Python, inside the
+call itself.
 
 How long a call takes depends on the machine, by far more for one bound by memory, whose speed
 follows the cache, so no fixed input is long enough on every machine: each case builds its input at
@@ -320,7 +322,11 @@ def _check_case(name: str, sized: _Sized) -> None:
 
 
 def _untimed(call: Callable[[int], object]) -> _Sized:
-    """A case whose call builds its own arguments, timed with them."""
+    """A case whose call builds its own arguments, timed with them.
+
+    Only for a case with nothing to build: a random input built in the call would count the ticks
+    NumPy's generator lets through while it fills, which a call holding the GIL could pass on.
+    """
     return lambda scale: lambda: lambda: call(scale)
 
 
@@ -329,16 +335,24 @@ def _wider(shape: tuple[int, ...], scale: int) -> tuple[int, ...]:
     return (*shape[:-1], shape[-1] * scale)
 
 
-def _scattered_fit(scale: int) -> object:
-    space = create_uniform_space(2, [7, 7, 7])
-    pts = _rng().random((8000 * scale, 3))
-    return fit_bspline(np.ones(8000 * scale), pts, space)
+def _scattered_fit(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        space = create_uniform_space(2, [7, 7, 7])
+        pts = _rng().random((8000 * scale, 3))
+        values = np.ones(8000 * scale)
+        return lambda: fit_bspline(values, pts, space)
+
+    return setup
 
 
-def _tensor_fit(scale: int) -> object:
-    space = create_uniform_space(3, [600, 600])
-    nodes = [np.linspace(0.0, 1.0, 1500 * scale), np.linspace(0.0, 1.0, 1500)]
-    return fit_bspline(_rng().random((1500 * scale, 1500)), nodes, space)
+def _tensor_fit(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        space = create_uniform_space(3, [600, 600])
+        nodes = [np.linspace(0.0, 1.0, 1500 * scale), np.linspace(0.0, 1.0, 1500)]
+        values = _rng().random((1500 * scale, 1500))
+        return lambda: fit_bspline(values, nodes, space)
+
+    return setup
 
 
 def _qi(scale: int) -> object:
@@ -346,14 +360,22 @@ def _qi(scale: int) -> object:
     return quasi_interpolate_bspline(lambda pts: np.ones(pts.shape[0]), space)
 
 
-def _bezier_scattered_fit(scale: int) -> object:
-    pts = _rng().random((20000 * scale, 2))
-    return fit_bezier(np.ones(20000 * scale), pts, degree=[25, 25])
+def _bezier_scattered_fit(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        pts = _rng().random((20000 * scale, 2))
+        values = np.ones(20000 * scale)
+        return lambda: fit_bezier(values, pts, degree=[25, 25])
+
+    return setup
 
 
-def _bezier_tensor_fit(scale: int) -> object:
-    nodes = [np.linspace(0.0, 1.0, 400), np.linspace(0.0, 1.0, 400)]
-    return fit_bezier(_rng().random((400, 400, 50 * scale)), nodes, degree=[60, 60])
+def _bezier_tensor_fit(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        nodes = [np.linspace(0.0, 1.0, 400), np.linspace(0.0, 1.0, 400)]
+        values = _rng().random((400, 400, 50 * scale))
+        return lambda: fit_bezier(values, nodes, degree=[60, 60])
+
+    return setup
 
 
 def _on(cp: Callable[[], npt.NDArray[np.float64]], op: Callable[[Bezier], object]) -> _Setup:
@@ -375,14 +397,30 @@ def _net(shape: tuple[int, ...]) -> Callable[[], npt.NDArray[np.float64]]:
     return lambda: _rng().random(shape)
 
 
-def _reduction_error(scale: int) -> object:
-    reduction_cache_clear()  # the exact operators are built in the call, not found in the table
-    return Bezier(_rng().random(_wider(_REDUCIBLE_SHAPE, scale))[:62]).degree_reduction_error(1)
+def _reduction_error(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        b = Bezier(_rng().random(_wider(_REDUCIBLE_SHAPE, scale))[:62])
+
+        def call() -> object:
+            reduction_cache_clear()  # the exact operators are built in the call, not found
+            return b.degree_reduction_error(1)
+
+        return call
+
+    return setup
 
 
-def _minimize(scale: int) -> object:
-    reduction_cache_clear()  # the first trial's exact operator is built in the call
-    return Bezier(_rng().random((61, 2 * scale))).minimize_degree()
+def _minimize(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        b = Bezier(_rng().random((61, 2 * scale)))
+
+        def call() -> object:
+            reduction_cache_clear()  # the first trial's exact operator is built in the call
+            return b.minimize_degree()
+
+        return call
+
+    return setup
 
 
 def _compose(scale: int) -> _Setup:
@@ -722,12 +760,12 @@ SETUPS: dict[str, _Sized] = {
     # the basis products, 256 * 76^2 * 76^2, which do not grow with the coordinates.
     "compose": _compose,
     "reduce_degree": lambda s: _on(_net(_wider(_REDUCIBLE_SHAPE, s)), lambda b: b.reduce_degree(1)),
-    "degree_reduction_error": _untimed(_reduction_error),
-    "minimize_degree": _untimed(_minimize),
-    "fit_bezier scattered": _untimed(_bezier_scattered_fit),
-    "fit_bezier tensor": _untimed(_bezier_tensor_fit),
-    "fit_bspline scattered": _untimed(_scattered_fit),
-    "fit_bspline tensor": _untimed(_tensor_fit),
+    "degree_reduction_error": _reduction_error,
+    "minimize_degree": _minimize,
+    "fit_bezier scattered": _bezier_scattered_fit,
+    "fit_bezier tensor": _bezier_tensor_fit,
+    "fit_bspline scattered": _scattered_fit,
+    "fit_bspline tensor": _tensor_fit,
     "quasi_interpolate_bspline": _untimed(_qi),
     # 2500^2 cells of 4 stores each, 4500^2 of 4 operations each, and 1500^2 and 1000^2 cells of
     # 4 + 5 operations each: above the threshold.
