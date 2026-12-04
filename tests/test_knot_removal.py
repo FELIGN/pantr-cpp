@@ -606,9 +606,8 @@ class TestDefaultToleranceIsARoundOffFloor:
         Oracle: the original knot vector, and an explicit ``tol=1e-10`` removal on the same
         input (the issue's control), which removes the copy and so shows it is removable.
 
-        Only the start of the domain: at ``63/64`` A5.8 keeps the amplified one of its two
-        estimates of the meeting control point, and the removal moves the curve by more than
-        the floor in some seeds, so the copy rightly stays there.
+        The mirror image, a copy at ``63/64``, is pinned by
+        ``test_a_single_copy_near_either_clamped_end_gets_the_same_default_verdict``.
         """
         degree, knot = 4, 1.0 / 64.0
         control_tol = 1e-10  # the issue's control: an explicit budget far above round-off
@@ -630,6 +629,60 @@ class TestDefaultToleranceIsARoundOffFloor:
             if by_default.space.spaces[0].knots.size != knots.size:
                 left_by_default.append(seed)
         assert left_by_default == []
+
+    @pytest.mark.parametrize("rational", [True, False])
+    def test_a_single_copy_near_either_clamped_end_gets_the_same_default_verdict(
+        self, rational: bool
+    ) -> None:
+        """A spline and its mirror image get the same default verdict.
+
+        Regression for issue #135.  A5.8's odd case builds two estimates of the control
+        point where its two reconstructions meet, and keeps one.  Keeping the right-hand
+        one always kept the amplified estimate near the end of the domain (its chain divides
+        by the small blending weights) and the accurate one near the start, so the copy at
+        ``1/64`` came out in every seed while the copy at ``63/64`` of the same net reflected
+        bit for bit stayed in most.  The kept estimate is now the one whose chain divides by
+        the larger product of blending weights.
+
+        Oracle: the mirror symmetry itself, a metamorphic relation.  ``u -> 1 - u`` with the
+        control rows reversed is the same curve, so the counts of seeds that keep the copy
+        at the two ends must agree; at ``1/64`` the count is 0 (issue #61), which is the
+        control that the nets are removable at round-off.
+        """
+        degree = 4
+        knots = np.array([0.0] * (degree + 1) + [0.25, 0.75] + [1.0] * (degree + 1))
+        space = BsplineSpace1D(knots, degree)
+
+        def kept(spline: Bspline, knot: float) -> bool:
+            before = spline.space.spaces[0].knots.size
+            return bool(spline.remove_knots(knot).space.spaces[0].knots.size == before)
+
+        kept_at_start: list[int] = []
+        kept_at_end: list[int] = []
+        for seed in range(128):
+            rng = np.random.default_rng(seed)
+            cp = rng.uniform(-1.0, 1.0, (space.num_basis, 3))
+            if rational:
+                cp[:, 2] = 1.5 + cp[:, 2] / 2.0  # a positive weight column
+            fine = Bspline(BsplineSpace([space]), cp, is_rational=rational).insert_knots(
+                np.array([1.0 / 64.0])
+            )
+            mirrored_knots = np.ascontiguousarray(
+                1.0 - np.asarray(fine.space.spaces[0].knots)[::-1]
+            )
+            mirrored = Bspline(
+                BsplineSpace([BsplineSpace1D(mirrored_knots, degree)]),
+                np.ascontiguousarray(np.asarray(fine.control_points)[::-1]),
+                is_rational=rational,
+            )
+            if kept(fine, 1.0 / 64.0):
+                kept_at_start.append(seed)
+            if kept(mirrored, 63.0 / 64.0):
+                kept_at_end.append(seed)
+        assert len(kept_at_end) == len(kept_at_start), (
+            f"copy kept at 1/64 in {len(kept_at_start)}/128 seeds, at its mirror 63/64 in "
+            f"{len(kept_at_end)}/128 (seeds {kept_at_end})"
+        )
 
     @pytest.mark.parametrize(
         ("degree", "knot"), [(4, 1.0 / 64.0), (3, 1.0 / 1024.0), (5, 1.0 / 1024.0)]
