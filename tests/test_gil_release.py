@@ -1,15 +1,51 @@
 """Long compiled calls release the GIL, so other Python threads run meanwhile; short ones keep it.
 
-Each long case runs one call long enough to take a visible time while a second thread wakes every
-millisecond and records when it ran. A call that holds the GIL blocks that thread for its whole
-duration; one that releases it leaves gaps of about the wake period. The assertion compares the
-largest gap with half the call's duration, a margin of an order of magnitude over the wake period
-wherever the call takes tens of milliseconds. How long a call takes depends on the machine, by far
-more for one bound by memory, whose speed follows the cache, so no fixed input is long enough on
-every machine: each case builds its input at a scale, starts at one where the call is already
-above the work at which the binding releases the GIL (``gil_release_min_ops`` in
-``bindings/src/arrays.hpp``), or builds a high-degree exact reduction operator the process table
-does not hold yet, and is grown on the machine that runs it until the call is long enough to tell.
+Each long case runs one call long enough to take a visible time while a second thread, the ticker,
+wakes every millisecond and records when it ran. The test counts the ticks strictly inside the call
+and passes a try that shows at least ``_N_MIN`` of them.
+
+What a held GIL allows. Compiled code that holds the GIL lets no other thread run, so the ticker
+cannot tick while it runs. It gets in only at a bytecode boundary of the Python around the compiled
+call: at the start, if its wake is already pending, and at the end, when the GIL it has waited for
+is handed over before the try ends. After a tick it sleeps a wake period, far longer than that
+Python takes, so there is no second tick at either end. A call that holds the GIL therefore shows
+at most ``_HELD_TICKS`` ticks, whatever its duration and whatever the machine does (the held call
+of ``test_a_held_compiled_call_leaves_the_ticker_at_most_two_ticks`` shows one). ``_N_MIN`` is four
+times that bound, a heuristic margin, not derived, for the Python between the compiled stretches: a
+thread waiting for the GIL gets it from running bytecode once per switch interval, so that Python
+yields about one tick per switch interval and a wake, and the margin lets through a held call whose
+Python part is shorter than about thirty milliseconds.
+
+What a released call shows, and the floor. The ticker wakes every ``p``, a wake period and the
+machine's oversleep, except that a loaded or shared host deschedules it for a stall ``S`` that no
+wake period predicts (the CI runners of #109 do, for tens of milliseconds). Both are measured in the
+same session, on a control that certainly does not hold the GIL: a sleeping call under the same
+ticker (``_control``). ``S`` is the largest gap over several tries and ``p`` the median gap. A
+released call of duration ``D`` with one stall of at most ``S`` in it shows about ``(D - S) / p``
+ticks, so a try tells only if ``D`` is at least ``S + _TICK_MARGIN * _N_MIN * p`` (``_floor``, and
+never under ``_MIN_DURATION``): then it shows ``_TICK_MARGIN * _N_MIN`` ticks, twice what the test
+asks for. The factor ``_TICK_MARGIN`` is a heuristic, not derived: the control is one finite sample
+of a stall with a tail, so it leaves room for a second stall of the size of ``_N_MIN`` wakes and
+bounds no more. The floor grows with one stall, not with a multiple of it, which is what lets a call
+of a few hundred milliseconds, all that the cases' memory and doubling caps allow, tell on a runner
+whose stalls run to many wake periods.
+
+What it gives up. The criterion asks for ``_N_MIN`` ticks, not for ticks throughout. A call that
+releases the GIL for only part of its duration passes if that part is long enough to show them,
+where a comparison of the largest gap with half the call would have failed any call that holds it
+for more than half. The test shows that a call releases the GIL, not that it releases it for all of
+its work. For the same reason each case builds its input outside the timed call: a NumPy generator
+releases the GIL while it fills an array, so ticks drawn there would count for the call. The one
+exception is ``quasi_interpolate_bspline``, which samples the user's function, Python, inside the
+call itself.
+
+How long a call takes depends on the machine, by far more for one bound by memory, whose speed
+follows the cache, so no fixed input is long enough on every machine: each case builds its input at
+a scale, starts at one where the call is already above the work at which the binding releases the
+GIL (``gil_release_min_ops`` in ``bindings/src/arrays.hpp``), or builds a high-degree exact
+reduction operator the process table does not hold yet, and is grown on the machine that runs it
+until the call is long enough to tell, which is at least the floor.
+
 The cases cover the Bezier operations that reach the thread pool, the reductions and fits that run
 exact or dense solves, the grids' serial passes over their cells, and the B-spline refinements,
 modifications and CAD constructions. ``l2_project_bspline`` releases it too but is absent: its
@@ -26,12 +62,13 @@ import hashlib
 import itertools
 import math
 import os
+import statistics
 import sys
 import threading
 import time
 import tracemalloc
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -60,10 +97,23 @@ from pantr.grid import cell_quadrature, partition_grid, uniform_grid
 from pantr.quad import gauss_legendre_quadrature
 
 _WAKE_PERIOD = 0.001
-_MIN_DURATION = 0.02  # below this the gap and the wake period are not an order of magnitude apart
+_MIN_DURATION = 0.02  # the floor never goes under this: a shorter call is within a few wakes
+# What a held GIL allows (module docstring): a tick at each end of the compiled call.
+_HELD_TICKS = 2
+# A try passes with at least this many ticks: four times what a held GIL allows, a heuristic
+# margin, not derived, for the Python between the compiled stretches of a call.
+_N_MIN = 4 * _HELD_TICKS
+# A try tells only if it is long enough for this many times ``_N_MIN`` ticks after the control's
+# stall: a heuristic, not derived (module docstring), over one finite sample of a stall with a tail.
+_TICK_MARGIN = 2
 # A long case is grown until one try lasts three times the floor: a heuristic margin, not derived,
 # so that the later tries, which a drop in the machine's load can make faster, stay above the floor.
-_TARGET_DURATION = 3 * _MIN_DURATION
+_TARGET_FACTOR = 3
+# The control: this many sleeping calls of this duration under the ticker, each long beside the
+# wake period and short beside a case's target, so that its sample of stalls is of the size of a
+# case's try: a heuristic, not derived. Their largest gap is the stall, their median gap the period.
+_CONTROL_DURATION = 0.1
+_CONTROL_TRIES = 5
 # Growth doubles the scale at most this often: a heuristic bound, not derived, on how much faster
 # than the machine the cases were sized on another may run them. It catches a case whose call does
 # not lengthen with its scale, and bounds what the memory cap below cannot see.
@@ -82,15 +132,41 @@ type _Sized = Callable[[int], _Setup]
 """The setup of a case at a scale, which multiplies its input and, most often alike, its work."""
 
 
-def _largest_gap(call: Callable[[], object]) -> tuple[float, float]:
-    """Run ``call`` while a ticker thread wakes; return its duration and the largest gap.
+class _Try(NamedTuple):
+    """One call, timed under the ticker."""
+
+    duration: float
+    """The call's duration, in seconds."""
+    ticks: int
+    """The ticker's wakes strictly inside the call."""
+    gap: float
+    """The longest stretch of the call, in seconds, in which the ticker did not run."""
+    period: float
+    """The median stretch between two ticks, in seconds."""
+
+
+class _Control(NamedTuple):
+    """What the machine does to the ticker where nothing holds the GIL."""
+
+    stall: float
+    """The largest gap, in seconds."""
+    period: float
+    """The longest median gap of a try, in seconds."""
+
+
+_NO_STALL = _Control(stall=0.0, period=_WAKE_PERIOD)
+"""A control on a machine that never stalls the ticker and wakes it on time."""
+
+
+def _ticked(call: Callable[[], object]) -> _Try:
+    """Run ``call`` while a ticker thread wakes; return its duration and what the ticker did.
 
     Args:
         call (Callable[[], object]): The call to time.
 
     Returns:
-        tuple[float, float]: The call's duration and the longest stretch of it, in seconds, in
-        which the ticker did not run.
+        _Try: The call's duration, the ticks strictly inside it, the largest gap and the median gap,
+        in seconds. The call's result is destroyed after all are taken.
     """
     stamps: list[float] = []
     stop = threading.Event()
@@ -105,64 +181,99 @@ def _largest_gap(call: Callable[[], object]) -> tuple[float, float]:
     try:
         time.sleep(0.02)  # the ticker is running before the call starts
         t0 = time.perf_counter()
-        call()
+        result = call()
         t1 = time.perf_counter()
     finally:
         stop.set()
         ticker.join()
-    inside = [t0, *(s for s in stamps if t0 < s < t1), t1]
-    return t1 - t0, max(b - a for a, b in itertools.pairwise(inside))
+    del result  # destroyed under the GIL: after the window, which it would otherwise lengthen
+    ticks = [s for s in stamps if t0 < s < t1]
+    gaps = [b - a for a, b in itertools.pairwise([t0, *ticks, t1])]
+    return _Try(t1 - t0, len(ticks), max(gaps), statistics.median(gaps))
+
+
+def _control() -> _Control:
+    """Measure the stall and the period of the ticker where nothing holds the GIL.
+
+    The control is a sleeping call, which releases the GIL throughout, so every gap it shows is the
+    machine's: the ticker descheduled, or woken late.
+
+    Returns:
+        _Control: The largest gap, and the longest median gap, over ``_CONTROL_TRIES`` calls of
+        ``_CONTROL_DURATION``.
+    """
+    tries = [_ticked(lambda: time.sleep(_CONTROL_DURATION)) for _ in range(_CONTROL_TRIES)]
+    return _Control(max(t.gap for t in tries), max(t.period for t in tries))
+
+
+def _floor(control: _Control) -> float:
+    """The shortest try that tells a held GIL from a stalled ticker, given the control."""
+    return max(_MIN_DURATION, control.stall + _TICK_MARGIN * _N_MIN * control.period)
 
 
 def _rng() -> np.random.Generator:
     return np.random.default_rng(20261109)
 
 
-def _judge(name: str, tries: list[tuple[float, float]], tried: list[str]) -> None:
-    """Fail unless a try at least ``_MIN_DURATION`` long left the ticker a gap under half of it.
+def _judge(name: str, tries: list[_Try], tried: list[str], control: _Control) -> None:
+    """Fail unless a try at least ``_floor(control)`` long showed ``_N_MIN`` ticks.
 
-    A held GIL blocks the ticker for the whole call on every try, so it cannot pass; a released
-    one can still show a long gap when an oversubscribed machine deschedules the ticker, which is
-    why one clean try suffices.
+    A held GIL leaves at most ``_HELD_TICKS`` ticks on every try, so it cannot pass; a released
+    call can still lose ticks to a stall of the machine's, which is why one clean try suffices.
 
     Args:
         name (str): The case, for the failure message.
-        tries (list[tuple[float, float]]): Each try's duration and largest gap, the first of them
-            at least ``_MIN_DURATION`` long.
+        tries (list[_Try]): The tries, the first of them at least ``_floor(control)`` long.
         tried (list[str]): The scales grown through, for the failure message.
+        control (_Control): The stall and the period measured on the control (``_control``).
     """
-    telling = [(duration, gap) for duration, gap in tries if duration >= _MIN_DURATION]
-    assert any(gap < 0.5 * duration for duration, gap in telling), (
-        f"{name}: blocked {tries}; grown through {tried}"
+    floor = _floor(control)
+    telling = [t for t in tries if t.duration >= floor]
+    assert any(t.ticks >= _N_MIN for t in telling), (
+        f"{name}: blocked: ticks per try {[t.ticks for t in tries]} (duration "
+        f"{[round(t.duration, 4) for t in tries]} s) against {_N_MIN} needed in a try of at least "
+        f"{floor:.4f} s; control stall {control.stall:.4f} s, period {control.period:.4f} s; grown "
+        f"through {tried}"
     )
 
 
-def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float, float], list[str]]:
-    """Double a case's scale from 1 until a try lasts ``_TARGET_DURATION``; return the call and try.
+def _grown(
+    name: str, sized: _Sized, control: _Control
+) -> tuple[Callable[[], object], _Try, list[str]]:
+    """Double a case's scale from 1 until a try lasts the target; return the call and try.
 
-    Each scale's input is built and its call tried (``_largest_gap``) under ``tracemalloc``. At the
-    first scale whose try reaches ``_MIN_DURATION`` but not the target, the case is judged there
+    The floor is ``_floor(control)`` and the target ``_TARGET_FACTOR`` times it.
+
+    Each scale's input is built and its call tried (``_ticked``) under ``tracemalloc``. At the
+    first scale whose try reaches the floor but not the target, the case is judged there
     (``_judge``, on that try and two more) before it grows on: a call that holds the GIL at that
     scale and releases it at a larger one, as an estimate too low would make it, still fails.
     Growing past it cannot hide a held GIL: it only lengthens the block.
 
+    A large stall can put the target past what the caps allow. Where growth has to stop, by the
+    memory cap or the last doubling, at a scale whose try reached the floor, that scale is returned:
+    it tells, and only the target's margin for the later tries is missing.
+
     Args:
         name (str): The case, for the failure message.
         sized (_Sized): The case.
+        control (_Control): The stall and the period measured on the control (``_control``).
 
     Returns:
-        tuple[Callable[[], object], tuple[float, float], list[str]]: The call at the first scale
-        long enough, its arguments built; that try's duration and largest gap; and each scale tried,
-        with its try's duration and traced memory.
+        tuple[Callable[[], object], _Try, list[str]]: The call at the first scale long enough, or at
+        the last one growth reached where that one reached the floor, its arguments built; that
+        try; and each scale tried, with its try's duration and traced memory.
 
     Raises:
         pytest.fail.Exception: With each scale tried, if the doublings are spent or the next one
-            would pass ``_MAX_TRACED_BYTES``.
+            would pass ``_MAX_TRACED_BYTES`` short of the floor.
     """
+    floor = _floor(control)
+    target = _TARGET_FACTOR * floor
     tried: list[str] = []
     judged = False
     scale = 1
-    for _ in range(_MAX_DOUBLINGS + 1):
+    for doubling in range(_MAX_DOUBLINGS + 1):
         # Already on when Python runs with ``-X tracemalloc``: then it is left on, and only what
         # this scale adds is counted.
         tracing = tracemalloc.is_tracing()
@@ -173,31 +284,48 @@ def _grown(name: str, sized: _Sized) -> tuple[Callable[[], object], tuple[float,
         try:
             base = tracemalloc.get_traced_memory()[0]
             call = sized(scale)()
-            duration, gap = _largest_gap(call)
+            first = _ticked(call)
             peak = tracemalloc.get_traced_memory()[1] - base
         finally:
             if not tracing:
                 tracemalloc.stop()
-        tried.append(f"scale {scale}: {duration:.4f} s, {peak / 2**20:.1f} MiB")
-        if duration >= _TARGET_DURATION:
-            return call, (duration, gap), tried
-        if duration >= _MIN_DURATION and not judged:
-            _judge(name, [(duration, gap), *(_largest_gap(call) for _ in range(2))], tried)
+        tried.append(f"scale {scale}: {first.duration:.4f} s, {peak / 2**20:.1f} MiB")
+        if first.duration >= target:
+            return call, first, tried
+        if first.duration >= floor and not judged:
+            _judge(name, [first, *(_ticked(call) for _ in range(2))], tried, control)
             judged = True
+        capped = 2 * peak > _MAX_TRACED_BYTES  # the input grows about in proportion to the scale
+        if first.duration >= floor and (capped or doubling == _MAX_DOUBLINGS):
+            return call, first, tried
         del call  # the next scale's input is not built beside this one
-        if 2 * peak > _MAX_TRACED_BYTES:  # the input grows about in proportion to the scale
+        if capped:
             pytest.fail(
                 f"{name}: a doubling would pass the memory cap of {_MAX_TRACED_BYTES} bytes "
-                f"short of {_TARGET_DURATION} s; tried {tried}"
+                f"short of {floor} s; tried {tried}"
             )
         scale *= 2
-    pytest.fail(
-        f"{name}: shorter than {_TARGET_DURATION} s after {_MAX_DOUBLINGS} doublings: {tried}"
-    )
+    pytest.fail(f"{name}: shorter than {floor} s after {_MAX_DOUBLINGS} doublings: {tried}")
+
+
+def _check_case(name: str, sized: _Sized) -> None:
+    """Measure the control, grow a case until a try tells, and judge it on that try and two more.
+
+    Args:
+        name (str): The case, for the failure message.
+        sized (_Sized): The case.
+    """
+    control = _control()
+    call, first, tried = _grown(name, sized, control)
+    _judge(name, [first, *(_ticked(call) for _ in range(2))], tried, control)
 
 
 def _untimed(call: Callable[[int], object]) -> _Sized:
-    """A case whose call builds its own arguments, timed with them."""
+    """A case whose call builds its own arguments, timed with them.
+
+    Only for a case with nothing to build: a random input built in the call would count the ticks
+    NumPy's generator lets through while it fills, which a call holding the GIL could pass on.
+    """
     return lambda scale: lambda: lambda: call(scale)
 
 
@@ -206,16 +334,24 @@ def _wider(shape: tuple[int, ...], scale: int) -> tuple[int, ...]:
     return (*shape[:-1], shape[-1] * scale)
 
 
-def _scattered_fit(scale: int) -> object:
-    space = create_uniform_space(2, [7, 7, 7])
-    pts = _rng().random((8000 * scale, 3))
-    return fit_bspline(np.ones(8000 * scale), pts, space)
+def _scattered_fit(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        space = create_uniform_space(2, [7, 7, 7])
+        pts = _rng().random((8000 * scale, 3))
+        values = np.ones(8000 * scale)
+        return lambda: fit_bspline(values, pts, space)
+
+    return setup
 
 
-def _tensor_fit(scale: int) -> object:
-    space = create_uniform_space(3, [600, 600])
-    nodes = [np.linspace(0.0, 1.0, 1500 * scale), np.linspace(0.0, 1.0, 1500)]
-    return fit_bspline(_rng().random((1500 * scale, 1500)), nodes, space)
+def _tensor_fit(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        space = create_uniform_space(3, [600, 600])
+        nodes = [np.linspace(0.0, 1.0, 1500 * scale), np.linspace(0.0, 1.0, 1500)]
+        values = _rng().random((1500 * scale, 1500))
+        return lambda: fit_bspline(values, nodes, space)
+
+    return setup
 
 
 def _qi(scale: int) -> object:
@@ -223,14 +359,22 @@ def _qi(scale: int) -> object:
     return quasi_interpolate_bspline(lambda pts: np.ones(pts.shape[0]), space)
 
 
-def _bezier_scattered_fit(scale: int) -> object:
-    pts = _rng().random((20000 * scale, 2))
-    return fit_bezier(np.ones(20000 * scale), pts, degree=[25, 25])
+def _bezier_scattered_fit(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        pts = _rng().random((20000 * scale, 2))
+        values = np.ones(20000 * scale)
+        return lambda: fit_bezier(values, pts, degree=[25, 25])
+
+    return setup
 
 
-def _bezier_tensor_fit(scale: int) -> object:
-    nodes = [np.linspace(0.0, 1.0, 400), np.linspace(0.0, 1.0, 400)]
-    return fit_bezier(_rng().random((400, 400, 50 * scale)), nodes, degree=[60, 60])
+def _bezier_tensor_fit(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        nodes = [np.linspace(0.0, 1.0, 400), np.linspace(0.0, 1.0, 400)]
+        values = _rng().random((400, 400, 50 * scale))
+        return lambda: fit_bezier(values, nodes, degree=[60, 60])
+
+    return setup
 
 
 def _on(cp: Callable[[], npt.NDArray[np.float64]], op: Callable[[Bezier], object]) -> _Setup:
@@ -252,14 +396,30 @@ def _net(shape: tuple[int, ...]) -> Callable[[], npt.NDArray[np.float64]]:
     return lambda: _rng().random(shape)
 
 
-def _reduction_error(scale: int) -> object:
-    reduction_cache_clear()  # the exact operators are built in the call, not found in the table
-    return Bezier(_rng().random(_wider(_REDUCIBLE_SHAPE, scale))[:62]).degree_reduction_error(1)
+def _reduction_error(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        b = Bezier(_rng().random(_wider(_REDUCIBLE_SHAPE, scale))[:62])
+
+        def call() -> object:
+            reduction_cache_clear()  # the exact operators are built in the call, not found
+            return b.degree_reduction_error(1)
+
+        return call
+
+    return setup
 
 
-def _minimize(scale: int) -> object:
-    reduction_cache_clear()  # the first trial's exact operator is built in the call
-    return Bezier(_rng().random((61, 2 * scale))).minimize_degree()
+def _minimize(scale: int) -> _Setup:
+    def setup() -> Callable[[], object]:
+        b = Bezier(_rng().random((61, 2 * scale)))
+
+        def call() -> object:
+            reduction_cache_clear()  # the first trial's exact operator is built in the call
+            return b.minimize_degree()
+
+        return call
+
+    return setup
 
 
 def _compose(scale: int) -> _Setup:
@@ -599,12 +759,12 @@ SETUPS: dict[str, _Sized] = {
     # the basis products, 256 * 76^2 * 76^2, which do not grow with the coordinates.
     "compose": _compose,
     "reduce_degree": lambda s: _on(_net(_wider(_REDUCIBLE_SHAPE, s)), lambda b: b.reduce_degree(1)),
-    "degree_reduction_error": _untimed(_reduction_error),
-    "minimize_degree": _untimed(_minimize),
-    "fit_bezier scattered": _untimed(_bezier_scattered_fit),
-    "fit_bezier tensor": _untimed(_bezier_tensor_fit),
-    "fit_bspline scattered": _untimed(_scattered_fit),
-    "fit_bspline tensor": _untimed(_tensor_fit),
+    "degree_reduction_error": _reduction_error,
+    "minimize_degree": _minimize,
+    "fit_bezier scattered": _bezier_scattered_fit,
+    "fit_bezier tensor": _bezier_tensor_fit,
+    "fit_bspline scattered": _scattered_fit,
+    "fit_bspline tensor": _tensor_fit,
     "quasi_interpolate_bspline": _untimed(_qi),
     # 2500^2 cells of 4 stores each, 4500^2 of 4 operations each, and 1500^2 and 1000^2 cells of
     # 4 + 5 operations each: above the threshold.
@@ -699,13 +859,12 @@ SETUPS: dict[str, _Sized] = {
 @pytest.mark.slow
 @pytest.mark.parametrize("name", SETUPS)
 def test_long_call_lets_other_threads_run(name: str) -> None:
-    """Another Python thread is not blocked for more than half of the call, in one of three tries.
+    """Another Python thread runs during the call: it ticks ``_N_MIN`` times, in one of three tries.
 
     The case is grown until a try is long enough to tell (``_grown``), which is the first, and
     judged on it and two more (``_judge``).
     """
-    call, first, tried = _grown(name, SETUPS[name])
-    _judge(name, [first, *(_largest_gap(call) for _ in range(2))], tried)
+    _check_case(name, SETUPS[name])
 
 
 def _instant(scale: int) -> _Setup:
@@ -723,30 +882,109 @@ def _swelling(scale: int) -> _Setup:
     return setup
 
 
-def _sleeping(scale: int) -> _Setup:
-    """A call that sleeps, releasing the GIL, a hundredth of a second per unit of scale."""
-
-    def sleep() -> int:
-        time.sleep(0.01 * scale)
-        return scale
-
-    return lambda: sleep
+_STALLED = _Control(stall=0.086, period=0.0011)
+"""A control whose stall is several times ``_MIN_DURATION``, as the CI runners of #109 show."""
 
 
-def test_growth_returns_the_first_scale_long_enough() -> None:
+def _released(
+    control: _Control, duration: Callable[[int], float]
+) -> Callable[[Callable[[], object]], _Try]:
+    """A stand-in for ``_ticked`` on a call that releases the GIL, for a case built on ``_instant``.
+
+    The call returns its scale; its try lasts ``duration(scale)``, and the ticker wakes every
+    ``control.period`` but for one stall of ``control.stall``, the released call the module
+    docstring models. The meta-tests below use it so that what they check, the floor, the growth and
+    the judgement, does not hang on what the machine running them does to a real ticker.
+
+    Args:
+        control (_Control): The stall and the period the ticker shows.
+        duration (Callable[[int], float]): The try's duration at a scale, in seconds.
+
+    Returns:
+        Callable[[Callable[[], object]], _Try]: The stand-in.
+    """
+
+    def ticked(call: Callable[[], object]) -> _Try:
+        d = duration(cast(int, call()))
+        ticks = max(0, math.floor((d - control.stall) / control.period))
+        return _Try(d, ticks, min(d, max(control.stall, control.period)), control.period)
+
+    return ticked
+
+
+def _machine(
+    monkeypatch: pytest.MonkeyPatch, control: _Control, duration: Callable[[int], float]
+) -> None:
+    """Replace ``_control`` and ``_ticked`` by a synthetic machine, for the test's duration.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): The test's, which undoes the replacement.
+        control (_Control): What ``_control`` returns, and the ticker ``_released`` models.
+        duration (Callable[[int], float]): The try's duration at a scale, in seconds.
+    """
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "_control", lambda: control)
+    monkeypatch.setattr(module, "_ticked", _released(control, duration))
+
+
+def test_growth_returns_a_telling_scale_the_memory_cap_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A case that reaches the floor where the memory cap stops its growth is returned, not failed.
+
+    A stall of many wake periods raises the target past what a case's memory allows; the scale that
+    reached the floor still tells. Its try lasts one and a half floors, between the floor and the
+    target, beside an input of six tenths of the cap.
+    """
+    floor = _floor(_STALLED)
+    _machine(monkeypatch, _STALLED, lambda _scale: 1.5 * floor)
+
+    def heavy(scale: int) -> _Setup:
+        def setup() -> Callable[[], object]:
+            buffer = np.empty(scale * (6 * _MAX_TRACED_BYTES // 10), dtype=np.uint8)  # untouched
+            return lambda: scale + 0 * buffer.size
+
+        return setup
+
+    _call, first, tried = _grown("heavy", heavy, _STALLED)
+    assert len(tried) == 1, tried
+    assert first.duration >= floor
+
+
+@pytest.mark.parametrize("control", [_NO_STALL, _STALLED], ids=["steady", "stalled"])
+def test_growth_returns_the_first_scale_long_enough(
+    control: _Control, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Growth doubles from 1 and returns the call at the first scale whose try reaches the target.
 
-    Unloaded, the sleeps put scale 8 first at the target; a loaded machine's longer sleeps can stop
-    it earlier, so the test reads which scale that was from the log.
+    A scale's try lasts ``0.01 * scale`` s, so the scale returned is the first power of two whose
+    try reaches ``_TARGET_FACTOR`` floors, wherever the control puts the floor. With the floor held
+    at ``_MIN_DURATION`` the stalled case failed on the macOS wheel job of #109.
     """
-    call, (duration, gap), tried = _grown("sleeping", _sleeping)
-    scales = [int(t.split(":")[0].removeprefix("scale ")) for t in tried]
-    durations = [float(t.split(": ")[1].split(" s")[0]) for t in tried]
-    assert scales == [2**k for k in range(len(scales))]
-    assert all(d < _TARGET_DURATION for d in durations[:-1])
-    assert call() == scales[-1] <= 8
-    assert duration >= _TARGET_DURATION
-    assert gap < 0.5 * duration
+    _machine(monkeypatch, control, lambda scale: 0.01 * scale)
+    target = _TARGET_FACTOR * _floor(control)
+    expected = 2 ** math.ceil(math.log2(target / 0.01))
+    call, first, tried = _grown("released", _instant, control)
+    assert call() == expected
+    assert len(tried) == round(math.log2(expected)) + 1, tried
+    assert first.duration >= target
+    assert first.ticks >= _N_MIN
+
+
+def test_the_judgement_fails_a_held_call_however_long() -> None:
+    """A try at the held-GIL bound fails at any duration; one short of the floor never passes.
+
+    One try of ``_N_MIN`` ticks at the floor passes, whatever the other tries showed.
+    """
+    floor = _floor(_STALLED)
+    held = _Try(10 * floor, _HELD_TICKS, 10 * floor, 10 * floor)
+    with pytest.raises(AssertionError, match="held: blocked"):
+        _judge("held", [held] * 3, [], _STALLED)
+    short = _Try(0.99 * floor, 10 * _N_MIN, _STALLED.stall, _STALLED.period)
+    with pytest.raises(AssertionError, match="short: blocked"):
+        _judge("short", [short] * 3, [], _STALLED)
+    released = _Try(floor, _N_MIN, _STALLED.stall, _STALLED.period)
+    _judge("released", [held, held, released], [], _STALLED)
 
 
 def _held_until(scale: int) -> _Setup:
@@ -775,7 +1013,7 @@ def test_growth_judges_the_first_telling_scale() -> None:
     sys.setswitchinterval(1.0)  # longer than any try: the spinning call keeps the GIL throughout
     try:
         with pytest.raises(AssertionError, match="held: blocked"):
-            _grown("held", _held_until)
+            _grown("held", _held_until, _NO_STALL)
     finally:
         sys.setswitchinterval(previous)
 
@@ -783,7 +1021,7 @@ def test_growth_judges_the_first_telling_scale() -> None:
 def test_growth_fails_at_the_doubling_cap() -> None:
     """A case that stays short fails once the doublings are spent, naming each scale tried."""
     with pytest.raises(pytest.fail.Exception, match=rf"after {_MAX_DOUBLINGS} doublings") as info:
-        _grown("instant", _instant)
+        _grown("instant", _instant, _NO_STALL)
     assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
     assert f"scale {2 ** (_MAX_DOUBLINGS + 1)}:" not in str(info.value)
 
@@ -791,9 +1029,92 @@ def test_growth_fails_at_the_doubling_cap() -> None:
 def test_growth_fails_at_the_memory_cap() -> None:
     """A case whose input would outgrow the memory cap fails before it is built."""
     with pytest.raises(pytest.fail.Exception, match="memory cap") as info:
-        _grown("swelling", _swelling)
+        _grown("swelling", _swelling, _NO_STALL)
     assert "scale 8:" in str(info.value)
     assert "scale 16:" not in str(info.value)
+
+
+class _HoldsTheGilWhenDestroyed:
+    """A result whose destruction runs a compiled call that keeps the GIL for a while."""
+
+    def __init__(self, items: int) -> None:
+        self._items = items
+
+    def __del__(self) -> None:
+        sum(range(self._items))  # compiled and without a release: no other thread runs meanwhile
+
+
+def test_the_results_destruction_is_not_timed() -> None:
+    """The window ``_ticked`` times ends before the call's result is destroyed.
+
+    The result's destruction runs under the GIL: a bare ``call()`` destroys it inside the window,
+    where a call that releases the GIL meanwhile is charged a gap that is not its own. Bug caught:
+    part of the ``derivative`` case's gap on Linux was the destruction of its result.
+    """
+    items = 10_000_000
+    t0 = time.perf_counter()
+    sum(range(items))
+    held = time.perf_counter() - t0
+    assert held >= 0.04, f"the destruction holds the GIL for {held:.4f} s: too short to tell"
+
+    timed = _ticked(lambda: _HoldsTheGilWhenDestroyed(items))
+
+    assert timed.duration < 0.5 * held, f"{timed}; the destruction held {held:.4f} s"
+    assert timed.gap < 0.5 * held, f"{timed}; the destruction held {held:.4f} s"
+
+
+def _holding(scale: int) -> object:
+    """Hold the GIL in a compiled call, for about 5 ms per unit of scale or more."""
+    return sum(range(scale * 1_000_000))
+
+
+def test_a_compiled_call_that_holds_the_gil_fails() -> None:
+    """A case whose compiled call keeps the GIL for its whole duration fails the judgement.
+
+    ``sum`` over a range runs in C without a release or a check for another thread, so the ticker
+    cannot tick during it on any try, whatever stall the machine shows.
+    """
+    with pytest.raises(AssertionError, match="holding: blocked"):
+        _check_case("holding", _untimed(_holding))
+
+
+def test_a_held_compiled_call_leaves_the_ticker_at_most_two_ticks() -> None:
+    """A call that keeps the GIL through compiled code shows at most ``_HELD_TICKS`` ticks.
+
+    The bound is the one the module docstring derives: a tick at each end of the compiled call, at
+    a bytecode boundary of the Python around it, and none while it runs, however long that is.
+    """
+    items = 6_000_000
+    tries = [_ticked(lambda: sum(range(items))) for _ in range(5)]
+    assert all(t.duration >= 0.04 for t in tries), f"too short to tell: {tries}"
+    assert all(t.ticks <= _HELD_TICKS for t in tries), f"ticks of a held GIL: {tries}"
+
+
+def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A call that releases the GIL passes where the ticker stalls as the CI runners stall it.
+
+    The stall is more than half of a 20 ms call, of the size #109 reports for the macOS wheel job,
+    where the largest gap against half the call failed every try.
+    """
+    _machine(monkeypatch, _Control(stall=0.013, period=_WAKE_PERIOD), lambda scale: 0.01 * scale)
+    _check_case("released", _instant)
+
+
+def test_a_stall_of_several_floors_does_not_fail_a_call_that_releases_the_gil(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A call that releases the GIL passes where one stall is several times a short call's floor.
+
+    A stall of 80 ms is four times the 20 ms a call needs where the machine does not stall. The call
+    cannot grow past 0.2 s, as a case held by the memory cap cannot. Judging the largest gap against
+    a floor that is a multiple of such a stall asked for a longer call than it can be.
+    """
+    _machine(
+        monkeypatch, _Control(stall=0.08, period=_WAKE_PERIOD), lambda scale: 0.01 * min(scale, 20)
+    )
+    _check_case("capped", _instant)
 
 
 _SWITCH_INTERVAL = 0.02  # long beside a short call, so a release shows as a wait of about this
