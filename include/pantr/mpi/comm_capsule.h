@@ -14,7 +14,9 @@
  * allocated.
  *
  * Calling rules: a collective is called by every rank of the communicator, in the same order, from
- * the thread that initialized MPI (pantr requires `MPI_THREAD_FUNNELED`, design §2.8). A Python
+ * the thread that initialized MPI (pantr requires `MPI_THREAD_FUNNELED`, design §2.8); at
+ * `MPI_THREAD_SERIALIZED` and above, from any thread, collectives on different communicators
+ * possibly at once (`mpi_table.hpp` serializes its own MPI calls at `SERIALIZED`). A Python
  * extension calls the collectives with the GIL released, as mpi4py does in a blocking collective,
  * so other Python threads run while a rank waits; an implementation must therefore touch no Python
  * object in any function but `release`, which is called with the GIL held.

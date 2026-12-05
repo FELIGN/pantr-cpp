@@ -54,6 +54,11 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 > `tests/mpi/` holds real-MPI smoke tests; they are **skipped** unless `PANTR_RUN_MPI` is set
 > (and run under `mpiexec`). The default `pytest` run collects and skips them. CI runs them in a
 > dedicated `mpi` job (installs OpenMPI, builds `mpi4py` from source, `mpiexec -n {2,3}`).
+> The level MPI provides is fixed when `mpi4py.MPI` is first imported, so a test cannot choose
+> it: `MPI4PY_RC_THREAD_LEVEL=serialized` in the launching environment gives `SERIALIZED`, where
+> the table's collectives take their nonblocking path (the CI job runs `tests/mpi/` both ways).
+> Under Intel MPI, a rank ended by the tests' `faulthandler` watchdog prints no traceback; only
+> `BAD TERMINATION` and the 60 s wall time show it was a hang.
 
 > Coverage is **opt-in**: `pytest.ini`'s `addopts` is only `--strict-config --strict-markers`, so a
 > plain `pytest` run carries no coverage overhead and `--no-cov` is unnecessary. The `coverage.toml`

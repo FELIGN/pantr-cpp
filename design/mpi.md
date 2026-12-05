@@ -39,7 +39,12 @@ Architecture: `design/port_design.md` §5.
   `MPI_THREAD_FUNNELED` suffices; `make_mpi_table` refuses a lower level, and under `FUNNELED` a
   collective from another thread than MPI's main thread is refused. The Python bindings hold the
   GIL, except inside a real-MPI collective (a capsule's table), which they call with it released,
-  as mpi4py releases it in its own blocking collectives.
+  as mpi4py releases it in its own blocking collectives. Two Python threads of a rank can then be
+  in collectives at once: at `MPI_THREAD_SERIALIZED` the table starts each collective nonblocking
+  and polls it, each of its MPI calls under one lock never held while waiting, so those calls do
+  not overlap and collectives on two communicators complete in any order; a lock or the GIL held
+  across the blocking call deadlocks two ranks that enter the two communicators in different
+  orders. `FUNNELED` and `MULTIPLE` keep the blocking calls.
 - **The MPI family check** runs before `_pantr_mpi` is first imported: the family recorded at
   build time in `pantr_mpi/_build_info.py` (from the library version FindMPI reports, or set with
   `PANTR_MPI_FAMILY`; `custom` disables the check) is compared, at the family level dolfinx's
