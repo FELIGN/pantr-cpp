@@ -23,7 +23,7 @@ namespace pantr::bezier {
 
 namespace detail {
 
-/// The binomial coefficients `C(n, 0..n)` rounded to `T`, as `math.comb` cast to the array dtype.
+/// The binomial coefficients `C(n, 0..n)`, each `binomial_double` rounded once more to `T`.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> binomials_as(std::size_t n) {
   std::vector<T> c(n + 1);

@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -142,23 +141,6 @@ template <StorageFloat T>
     }
   }
   return out;
-}
-
-/// Spell a storage-type value as NumPy spells an element of an array of that dtype in a message:
-/// the shortest decimal string that reads back to the same value in that type.
-///
-/// Args:
-///     v (T): The value.
-///
-/// Returns:
-///     std::string: The Python-style spelling of that shortest string.
-template <StorageFloat T>
-[[nodiscard]] std::string repr_of(T v) {
-  if constexpr (std::same_as<T, float>) {
-    return py_repr_f32(v);
-  } else {
-    return py_repr(v);
-  }
 }
 
 /// Get the largest multiplicity of a knot vector, without building the classes.

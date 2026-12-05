@@ -36,9 +36,9 @@ no code copied). Where this design deviates from the letter of a ruling, it says
    `T in {float, double}`, and every site that computes in float64 today keeps doing so (dtype is an output format
    only where it is one today).
 4. **One thread pool, deterministic chunking.** Workers sized from the affinity mask; the parallelism of a call is the
-   calling thread's setting (thread-local, as Numba's is); chunk boundaries depend on the problem size and a derived
-   grain, never on the thread count, and no parallel loop reduces across chunks. Consequence: results do not move with
-   the thread count, and the warmup barrier and serial twins disappear.
+   calling thread's setting (thread-local, so one thread's setting does not change another's); chunk boundaries depend
+   on the problem size and a derived grain, never on the thread count, and no parallel loop reduces across chunks.
+   Consequence: results do not move with the thread count, and the warmup barrier and serial twins disappear.
 5. **Errors are exceptions; incompleteness is a status.** A `pantr::error` hierarchy deriving from the standard
    exceptions, translated explicitly to Python types; messages ported verbatim because 852 `pytest.raises(...,
    match=...)` assert them. A spent budget or a dropped search region is a status field in the C++ result, which the
@@ -348,8 +348,8 @@ exhaustion becomes a status the caller receives, never a plausible value:
   concurrent callers from several Python threads are safe (the hazard the Numba warmup barrier guarded), and a
   `parallel_for` called from inside a worker runs inline (no nested oversubscription, no deadlock). The first
   exception thrown in a chunk is captured and rethrown on the caller after the join.
-- Parallelism of a call = the calling thread's `thread_local` setting (default: pool capacity). This reproduces
-  Numba's thread-local semantics, which `pantr.mpi`'s per-rank policy documents. `pantr.set_num_threads`,
+- Parallelism of a call = the calling thread's `thread_local` setting (default: pool capacity). Setting it
+  in one thread does not change another's, which `pantr.mpi`'s per-rank policy documents. `pantr.set_num_threads`,
   `get_num_threads`, `num_threads()` keep their API; the maximum becomes the pool capacity instead of
   `NUMBA_NUM_THREADS`; `limit_blas` is removed (QB2).
 - No parallel loop reduces across chunks; every parallel kernel writes disjoint outputs. With chunking independent

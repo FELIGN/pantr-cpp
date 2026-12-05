@@ -15,7 +15,6 @@
 #include "pantr/core/scalar.hpp"
 
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -99,8 +98,7 @@ void check_knots_and_degree(std::span<const T> knots, int degree) {
 template <StorageFloat T>
 [[noreturn]] void refuse_seam_above_degree(T knot, std::int64_t count, int degree,
                                            const std::string& context) {
-  const std::string name = std::same_as<T, float> ? py_repr_f32(static_cast<float>(knot))
-                                                  : py_repr(static_cast<double>(knot));
+  const std::string name = py_repr_of<T>(knot);
   const std::string d = std::to_string(degree);
   throw value_error(context + "a periodic space of degree " + d + " repeats its seam knot " + name +
                     " " + std::to_string(count) + " times, more than degree = " + d +
@@ -553,8 +551,7 @@ class BsplineSpace1D {
     if (rep_->bezier_like) {
       const std::vector<P> u = to_unit<P>(pts);
       const auto ord = static_cast<std::size_t>(p) + 1;
-      basis::detail::tabulate_bernstein_1d_kernel<P>(p, std::span<const P>(u),
-                                                     mdview<P, 2>(out, pts.size(), ord));
+      basis::tabulate_bernstein_1d<P>(p, std::span<const P>(u), mdview<P, 2>(out, pts.size(), ord));
       for (std::size_t i = 0; i < pts.size(); ++i) {
         first[i] = 0;
       }
@@ -571,8 +568,8 @@ class BsplineSpace1D {
       const std::vector<P> u = to_unit<P>(pts);
       const auto ord = static_cast<std::size_t>(p) + 1;
       const auto nd1 = static_cast<std::size_t>(n_deriv) + 1;
-      basis::detail::tabulate_bernstein_derivatives_1d_kernel<P>(
-          p, std::span<const P>(u), n_deriv, mdview<P, 3>(out, pts.size(), nd1, ord));
+      basis::tabulate_bernstein_derivatives_1d<P>(p, std::span<const P>(u), n_deriv,
+                                                  mdview<P, 3>(out, pts.size(), nd1, ord));
       // Chain rule: the k-th derivative in x is the k-th in s times (1 / (b - a))^k, the power
       // accumulated in double and each factor applied in P.
       const auto [a, b] = domain();

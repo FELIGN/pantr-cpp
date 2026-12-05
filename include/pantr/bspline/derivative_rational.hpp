@@ -129,8 +129,8 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: `b` is not rational; the direction is out of range or has degree 0; the
-///         direction is periodic with a seam that is not `C^1` (seam multiplicity at least the
-///         degree: a `C^0` or a discontinuous seam); or as
+///         direction is periodic with a `C^0` seam (seam multiplicity equal to the degree; a
+///         periodic space holds no more, `check_periodic_seam`); or as
 ///         `derivative_keep_degree_nonrational` (the degree envelope of the binomial kernel, a
 ///         direction of degree 2 or more not clamped at both ends, a `C^-1` interior knot); or the
 ///         direction is opened (periodic, or not clamped) and `to_open_1d` refuses it (a knot
@@ -158,6 +158,10 @@ template <StorageFloat T>
   const double tol = s.tolerance();
   const std::int64_t m_bdy =
       unique_knots_and_multiplicity<T>(s.knots(), p, tol, true).multiplicities[0];
+  // A periodic space of positive degree holds at most `p` copies of its seam
+  // (`check_periodic_seam`, at the construction that classifies at this same tolerance), so the
+  // comparison is met with equality only; `>=` is the rule's own statement, and the message names
+  // it.
   if (m_bdy >= p) {
     throw value_error(
         "Cannot differentiate a periodic rational B-spline whose seam is not C^1 "

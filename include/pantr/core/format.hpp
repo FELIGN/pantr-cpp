@@ -8,9 +8,11 @@
 
 #include "pantr/config.hpp"
 #include "pantr/core/errors.hpp"
+#include "pantr/core/scalar.hpp"
 
 #include <charconv>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -144,6 +146,24 @@ namespace detail {
   char buf[64];
   const auto res = std::to_chars(buf, buf + sizeof(buf), x, std::chars_format::scientific);
   return detail::layout_repr(std::string_view(buf, static_cast<std::size_t>(res.ptr - buf)));
+}
+
+/// Spell a storage-type value as NumPy spells an element of an array of that dtype in a message:
+/// the shortest decimal string that reads back to the same value in that type (`py_repr_f32` for
+/// `float`, `py_repr` for `double`).
+///
+/// Args:
+///     v (T): The value.
+///
+/// Returns:
+///     std::string: The Python-style spelling of that shortest string.
+template <StorageFloat T>
+[[nodiscard]] std::string py_repr_of(T v) {
+  if constexpr (std::same_as<T, float>) {
+    return py_repr_f32(v);
+  } else {
+    return py_repr(v);
+  }
 }
 
 /// Spell a double as Python's `format(x, '.<precision>g')` or `format(x, '.<precision>f')` does.

@@ -2,9 +2,9 @@
 /// @brief The central cardinal B-spline basis on `[0, 1]`.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/checks.hpp"
+#include "pantr/core/for_each_chunk.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/ndarray.hpp"
 #include "pantr/core/scalar.hpp"
@@ -38,7 +38,7 @@ void tabulate_cardinal_bspline_1d_kernel(int degree, std::span<const T> pts, mdv
   T* data = out.data_handle();
   const std::size_t stride = static_cast<std::size_t>(degree) + 1;
   const double ops = cardinal_bspline_ops_per_point(degree);
-  detail::for_each_point(pts.size(), ops, sizeof(T) * stride, [&](std::size_t j) {
+  pantr::detail::for_each_point(pts.size(), ops, sizeof(T) * stride, [&](std::size_t j) {
     T* row = data + j * stride;
     row[0] = static_cast<T>(1);
     const double one_minus_u = 1.0 - static_cast<double>(pts[j]);
