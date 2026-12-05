@@ -58,7 +58,6 @@ one switch interval before it gets the GIL back, which is far more than the call
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import itertools
 import math
@@ -68,7 +67,7 @@ import sys
 import threading
 import time
 import tracemalloc
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any, NamedTuple, cast
 
 import numpy as np
@@ -883,63 +882,109 @@ def _swelling(scale: int) -> _Setup:
     return setup
 
 
-def test_growth_returns_a_telling_scale_the_memory_cap_stops() -> None:
+_STALLED = _Control(stall=0.086, period=0.0011)
+"""A control whose stall is several times ``_MIN_DURATION``, as the CI runners of #109 show."""
+
+
+def _released(
+    control: _Control, duration: Callable[[int], float]
+) -> Callable[[Callable[[], object]], _Try]:
+    """A stand-in for ``_ticked`` on a call that releases the GIL, for a case built on ``_instant``.
+
+    The call returns its scale; its try lasts ``duration(scale)``, and the ticker wakes every
+    ``control.period`` but for one stall of ``control.stall``, the released call the module
+    docstring models. The meta-tests below use it so that what they check, the floor, the growth and
+    the judgement, does not hang on what the machine running them does to a real ticker.
+
+    Args:
+        control (_Control): The stall and the period the ticker shows.
+        duration (Callable[[int], float]): The try's duration at a scale, in seconds.
+
+    Returns:
+        Callable[[Callable[[], object]], _Try]: The stand-in.
+    """
+
+    def ticked(call: Callable[[], object]) -> _Try:
+        d = duration(cast(int, call()))
+        ticks = max(0, math.floor((d - control.stall) / control.period))
+        return _Try(d, ticks, min(d, max(control.stall, control.period)), control.period)
+
+    return ticked
+
+
+def _machine(
+    monkeypatch: pytest.MonkeyPatch, control: _Control, duration: Callable[[int], float]
+) -> None:
+    """Replace ``_control`` and ``_ticked`` by a synthetic machine, for the test's duration.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): The test's, which undoes the replacement.
+        control (_Control): What ``_control`` returns, and the ticker ``_released`` models.
+        duration (Callable[[int], float]): The try's duration at a scale, in seconds.
+    """
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "_control", lambda: control)
+    monkeypatch.setattr(module, "_ticked", _released(control, duration))
+
+
+def test_growth_returns_a_telling_scale_the_memory_cap_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A case that reaches the floor where the memory cap stops its growth is returned, not failed.
 
-    A runner that stalls the ticker for tens of milliseconds raises the target past what a case's
-    memory allows; the scale that reached the floor still tells. Its call sleeps one and a half
-    floors, between the floor and the target, beside an input of six tenths of the cap.
+    A stall of many wake periods raises the target past what a case's memory allows; the scale that
+    reached the floor still tells. Its try lasts one and a half floors, between the floor and the
+    target, beside an input of six tenths of the cap.
     """
-    control = _control()
-    nap = 1.5 * _floor(control)
+    floor = _floor(_STALLED)
+    _machine(monkeypatch, _STALLED, lambda _scale: 1.5 * floor)
 
     def heavy(scale: int) -> _Setup:
         def setup() -> Callable[[], object]:
-            buffer = np.zeros(scale * (6 * _MAX_TRACED_BYTES // 10), dtype=np.uint8)
-
-            def call() -> int:
-                time.sleep(nap)
-                return buffer.size
-
-            return call
+            buffer = np.empty(scale * (6 * _MAX_TRACED_BYTES // 10), dtype=np.uint8)  # untouched
+            return lambda: scale + 0 * buffer.size
 
         return setup
 
-    _call, first, tried = _grown("heavy", heavy, control)
+    _call, first, tried = _grown("heavy", heavy, _STALLED)
     assert len(tried) == 1, tried
-    assert first.duration >= _floor(control)
+    assert first.duration >= floor
 
 
-def _sleeping(scale: int) -> _Setup:
-    """A call that sleeps, releasing the GIL, a hundredth of a second per unit of scale."""
-
-    def sleep() -> int:
-        time.sleep(0.01 * scale)
-        return scale
-
-    return lambda: sleep
-
-
-def test_growth_returns_the_first_scale_long_enough() -> None:
+@pytest.mark.parametrize("control", [_NO_STALL, _STALLED], ids=["steady", "stalled"])
+def test_growth_returns_the_first_scale_long_enough(
+    control: _Control, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Growth doubles from 1 and returns the call at the first scale whose try reaches the target.
 
-    The floor and the target follow the control, as in a long case: a sleep releases the GIL, so a
-    floor held at ``_MIN_DURATION`` would let a stalled ticker fail it. A
-    scale's sleep lasts at least its nominal ``0.01 * scale`` s, so the first power of two whose
-    nominal sleep reaches the target bounds the scale returned; a loaded machine's longer sleeps can
-    stop it earlier, so the test reads which scale that was from the log.
+    A scale's try lasts ``0.01 * scale`` s, so the scale returned is the first power of two whose
+    try reaches ``_TARGET_FACTOR`` floors, wherever the control puts the floor. With the floor held
+    at ``_MIN_DURATION`` the stalled case failed on the macOS wheel job of #109.
     """
-    control = _control()
+    _machine(monkeypatch, control, lambda scale: 0.01 * scale)
     target = _TARGET_FACTOR * _floor(control)
-    bound = 2 ** math.ceil(math.log2(target / 0.01))
-    call, first, tried = _grown("sleeping", _sleeping, control)
-    scales = [int(t.split(":")[0].removeprefix("scale ")) for t in tried]
-    durations = [float(t.split(": ")[1].split(" s")[0]) for t in tried]
-    assert scales == [2**k for k in range(len(scales))]
-    assert all(d < target for d in durations[:-1])
-    assert call() == scales[-1] <= bound, f"control {control}, target {target:.4f} s"
+    expected = 2 ** math.ceil(math.log2(target / 0.01))
+    call, first, tried = _grown("released", _instant, control)
+    assert call() == expected
+    assert len(tried) == round(math.log2(expected)) + 1, tried
     assert first.duration >= target
     assert first.ticks >= _N_MIN
+
+
+def test_the_judgement_fails_a_held_call_however_long() -> None:
+    """A try at the held-GIL bound fails at any duration; one short of the floor never passes.
+
+    One try of ``_N_MIN`` ticks at the floor passes, whatever the other tries showed.
+    """
+    floor = _floor(_STALLED)
+    held = _Try(10 * floor, _HELD_TICKS, 10 * floor, 10 * floor)
+    with pytest.raises(AssertionError, match="held: blocked"):
+        _judge("held", [held] * 3, [], _STALLED)
+    short = _Try(0.99 * floor, 10 * _N_MIN, _STALLED.stall, _STALLED.period)
+    with pytest.raises(AssertionError, match="short: blocked"):
+        _judge("short", [short] * 3, [], _STALLED)
+    released = _Try(floor, _N_MIN, _STALLED.stall, _STALLED.period)
+    _judge("released", [held, held, released], [], _STALLED)
 
 
 def _held_until(scale: int) -> _Setup:
@@ -1045,79 +1090,31 @@ def test_a_held_compiled_call_leaves_the_ticker_at_most_two_ticks() -> None:
     assert all(t.ticks <= _HELD_TICKS for t in tries), f"ticks of a held GIL: {tries}"
 
 
-@contextlib.contextmanager
-def _gil_stalls(burst: float, rest: float) -> Iterator[None]:
-    """Run a thread that holds the GIL for ``burst`` s, sleeps ``rest`` s, and does so again.
+def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A call that releases the GIL passes where the ticker stalls as the CI runners stall it.
 
-    Its bursts are bytecode with the switch interval raised past any of them, so another thread
-    that wants the GIL waits for the burst to end: the ticker's gaps then show a stall of the
-    size of a burst, on a machine where nothing else stalls it, as a descheduled thread would.
+    The stall is more than half of a 20 ms call, of the size #109 reports for the macOS wheel job,
+    where the largest gap against half the call failed every try.
     """
-    stop = threading.Event()
-
-    def stall() -> None:
-        while not stop.is_set():
-            end = time.perf_counter() + burst
-            while time.perf_counter() < end:
-                pass
-            time.sleep(rest)
-
-    previous = sys.getswitchinterval()
-    sys.setswitchinterval(1.0)
-    stalling = threading.Thread(target=stall)
-    stalling.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        stalling.join()
-        sys.setswitchinterval(previous)
+    _machine(monkeypatch, _Control(stall=0.013, period=_WAKE_PERIOD), lambda scale: 0.01 * scale)
+    _check_case("released", _instant)
 
 
-def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil() -> None:
-    """A call that releases the GIL passes where the ticker is stalled as the CI runners stall it.
-
-    The stalls are bursts of the size #109 reports for the macOS wheel job, held by a
-    thread that has nothing to do with the call: a sleeping call releases the GIL throughout, so
-    every gap is the stall's.
-    """
-    with _gil_stalls(0.013, 0.004):
-        _check_case("sleeping", _sleeping)
-
-
-def test_growth_survives_a_stalled_ticker() -> None:
-    """The growth test holds where the ticker is stalled as the CI runners stall it.
-
-    With its floor held at ``_MIN_DURATION`` it failed so on the macOS wheel job: a sleeping call
-    judged at 20 ms against a stall of more than half of that.
-    """
-    with _gil_stalls(0.013, 0.004):
-        test_growth_returns_the_first_scale_long_enough()
-
-
-def _capped_sleeping(scale: int) -> _Setup:
-    """A call that sleeps, releasing the GIL, as ``_sleeping`` does, but never past 0.2 s.
-
-    A case whose input cannot grow past the memory cap is such a call: no scale makes it longer.
-    """
-
-    def sleep() -> int:
-        time.sleep(0.01 * min(scale, 20))
-        return scale
-
-    return lambda: sleep
-
-
-def test_a_stall_of_several_floors_does_not_fail_a_call_that_releases_the_gil() -> None:
+def test_a_stall_of_several_floors_does_not_fail_a_call_that_releases_the_gil(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A call that releases the GIL passes where one stall is several times a short call's floor.
 
-    Bursts of 80 ms, every 200 ms, are four times the 20 ms a call needs where the machine does not
-    stall, and the size of the stalls the macOS wheel job showed on the runs that failed it. The
-    call cannot grow past 0.2 s, as a case held by the memory cap cannot. Judging the largest gap
-    against a floor that is a multiple of such a stall asked for a longer call than it can be.
+    A stall of 80 ms is four times the 20 ms a call needs where the machine does not stall. The call
+    cannot grow past 0.2 s, as a case held by the memory cap cannot. Judging the largest gap against
+    a floor that is a multiple of such a stall asked for a longer call than it can be.
     """
-    with _gil_stalls(0.08, 0.12):
-        _check_case("capped", _capped_sleeping)
+    _machine(
+        monkeypatch, _Control(stall=0.08, period=_WAKE_PERIOD), lambda scale: 0.01 * min(scale, 20)
+    )
+    _check_case("capped", _instant)
 
 
 _SWITCH_INTERVAL = 0.02  # long beside a short call, so a release shows as a wait of about this
