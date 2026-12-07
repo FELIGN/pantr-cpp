@@ -8,7 +8,7 @@ nodes, a change-of-basis round trip that drifts beyond what the matrix's own
 conditioning allows -- rather than raw memory corruption (that lives in the
 `bspline`/`bezier` groups' knot-span kernels). Degree is swept at its corners
 (0, the smallest legal value and a frequent defect source in this codebase, and
-62, the exact cliff where ``_bincoeff``'s integer recurrence wraps int64), and
+62, the first degree past the exact-integer binomial kernel's ``bincoeff_max_n`` = 61), and
 every evaluation-point family from :func:`~_axes.point_specs` is exercised,
 including the ones that deliberately sit outside ``[0, 1]`` or carry ``NaN``.
 

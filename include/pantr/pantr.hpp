@@ -14,6 +14,7 @@
 #include "pantr/core/checks.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/exact_rational.hpp"
+#include "pantr/core/for_each_chunk.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/lambert_w.hpp"
 #include "pantr/core/lazy.hpp"

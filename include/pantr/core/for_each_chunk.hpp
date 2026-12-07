@@ -1,5 +1,6 @@
-/// @file tabulate_1d.hpp
-/// @brief What every one-dimensional basis tabulation shares: the point loop.
+/// @file for_each_chunk.hpp
+/// @brief The point loop the tabulations of `basis` and `bspline` share: chunked over the pool when
+///        the work pays for it, else run once on the calling thread.
 #pragma once
 
 #include "pantr/config.hpp"
@@ -7,7 +8,7 @@
 
 #include <cstddef>
 
-namespace pantr::basis::detail {
+namespace pantr::detail {
 
 /// Run `chunk(begin, end)` over the chunks of `[0, n)`, in parallel when the work warrants it.
 ///
@@ -49,4 +50,4 @@ void for_each_point(std::size_t n_pts, double ops_per_point, std::size_t bytes_p
   });
 }
 
-}  // namespace pantr::basis::detail
+}  // namespace pantr::detail

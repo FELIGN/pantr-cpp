@@ -85,7 +85,7 @@ template <StorageFloat T>
   for (const T v : new_knots) {
     if (!is_in_domain<T, T>(knots, degree, v, tol)) {
       bad += bad.empty() ? "" : " ";
-      bad += detail::repr_of<T>(v);
+      bad += py_repr_of<T>(v);
     }
   }
   if (!bad.empty()) {
@@ -450,9 +450,15 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: `new_knots.size() != dim` ("new_knots sequence length ..."); every direction is
-///         skipped; as `compute_inserted_knot_vector` for a direction; or a periodic direction of
+///         skipped; as `compute_inserted_knot_vector` for a direction; a periodic direction of
 ///         positive degree gets values at its seam that raise its seam multiplicity above the
-///         degree (each value within `tol` of either domain end is one more copy of the seam).
+///         degree (each value within `tol` of either domain end is one more copy of the seam, and
+///         a seam of more than `degree` copies is discontinuous, which no periodic space holds;
+///         the refusal is the seam rule's, `refuse_seam_above_degree`); a periodic direction with
+///         knots to insert, which is opened first, is refused as `to_open_1d` refuses; a periodic
+///         direction of degree 0 has knots to insert, which cannot be closed again because a
+///         periodic knot vector has no ghost knots (`to_periodic_1d` refuses it by
+///         `check_boundary_multiplicity`; insert into the open form instead).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> insert_knots(const Bspline<T>& b,
                                       std::span<const std::span<const T>> new_knots) {

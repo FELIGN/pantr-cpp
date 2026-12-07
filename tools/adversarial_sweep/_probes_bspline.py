@@ -13,7 +13,7 @@ obvious to this one.
 The other axes are folded in where they bite:
 
 * **degree** 0 (a repeated defect source here), 1, 2, 3, 15, and 62 -- the exact point
-  where ``_bincoeff``'s integer recurrence wraps int64.
+  past the exact-integer binomial kernel's ``bincoeff_max_n`` = 61.
 * **knot magnitude**, through the domain axis: ``BsplineSpace1D``'s knot-snapping
   tolerance is *absolute*, so from ``|knot| ~ 5`` upward it merges nothing and the space
   can silently carry the wrong continuity.
@@ -115,13 +115,12 @@ so it is legal, and it builds a degenerate space with an empty domain. So is
 """
 
 _BINCOEFF_SAFE_DEGREE: Final = 61
-"""Highest combined degree at which ``_bincoeff``'s exact-integer recurrence is sound.
+"""Highest combined degree the exact-integer binomial kernel serves (``bincoeff_max_n``).
 
-``_bspline_degree_core.py:22-67`` wraps int64 from ``n = 62``. That overflow is already
-confirmed and logged for ``Bspline.elevate_degree``, ``Bezier.elevate_degree`` and
-``_compose_bezier``, so the degree-elevation probes stay at or below this bound: their
-job is to find something *else*, and a case that only rediscovered the known overflow
-would drown it.
+Above it the envelope check of ``include/pantr/core/binomial.hpp`` refuses, as
+``Bspline.elevate_degree``, ``Bezier.elevate_degree`` and ``Bezier.compose`` do, so the
+degree-elevation probes stay at or below this bound: their job is to find something
+*else*, and a case that only rediscovered the known refusal would drown it.
 """
 
 

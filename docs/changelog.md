@@ -173,10 +173,11 @@
   is differentiated, where the previous release raised `ValueError` (see the rational `derivative`
   under Changed); a periodic one is refused as before.
 - **A rational `derivative()` on a periodic direction whose seam is not C^1 is refused**
-  (seam multiplicity at least the degree: a C^0 or a discontinuous seam). The derivative is
-  discontinuous at the seam and has no periodic form; the error says so, giving the seam
-  multiplicity and the degree. Before, a C^0 seam raised a misleading
-  "The B-spline is not periodic" error.
+  (seam multiplicity equal to the degree, a C^0 seam; a periodic space holds none above it). The
+  derivative is discontinuous at the seam and has no periodic form; the error says so, giving the
+  seam multiplicity and the degree. In 0.7.0, a C^0 seam raised `ValueError` "Inserting these
+  knots would exceed the maximum multiplicity of ...", as every periodic rational direction did
+  (degrees 1 to 4, C^0 and smoother seams, tried at the tag `v0.7.0`).
 - **`reduce_degree` on a rational `Bezier` or `Bspline` refuses a reduction that makes a
   control weight zero or negative.** The result would have a pole on the domain and would
   not be a NURBS. `Bezier.minimize_degree` already declined such reductions.

@@ -101,15 +101,15 @@ polygon's diagonal."""
 _MAGNITUDE_SMOKE: Final = (("scale1", 1.0, 0.0),)
 
 _BINCOEFF_MAX_DEGREE: Final = 61
-"""Highest degree at which ``_bincoeff``'s exact-integer recurrence is sound.
+"""Highest degree the exact-integer binomial kernel ``bincoeff`` serves.
 
-Mirrors ``_BINCOEFF_MAX_N`` (``_bspline_degree_core.py:21``), which is what
-``_check_bincoeff_envelope`` grades against. Three ``Bezier`` operations enforce it --
+Mirrors ``bincoeff_max_n`` (``include/pantr/core/binomial.hpp``), which is what
+the envelope check in the same header grades against. Three ``Bezier`` operations enforce it --
 ``elevate_degree`` (on the *elevated* degree), ``minimize_degree`` (on the operand's own
 degree) and ``compose`` (on the combined degree) -- and none of the three mentions it in
 its public ``Raises:`` section, so the verdict flags have to know it independently.
 ``reduce_degree``, ``multiply``, ``derivative``, ``evaluate``, ``split``, ``restrict`` and
-``slice`` do not use ``_bincoeff`` at all and carry no such ceiling."""
+``slice`` do not use ``bincoeff`` at all and carry no such ceiling."""
 
 
 def _magnitude_variants(profile: Profile) -> tuple[tuple[str, float, float], ...]:
@@ -801,7 +801,7 @@ def _elevate_degree_cases(profile: Profile) -> Iterator[Case]:
                         # The swept degrees stop at 15 and the increments at 5, so the
                         # highest elevated degree is 20 -- well inside the exactness
                         # envelope of the binomial-coefficient kernel
-                        # (`_BINCOEFF_MAX_N = 61`, `_bspline_degree_core.py:21`), which
+                        # (`bincoeff_max_n = 61`, `include/pantr/core/binomial.hpp`), which
                         # is the only ceiling `elevate_degree` has. Nothing here may
                         # therefore refuse.
                         must_succeed=True,
@@ -1310,10 +1310,10 @@ def _compose_cases(profile: Profile) -> Iterator[Case]:
     """Yield :meth:`~pantr.bezier.Bezier.compose` cases.
 
     Invariant 4: ``outer.compose(inner).evaluate(t) == outer.evaluate(inner.evaluate(t))``.
-    Combined degree is kept below 62 in the main crossing -- 62 is the known
-    ``_bincoeff`` int64 overflow cliff reached through this path
+    Combined degree is kept below 62 in the main crossing -- 62 is the first degree past
+    ``bincoeff_max_n``, which ``compose`` refuses through the binomial kernel's envelope check
     (``include/pantr/bezier/compose.hpp``) -- except for one labelled case documenting the
-    boundary at the combined degree 61, one step below the cliff.
+    boundary at the combined degree 61, one step below the refusal.
 
     Args:
         profile (Profile): Sweep width.
@@ -1375,9 +1375,9 @@ def _compose_cases(profile: Profile) -> Iterator[Case]:
                 must_succeed=True,
             )
 
-            # Boundary marker: combined degree exactly 61, one below the known
-            # `_bincoeff` int64-overflow cliff at 62 -- documents that the cliff
-            # is sharp, without re-triggering the already-logged bug.
+            # Boundary marker: combined degree exactly 61, one below the first degree the
+            # binomial kernel refuses (`bincoeff_max_n = 61`) -- documents that the limit
+            # is sharp, without re-triggering the refusal.
             outer_boundary_cp = _random_control_points(1, 1, 1, dtype, offset=10200)
             inner_boundary_cp = np.linspace(0.0, 1.0, 62, dtype=dtype).reshape(-1, 1)
             outer_boundary = Bezier(outer_boundary_cp)
@@ -1404,7 +1404,7 @@ def _compose_cases(profile: Profile) -> Iterator[Case]:
                 # envelope check altogether (`include/pantr/bezier/compose.hpp` requires
                 # `outer.dim > 1 or outer.degree[0] > 1`), so this never reaches the
                 # guard. It documents that a degree-1 outer composes with an arbitrarily
-                # high-degree inner, not that the cliff is at 62.
+                # high-degree inner, not that the limit is at 62.
                 must_succeed=True,
             )
 

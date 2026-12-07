@@ -284,8 +284,8 @@ void check_slice_value(const BsplineSpace1D<T>& space, std::size_t axis, double 
   const bool inside =
       value >= static_cast<double>(a) - tol && value <= static_cast<double>(b) + tol;
   if (!inside) {
-    throw value_error("value " + py_repr(value) + " is outside the domain [" + repr_of<T>(a) +
-                      ", " + repr_of<T>(b) + "] of direction " + std::to_string(axis) + ".");
+    throw value_error("value " + py_repr(value) + " is outside the domain [" + py_repr_of<T>(a) +
+                      ", " + py_repr_of<T>(b) + "] of direction " + std::to_string(axis) + ".");
   }
 }
 

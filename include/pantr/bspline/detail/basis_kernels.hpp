@@ -8,8 +8,8 @@
 /// every mixed operation in `std::common_type_t<K, P>`.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/config.hpp"
+#include "pantr/core/for_each_chunk.hpp"
 #include "pantr/core/scalar.hpp"
 
 #include <algorithm>
@@ -278,7 +278,7 @@ template <StorageFloat K, StorageFloat P>
 void tabulate_basis_kernel(std::span<const K> knots, int degree, std::span<const P> pts, P* out,
                            std::int64_t* first) {
   const std::size_t ord = static_cast<std::size_t>(degree) + 1;
-  pantr::basis::detail::for_each_chunk(
+  pantr::detail::for_each_chunk(
       pts.size(), basis_ops_per_point(degree), sizeof(P) * ord + sizeof(std::int64_t),
       [&](std::size_t begin, std::size_t end) {
         std::vector<K> left(ord);
@@ -306,7 +306,7 @@ template <StorageFloat K, StorageFloat P>
   const std::size_t block =
       (static_cast<std::size_t>(degree) + 1) * (static_cast<std::size_t>(n_deriv) + 1);
   std::atomic<bool> complete{true};
-  pantr::basis::detail::for_each_chunk(
+  pantr::detail::for_each_chunk(
       pts.size(), derivs_ops_per_point(degree, n_deriv), sizeof(P) * block + sizeof(std::int64_t),
       [&](std::size_t begin, std::size_t end) {
         DerivScratch<K> scratch(degree, n_deriv);

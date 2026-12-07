@@ -2,10 +2,10 @@
 /// @brief Bernstein basis polynomials on `[0, 1]`: values and derivatives at points.
 #pragma once
 
-#include "pantr/basis/detail/tabulate_1d.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/bernstein_kernels.hpp"
 #include "pantr/core/checks.hpp"
+#include "pantr/core/for_each_chunk.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/ndarray.hpp"
 #include "pantr/core/scalar.hpp"
@@ -108,14 +108,14 @@ void tabulate_bernstein_1d_kernel(int degree, std::span<const T> pts, mdview<T, 
   const std::size_t stride = static_cast<std::size_t>(degree) + 1;
   const double ops = bernstein_ops_per_point(degree);
   if (degree == 0) {
-    detail::for_each_point(pts.size(), 1.0, sizeof(T),
-                           [&](std::size_t j) { data[j] = static_cast<T>(1); });
+    pantr::detail::for_each_point(pts.size(), 1.0, sizeof(T),
+                                  [&](std::size_t j) { data[j] = static_cast<T>(1); });
   } else if (degree <= max_unmirrored_degree<T>()) {
-    detail::for_each_point(pts.size(), ops, sizeof(T) * stride, [&](std::size_t j) {
+    pantr::detail::for_each_point(pts.size(), ops, sizeof(T) * stride, [&](std::size_t j) {
       bernstein_row_unmirrored<T>(degree, pts[j], data + j * stride);
     });
   } else {
-    detail::for_each_point(pts.size(), ops, sizeof(T) * stride, [&](std::size_t j) {
+    pantr::detail::for_each_point(pts.size(), ops, sizeof(T) * stride, [&](std::size_t j) {
       bernstein_row_mirrored<T>(degree, pts[j], data + j * stride);
     });
   }
@@ -134,15 +134,15 @@ void tabulate_bernstein_derivatives_1d_kernel(int degree, std::span<const T> pts
   const std::size_t block = nd1 * ord;
   T* data = out.data_handle();
   const double ops = pantr::detail::bernstein_derivatives_ops_per_point(degree, n_deriv);
-  detail::for_each_chunk(pts.size(), ops, sizeof(T) * block,
-                         [&](std::size_t begin, std::size_t end) {
-                           std::vector<T> ndu(ord * ord);
-                           std::vector<T> a(2 * nd1);
-                           for (std::size_t j = begin; j < end; ++j) {
-                             pantr::detail::bernstein_derivatives_point<T>(
-                                 degree, pts[j], n_deriv, data + j * block, ndu.data(), a.data());
-                           }
-                         });
+  pantr::detail::for_each_chunk(
+      pts.size(), ops, sizeof(T) * block, [&](std::size_t begin, std::size_t end) {
+        std::vector<T> ndu(ord * ord);
+        std::vector<T> a(2 * nd1);
+        for (std::size_t j = begin; j < end; ++j) {
+          pantr::detail::bernstein_derivatives_point<T>(degree, pts[j], n_deriv, data + j * block,
+                                                        ndu.data(), a.data());
+        }
+      });
 }
 
 }  // namespace detail
