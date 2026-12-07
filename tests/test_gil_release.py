@@ -68,7 +68,7 @@ import threading
 import time
 import tracemalloc
 from collections.abc import Callable
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, NoReturn, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -265,13 +265,16 @@ def _grown(
         try; and each scale tried, with its try's duration and traced memory.
 
     Raises:
-        pytest.fail.Exception: With each scale tried, if the doublings are spent or the next one
-            would pass ``_MAX_TRACED_BYTES`` short of the floor.
+        pytest.skip.Exception: With each scale tried, if the doublings are spent or the next one
+            would pass ``_MAX_TRACED_BYTES`` short of the floor, but a try reached the floor of a
+            machine that does not stall the ticker (``_stop``).
+        pytest.fail.Exception: The same, where no try reached even that floor.
     """
     floor = _floor(control)
     target = _TARGET_FACTOR * floor
     tried: list[str] = []
     judged = False
+    longest = 0.0
     scale = 1
     for doubling in range(_MAX_DOUBLINGS + 1):
         # Already on when Python runs with ``-X tracemalloc``: then it is left on, and only what
@@ -290,6 +293,7 @@ def _grown(
             if not tracing:
                 tracemalloc.stop()
         tried.append(f"scale {scale}: {first.duration:.4f} s, {peak / 2**20:.1f} MiB")
+        longest = max(longest, first.duration)
         if first.duration >= target:
             return call, first, tried
         if first.duration >= floor and not judged:
@@ -300,12 +304,43 @@ def _grown(
             return call, first, tried
         del call  # the next scale's input is not built beside this one
         if capped:
-            pytest.fail(
-                f"{name}: a doubling would pass the memory cap of {_MAX_TRACED_BYTES} bytes "
-                f"short of {floor} s; tried {tried}"
+            _stop(
+                name,
+                f"a doubling would pass the memory cap of {_MAX_TRACED_BYTES} bytes",
+                longest,
+                tried,
+                control,
             )
         scale *= 2
-    pytest.fail(f"{name}: shorter than {floor} s after {_MAX_DOUBLINGS} doublings: {tried}")
+    _stop(name, f"after {_MAX_DOUBLINGS} doublings", longest, tried, control)
+
+
+def _stop(name: str, why: str, longest: float, tried: list[str], control: _Control) -> NoReturn:
+    """Stop a case whose growth ended short of the floor: skip it if only the stall is to blame.
+
+    A case whose longest try reached the floor of a machine that does not stall the ticker
+    (``_floor(_NO_STALL)``) would tell there: it is the stall that put the floor out of reach, and
+    nothing about the GIL was learned, so the case is skipped, loudly. A case short of that floor
+    too is sized wrong, or does not lengthen with its scale, and fails.
+
+    Args:
+        name (str): The case, for the message.
+        why (str): What stopped the growth.
+        longest (float): The longest try's duration, in seconds.
+        tried (list[str]): Each scale tried, for the message.
+        control (_Control): The stall and the period measured on the control.
+
+    Raises:
+        pytest.skip.Exception: If ``longest`` reached ``_floor(_NO_STALL)``.
+        pytest.fail.Exception: Otherwise.
+    """
+    message = (
+        f"{name}: {why}, short of the floor of {_floor(control):.4f} s (control stall "
+        f"{control.stall:.4f} s, period {control.period:.4f} s); tried {tried}"
+    )
+    if longest >= _floor(_NO_STALL):
+        pytest.skip(f"cannot tell on this machine: {message}")
+    pytest.fail(message)
 
 
 def _check_case(name: str, sized: _Sized) -> None:
@@ -949,6 +984,24 @@ def test_growth_returns_a_telling_scale_the_memory_cap_stops(
     _call, first, tried = _grown("heavy", heavy, _STALLED)
     assert len(tried) == 1, tried
     assert first.duration >= floor
+
+
+def test_growth_skips_a_case_only_the_stall_keeps_from_telling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A case the caps stop short of a stalled floor, but past a steady one, is skipped, not failed.
+
+    Its try lasts half the stalled floor at every scale, which tells nothing on that machine and
+    would tell on one that does not stall; the same case under a steady control is judged.
+    """
+    half = 0.5 * _floor(_STALLED)
+    assert half >= _floor(_NO_STALL)
+    _machine(monkeypatch, _STALLED, lambda _scale: half)
+    with pytest.raises(pytest.skip.Exception, match="cannot tell on this machine") as info:
+        _grown("stalled", _instant, _STALLED)
+    assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
+    _machine(monkeypatch, _NO_STALL, lambda _scale: half)
+    _grown("steady", _instant, _NO_STALL)
 
 
 @pytest.mark.parametrize("control", [_NO_STALL, _STALLED], ids=["steady", "stalled"])
