@@ -111,15 +111,14 @@ _TICK_MARGIN = 2
 # A long case is grown until one try lasts one and a half times the floor: a heuristic margin, not
 # derived, so that a later try, run only when the ones before it failed, and which a drop in the
 # machine's load can make faster, stays above the floor. Each doubling past the floor costs a try
-# and an input of the larger scale, and on a runner whose ticker period is several wake periods the
-# floor is long, so a larger factor cost much of the file's time (#143).
+# and an input of the larger scale (#143).
 _TARGET_FACTOR = 1.5
 # A case is judged on at most this many tries at a scale; one is made only while every telling try
 # before it failed: a heuristic, not derived, against a stall that takes one try's ticks.
 _TRIES = 3
 # The control: this many sleeping calls of this duration under the ticker, each long beside the
-# wake period and short beside a case's target, so that its sample of stalls is of the size of a
-# case's try: a heuristic, not derived. Their largest gap is the stall, their median gap the period.
+# wake period, so that its sample of stalls is of the size of a case's try: a heuristic, not
+# derived. Their largest gap is the stall, their median gap the period.
 _CONTROL_DURATION = 0.1
 _CONTROL_TRIES = 5
 # Growth doubles the scale at most this often: a heuristic bound, not derived, on how much faster
@@ -278,7 +277,7 @@ def _grown(
 
     Each scale's input is built and its call tried (``_ticked``) under ``tracemalloc``. At the
     first scale whose try reaches the floor but not the target, the case is judged there
-    (``_judge``, on that try and up to two more) before it grows on: a call that holds the GIL at
+    (``_judge``, on at most ``_TRIES`` tries) before it grows on: a call that holds the GIL at
     that scale and releases it at a larger one, as an estimate too low would make it, still fails.
     Growing past it cannot hide a held GIL: it only lengthens the block.
 
@@ -933,10 +932,10 @@ SETUPS: dict[str, _Sized] = {
 @pytest.mark.slow
 @pytest.mark.parametrize("name", SETUPS)
 def test_long_call_lets_other_threads_run(name: str) -> None:
-    """Another Python thread runs during the call: it ticks ``_N_MIN`` times, in one of three tries.
+    """Another Python thread runs during the call: it ticks ``_N_MIN`` times in some try.
 
     The case is grown until a try is long enough to tell (``_grown``), which is the first, and
-    judged on it and, while none has passed, up to two more (``_judge``).
+    judged on it and, while none has passed, on more, up to ``_TRIES`` (``_judge``).
     """
     _check_case(name, SETUPS[name])
 
@@ -1057,7 +1056,7 @@ def test_growth_skips_a_case_only_the_stall_keeps_from_telling(
         _grown("stalled", _instant, _STALLED)
     assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
     _machine(monkeypatch, _NO_STALL, lambda _scale: half)
-    _grown("steady", _instant, _NO_STALL)
+    _unskipped(lambda: _grown("steady", _instant, _NO_STALL))
 
 
 @pytest.mark.parametrize("control", [_NO_STALL, _STALLED], ids=["steady", "stalled"])
@@ -1073,7 +1072,7 @@ def test_growth_returns_the_first_scale_long_enough(
     _machine(monkeypatch, control, lambda scale: 0.01 * scale)
     target = _TARGET_FACTOR * _floor(control)
     expected = 2 ** math.ceil(math.log2(target / 0.01))
-    call, first, tried = _grown("released", _instant, control)
+    call, first, tried = _unskipped(lambda: _grown("released", _instant, control))
     assert call() == expected
     assert len(tried) == round(math.log2(expected)) + 1, tried
     assert first.duration >= target
@@ -1129,7 +1128,7 @@ def test_growth_judges_the_first_telling_scale(monkeypatch: pytest.MonkeyPatch) 
     sys.setswitchinterval(1.0)  # longer than any try: the spinning call keeps the GIL throughout
     try:
         with pytest.raises(AssertionError, match="held: blocked"):
-            _grown("held", _held_until, _NO_STALL)
+            _unskipped(lambda: _grown("held", _held_until, _NO_STALL))
     finally:
         sys.setswitchinterval(previous)
 
@@ -1223,7 +1222,7 @@ def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil(
     where the largest gap against half the call failed every try.
     """
     _machine(monkeypatch, _Control(stall=0.013, period=_WAKE_PERIOD), lambda scale: 0.01 * scale)
-    _check_case("released", _instant)
+    _unskipped(lambda: _check_case("released", _instant))
 
 
 def test_a_stall_of_several_floors_does_not_fail_a_call_that_releases_the_gil(
@@ -1232,8 +1231,8 @@ def test_a_stall_of_several_floors_does_not_fail_a_call_that_releases_the_gil(
     """A call that releases the GIL passes where one stall is several times a short call's floor.
 
     A stall of 80 ms is four times the 20 ms a call needs where the machine does not stall. The call
-    cannot grow past 0.12 s, as a case held by the memory cap cannot: past its floor, short of its
-    target, so growth ends at the cap and returns that scale. Judging the largest gap against a
+    cannot grow past 0.12 s, as a case held by a cap cannot: past its floor, short of its target,
+    so growth ends at the doubling cap and returns that scale. Judging the largest gap against a
     floor that is a multiple of such a stall asked for a longer call than it can be. A skip fails
     the test: such a floor, or growth that does not return the capped scale, would skip the case.
     """
@@ -1262,6 +1261,7 @@ def _scripted(monkeypatch: pytest.MonkeyPatch, failing: set[int]) -> list[int]:
     module = sys.modules[__name__]
     released: Callable[[Callable[[], object]], _Try] = module._ticked
     floor = _floor(_STALLED)
+    assert floor < 0.0075 * 16 < _TARGET_FACTOR * floor <= 0.0075 * 32
     scales: list[int] = []
     telling = 0
 
@@ -1280,7 +1280,7 @@ def _scripted(monkeypatch: pytest.MonkeyPatch, failing: set[int]) -> list[int]:
 
 
 _GROWN = [1, 2, 4, 8, 16]
-"""The scales ``_scripted`` grows through before its first telling try, at scale 16."""
+"""The scales ``_scripted`` tries once each, up to and including its first telling one, 16."""
 
 
 @pytest.mark.parametrize(
@@ -1311,7 +1311,7 @@ def test_a_case_is_tried_again_only_while_its_telling_tries_fail(
     would fail a released call whose first try a stall took.
     """
     scales = _scripted(monkeypatch, failing)
-    _check_case("released", _instant)
+    _unskipped(lambda: _check_case("released", _instant))
     assert scales == expected
 
 
@@ -1326,7 +1326,7 @@ def test_three_failed_telling_tries_fail_the_case(
     """A scale whose three telling tries all fail fails the case, after those three and no more."""
     scales = _scripted(monkeypatch, failing)
     with pytest.raises(AssertionError, match="released: blocked"):
-        _check_case("released", _instant)
+        _unskipped(lambda: _check_case("released", _instant))
     assert scales == expected
 
 
@@ -1334,10 +1334,12 @@ def test_the_floor_grows_with_one_stall() -> None:
     """The floor grows by the control's stall, once, and by ``2 * _N_MIN`` periods.
 
     Oracle: the module docstring's floor, ``S + 2 * _N_MIN * p``, at dyadic values whose sums are
-    exact in binary, so the comparison is exact. A floor of several stalls, or one that no longer
-    grows with the period, fails it.
+    exact in binary, so the comparison is exact. A floor of several stalls, one that no longer
+    grows with the period, or one no longer held at ``_MIN_DURATION`` for a short control fails it.
     """
     period = 2.0**-10
+    assert 16 * period < _MIN_DURATION
+    assert _floor(_Control(stall=0.0, period=period)) == _MIN_DURATION
     assert _floor(_Control(stall=0.25, period=period)) == 0.25 + 16 * period
     assert _floor(_Control(stall=0.5, period=period)) == 0.5 + 16 * period
     assert _floor(_Control(stall=0.25, period=2 * period)) == 0.25 + 32 * period
