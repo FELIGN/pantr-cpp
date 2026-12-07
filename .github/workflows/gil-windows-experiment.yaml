@@ -1,0 +1,103 @@
+name: GIL Windows experiment (issue 17, temporary)
+
+# Scaffolding for issue #17, removed before the pull request opens. Builds the Windows wheel once,
+# then runs the long-call GIL cases and their stdlib controls on windows-2022, serially and under
+# the wheel job's `-n 4` with the whole suite beside them, ten times each, under the default rung
+# and `generic`, and tabulates the pass counts.
+
+on:
+  push:
+    branches: [fix/17-windows-gil-release-test]
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  wheel:
+    name: "build Windows wheel"
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: build/ci-deps/eigen
+          key: eigen-${{ hashFiles('cmake/PantrDependencies.cmake') }}
+      - name: Eigen from the cache, else from GitLab with retries
+        shell: bash
+        run: tools/ci_fetch_eigen.sh build/ci-deps/eigen
+      - uses: pypa/cibuildwheel@v4.3.5
+        env:
+          CIBW_ARCHS: AMD64
+          CIBW_TEST_SKIP: "*"
+          PANTR_EIGEN_SOURCE_DIR: ${{ github.workspace }}/build/ci-deps/eigen
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-windows-amd64
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  run:
+    name: "run (${{ matrix.invocation }}, ${{ matrix.repeat }})"
+    needs: wheel
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        invocation: [serial, n4]
+        repeat: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheel-windows-amd64
+          path: wheelhouse
+      - name: Install the wheel and the test requirements
+        shell: bash
+        run: python -m pip install wheelhouse/*.whl "pytest>=7.4,<9" "pytest-xdist>=3,<4"
+      - name: Run the cases
+        shell: bash
+        env:
+          PANTR_TEST_INSTALLED: "1"
+        run: |
+          mkdir -p results
+          python -c "import os, platform, sys; print(sys.version, platform.platform(), 'cpus', os.cpu_count())"
+          default="$(python -c 'from pantr._ext import ext; print(ext.isa)')"
+          for rung in "$default" generic; do
+            if [ "${{ matrix.invocation }}" = serial ]; then
+              targets=(tests/test_gil_windows_experiment.py "tests/test_gil_release.py::test_long_call_lets_other_threads_run" -p no:xdist)
+            else
+              targets=(tests -n 4)
+            fi
+            PANTR_ISA="$rung" python -m pytest -o pythonpath= -p no:cacheprovider -q -rfEs \
+              --junitxml="results/${{ matrix.invocation }}-${{ matrix.repeat }}-$rung.xml" \
+              "${targets[@]}" || true
+            [ "$rung" = generic ] && break
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: results-${{ matrix.invocation }}-${{ matrix.repeat }}
+          path: results/*.xml
+          if-no-files-found: error
+
+  table:
+    name: "tabulate"
+    needs: run
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: results-*
+          path: results
+          merge-multiple: true
+      - name: Pass counts
+        run: python3 tools/gil_experiment_table.py results | tee -a "$GITHUB_STEP_SUMMARY"
