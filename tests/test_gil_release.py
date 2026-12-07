@@ -770,13 +770,6 @@ def test_refinement_bound_holds_below_an_unclamped_start(degree: int) -> None:
         assert inside >= rows * (p + 1) - p * (p + 1), f"start class of {s}: {inside} entries"
 
 
-_WINDOWS_BLOCKED = pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="the Windows wheel legs showed slice and restrict, and in a later run split and "
-    "multiply, blocking the ticker on all three tries; the cause is not established, and the "
-    "decision to release depends only on the problem size, so the Linux and macOS legs exercise it",
-)
-
 # Each case takes its scale, ``s``, which multiplies one extent of its input, the one written with
 # it: most often the coordinates (a net's last extent, or a B-spline's rank), else the points, the
 # knots or one direction's cells or intervals. The work and the input then grow about in proportion
@@ -892,7 +885,6 @@ SETUPS: dict[str, _Sized] = {
 }
 
 
-@_WINDOWS_BLOCKED
 @pytest.mark.slow
 @pytest.mark.parametrize("name", SETUPS)
 def test_long_call_lets_other_threads_run(name: str) -> None:
