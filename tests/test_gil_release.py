@@ -1180,6 +1180,65 @@ def test_a_stall_of_several_floors_does_not_fail_a_call_that_releases_the_gil(
     _check_case("capped", _instant)
 
 
+def _counted(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count the calls to the module's ``_ticked``, which a test has replaced, from now on.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): The test's, which undoes the replacement.
+
+    Returns:
+        list[int]: The scale each call returned, in the order of the calls.
+    """
+    module = sys.modules[__name__]
+    ticked: Callable[[Callable[[], object]], _Try] = module._ticked
+    scales: list[int] = []
+
+    def counted(call: Callable[[], object]) -> _Try:
+        scales.append(cast(int, call()))
+        return ticked(call)
+
+    monkeypatch.setattr(module, "_ticked", counted)
+    return scales
+
+
+def test_a_telling_try_that_passes_is_not_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A case whose first telling try passes runs one try per scale and no more.
+
+    The judgement passes on any telling try with ``_N_MIN`` ticks, so the tries after a passing one
+    cannot change it: they are run only while every telling try so far has failed. Bug caught
+    (#143): two more tries at the first telling scale and two at the last, each at least a floor
+    long, ran on every case, and on the macOS wheel job carried most of the file's time.
+    """
+    _machine(monkeypatch, _STALLED, lambda scale: 0.01 * scale)
+    scales = _counted(monkeypatch)
+    _check_case("released", _instant)
+    assert scales == [2**k for k in range(len(scales))], scales
+
+
+def test_a_telling_try_that_fails_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A released case whose first two telling tries lose their ticks to stalls still passes.
+
+    The first two telling tries show no tick, the third shows its ticks: the judgement must reach
+    the third try rather than fail on the first.
+    """
+    _machine(monkeypatch, _STALLED, lambda scale: 0.01 * scale)
+    module = sys.modules[__name__]
+    released: Callable[[Callable[[], object]], _Try] = module._ticked
+    seen: list[_Try] = []
+
+    def stalled_twice(call: Callable[[], object]) -> _Try:
+        t = released(call)
+        if t.duration >= _floor(_STALLED) and sum(s.duration >= _floor(_STALLED) for s in seen) < 2:
+            t = t._replace(ticks=0)
+        seen.append(t)
+        return t
+
+    monkeypatch.setattr(module, "_ticked", stalled_twice)
+    _check_case("released", _instant)
+    telling = [t for t in seen if t.duration >= _floor(_STALLED)]
+    assert [t.ticks >= _N_MIN for t in telling][:3] == [False, False, True], seen
+
+
 _SWITCH_INTERVAL = 0.02  # long beside a short call, so a release shows as a wait of about this
 _SHORT_TRIES = 10
 
