@@ -1071,18 +1071,25 @@ def test_growth_judges_the_first_telling_scale() -> None:
         sys.setswitchinterval(previous)
 
 
+_STOPPED = (pytest.fail.Exception, pytest.skip.Exception)
+"""What ``_stop`` raises."""
+
+
 def test_growth_fails_at_the_doubling_cap() -> None:
     """A case that stays short fails once the doublings are spent, naming each scale tried."""
-    with pytest.raises(pytest.fail.Exception, match=rf"after {_MAX_DOUBLINGS} doublings") as info:
+    # A skip is caught too, so that a case skipped where it should fail fails this test.
+    with pytest.raises(_STOPPED, match=rf"after {_MAX_DOUBLINGS} doublings") as info:
         _grown("instant", _instant, _NO_STALL)
+    assert info.type is pytest.fail.Exception, info.value
     assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
     assert f"scale {2 ** (_MAX_DOUBLINGS + 1)}:" not in str(info.value)
 
 
 def test_growth_fails_at_the_memory_cap() -> None:
     """A case whose input would outgrow the memory cap fails before it is built."""
-    with pytest.raises(pytest.fail.Exception, match="memory cap") as info:
+    with pytest.raises(_STOPPED, match="memory cap") as info:
         _grown("swelling", _swelling, _NO_STALL)
+    assert info.type is pytest.fail.Exception, info.value
     assert "scale 8:" in str(info.value)
     assert "scale 16:" not in str(info.value)
 
