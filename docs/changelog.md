@@ -1480,6 +1480,15 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **Two Python threads of one rank making `pantr.mpi` distributed calls at
+  `MPI_THREAD_SERIALIZED`** (issue #16) complete. The collectives release the GIL while a rank
+  waits, so the two threads' calls were inside MPI at once, which that level forbids: a rank
+  crashed or the job hung. At that level pantr-mpi now starts each collective nonblocking
+  (`MPI_Iallgather`, `MPI_Iallgatherv`, `MPI_Iallreduce`) and polls it with `MPI_Test`, each of
+  its MPI calls under one process-wide lock that is never held while waiting for the other ranks. Holding
+  the GIL, or a lock, across the blocking call would deadlock two ranks that enter two
+  communicators' collectives in different orders. `MPI_THREAD_MULTIPLE` and `MPI_THREAD_FUNNELED`
+  keep the blocking calls.
 - **`insert_knots`, `elevate_degree`, `reduce_degree` and the derivative of a rational periodic
   direction, when its domain lies far from the origin** (issue #129) return the result. The knots
   of a periodic space are periodic only to rounding of their absolute coordinates, so the spline

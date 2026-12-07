@@ -191,7 +191,10 @@ static_assert(mpi::Communicator<PyCommunicator>);
 
 /// A communicator from another module's table (real MPI), called with the GIL released, as mpi4py
 /// releases it in a blocking collective: other Python threads run while this rank waits for the
-/// others. The table's functions touch no Python object (comm_capsule.h).
+/// others, at every thread level. Two threads' collectives may then run at once: at
+/// `MPI_THREAD_MULTIPLE` both are inside MPI together; at `MPI_THREAD_SERIALIZED` pantr-mpi's table
+/// (`mpi_table.hpp`) polls nonblocking collectives under one lock, so the table's MPI calls
+/// never overlap. The table's functions touch no Python object (comm_capsule.h).
 class GilFreeComm {
  public:
   explicit GilFreeComm(AnyCommunicator inner) : inner_(std::move(inner)) {}
