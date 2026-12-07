@@ -69,7 +69,7 @@ import sys
 import threading
 import time
 import tracemalloc
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any, NamedTuple, NoReturn, cast
 
 import numpy as np
@@ -108,9 +108,15 @@ _N_MIN = 4 * _HELD_TICKS
 # A try tells only if it is long enough for this many times ``_N_MIN`` ticks after the control's
 # stall: a heuristic, not derived (module docstring), over one finite sample of a stall with a tail.
 _TICK_MARGIN = 2
-# A long case is grown until one try lasts three times the floor: a heuristic margin, not derived,
-# so that the later tries, which a drop in the machine's load can make faster, stay above the floor.
-_TARGET_FACTOR = 3
+# A long case is grown until one try lasts one and a half times the floor: a heuristic margin, not
+# derived, so that a later try, run only when the ones before it failed, and which a drop in the
+# machine's load can make faster, stays above the floor. Each doubling past the floor costs a try
+# and an input of the larger scale, which on a runner whose ticker period is ten wake periods made
+# three floors most of the file's time (#143).
+_TARGET_FACTOR = 1.5
+# A case is judged on at most this many tries at a scale; one is made only while every telling try
+# before it failed: a heuristic, not derived, against a stall that takes one try's ticks.
+_TRIES = 3
 # The control: this many sleeping calls of this duration under the ticker, each long beside the
 # wake period and short beside a case's target, so that its sample of stalls is of the size of a
 # case's try: a heuristic, not derived. Their largest gap is the stall, their median gap the period.
@@ -217,23 +223,47 @@ def _rng() -> np.random.Generator:
     return np.random.default_rng(20261109)
 
 
-def _judge(name: str, tries: list[_Try], tried: list[str], control: _Control) -> None:
+def _tries(first: _Try, call: Callable[[], object]) -> Iterator[_Try]:
+    """Yield ``first``, then up to ``_TRIES - 1`` more tries of ``call``, each made when asked for.
+
+    Args:
+        first (_Try): The try already made.
+        call (Callable[[], object]): The call to try again (``_ticked``).
+
+    Yields:
+        _Try: ``first``, then each new try.
+    """
+    yield first
+    for _ in range(_TRIES - 1):
+        yield _ticked(call)
+
+
+def _judge(name: str, tries: Iterable[_Try], tried: list[str], control: _Control) -> None:
     """Fail unless a try at least ``_floor(control)`` long showed ``_N_MIN`` ticks.
 
     A held GIL leaves a handful of ticks, short of ``_N_MIN``, on every try, so it fails; a released
-    call can still lose ticks to a stall of the machine's, which is why one clean try suffices.
+    call can still lose ticks to a stall of the machine's, which is why one clean try suffices. The
+    tries are taken one at a time and no more once one passes, which leaves the verdict as it would
+    be on all of them: a try after a passing one cannot change it.
 
     Args:
         name (str): The case, for the failure message.
-        tries (list[_Try]): The tries, the first of them at least ``_floor(control)`` long.
+        tries (Iterable[_Try]): The tries, the first of them at least ``_floor(control)`` long.
         tried (list[str]): The scales grown through, for the failure message.
         control (_Control): The stall and the period measured on the control (``_control``).
+
+    Raises:
+        AssertionError: If no try at least the floor long showed ``_N_MIN`` ticks.
     """
     floor = _floor(control)
-    telling = [t for t in tries if t.duration >= floor]
-    assert any(t.ticks >= _N_MIN for t in telling), (
-        f"{name}: blocked: ticks per try {[t.ticks for t in tries]} (duration "
-        f"{[round(t.duration, 4) for t in tries]} s) against {_N_MIN} needed in a try of at least "
+    seen: list[_Try] = []
+    for t in tries:
+        seen.append(t)
+        if t.duration >= floor and t.ticks >= _N_MIN:
+            return
+    raise AssertionError(
+        f"{name}: blocked: ticks per try {[t.ticks for t in seen]} (duration "
+        f"{[round(t.duration, 4) for t in seen]} s) against {_N_MIN} needed in a try of at least "
         f"{floor:.4f} s; control stall {control.stall:.4f} s, period {control.period:.4f} s; grown "
         f"through {tried}"
     )
@@ -248,8 +278,8 @@ def _grown(
 
     Each scale's input is built and its call tried (``_ticked``) under ``tracemalloc``. At the
     first scale whose try reaches the floor but not the target, the case is judged there
-    (``_judge``, on that try and two more) before it grows on: a call that holds the GIL at that
-    scale and releases it at a larger one, as an estimate too low would make it, still fails.
+    (``_judge``, on that try and up to two more) before it grows on: a call that holds the GIL at
+    that scale and releases it at a larger one, as an estimate too low would make it, still fails.
     Growing past it cannot hide a held GIL: it only lengthens the block.
 
     A large stall can put the target past what the caps allow. Where growth has to stop, by the
@@ -299,7 +329,7 @@ def _grown(
         if first.duration >= target:
             return call, first, tried
         if first.duration >= floor and not judged:
-            _judge(name, [first, *(_ticked(call) for _ in range(2))], tried, control)
+            _judge(name, _tries(first, call), tried, control)
             judged = True
         capped = 2 * peak > _MAX_TRACED_BYTES  # the input grows about in proportion to the scale
         if first.duration >= floor and (capped or doubling == _MAX_DOUBLINGS):
@@ -346,7 +376,7 @@ def _stop(name: str, why: str, longest: float, tried: list[str], control: _Contr
 
 
 def _check_case(name: str, sized: _Sized) -> None:
-    """Measure the control, grow a case until a try tells, and judge it on that try and two more.
+    """Measure the control, grow a case until a try tells, and judge it on up to three tries.
 
     Args:
         name (str): The case, for the failure message.
@@ -354,7 +384,7 @@ def _check_case(name: str, sized: _Sized) -> None:
     """
     control = _control()
     call, first, tried = _grown(name, sized, control)
-    _judge(name, [first, *(_ticked(call) for _ in range(2))], tried, control)
+    _judge(name, _tries(first, call), tried, control)
 
 
 def _untimed(call: Callable[[int], object]) -> _Sized:
@@ -899,7 +929,7 @@ def test_long_call_lets_other_threads_run(name: str) -> None:
     """Another Python thread runs during the call: it ticks ``_N_MIN`` times, in one of three tries.
 
     The case is grown until a try is long enough to tell (``_grown``), which is the first, and
-    judged on it and two more (``_judge``).
+    judged on it and, while none has passed, up to two more (``_judge``).
     """
     _check_case(name, SETUPS[name])
 
