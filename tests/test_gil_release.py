@@ -885,6 +885,13 @@ SETUPS: dict[str, _Sized] = {
 }
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" and "PYTEST_XDIST_WORKER" in os.environ,
+    reason="on Windows a thread that wakes gets no core while every core is busy, whether or not "
+    "the GIL is held (a stdlib call that releases it on every CPU blocks the ticker too, #17), and "
+    "xdist workers keep them all busy: the wheel job runs this test serially instead "
+    "(tools/wheel_test.py)",
+)
 @pytest.mark.slow
 @pytest.mark.parametrize("name", SETUPS)
 def test_long_call_lets_other_threads_run(name: str) -> None:

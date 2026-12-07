@@ -10,7 +10,8 @@ dependencies. It runs the suite of ``<checkout>/tests`` with ``PANTR_TEST_INSTAL
 ``-o pythonpath=``, so the checkout's ``src`` is never imported (``tests/conftest.py`` refuses to
 start otherwise), first under the rung the default ladder picks, then under ``PANTR_ISA=generic``
 when that is a different module. A tuned rung the CPU cannot run is not tested here: the ladder
-would never load it.
+would never load it. Under each rung the suite runs on the xdist workers, all but
+``test_long_call_lets_other_threads_run``, which then runs alone (``SERIAL_TEST``).
 
 Before the suite it checks what the wheel installed: exactly the extension modules of this
 machine's rung ladder (``_pantr``, ``_pantr_cpu`` and one module per tuned rung of the
@@ -35,6 +36,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+
+# The long-call GIL test counts the wakes of a second thread during a call, which a machine whose
+# every core is busy withholds on Windows whether or not the GIL is held (#17); xdist workers keep
+# them busy, so the test runs alone, after the parallel run, on every platform.
+SERIAL_TEST = "tests/test_gil_release.py::test_long_call_lets_other_threads_run"
+# pytest's exit code when it collected no test.
+NOTHING_COLLECTED = 5
 
 
 def rungs_to_test() -> list[str]:
@@ -193,25 +201,29 @@ def main() -> int:
         return 1
     print(f"== wheel contents: modules {sorted(installed_modules())}, licence files present")
     status = 0
+    pytest = [sys.executable, "-m", "pytest", "-o", "pythonpath=", "-p", "no:cacheprovider"]
     for rung in rungs_to_test():
         env = dict(os.environ, PANTR_ISA=rung, PANTR_TEST_INSTALLED="1")
-        command = [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-o",
-            "pythonpath=",
-            "-p",
-            "no:cacheprovider",
+        parallel = [
+            *pytest,
             "-n",
             args.workers,
             str(root / "tests"),
+            "--deselect",
+            SERIAL_TEST,
             *args.pytest_args,
         ]
-        print(f"== PANTR_ISA={rung}: {' '.join(command)}", flush=True)
-        result = subprocess.run(command, cwd=root, env=env, check=False)
-        if result.returncode != 0 and status == 0:
-            status = result.returncode
+        serial = [*pytest, "-p", "no:xdist", str(root / SERIAL_TEST), *args.pytest_args]
+        for command in (parallel, serial):
+            print(f"== PANTR_ISA={rung}: {' '.join(command)}", flush=True)
+            code = subprocess.run(command, cwd=root, env=env, check=False).returncode
+            # Extra arguments that narrow the run, such as ``-k``, can leave the serial run
+            # nothing to collect (pytest's exit code 5), which is no failure of the wheel.
+            if command is serial and code == NOTHING_COLLECTED and args.pytest_args:
+                print(f"== the extra arguments select nothing of {SERIAL_TEST}", flush=True)
+                code = 0
+            if code != 0 and status == 0:
+                status = code
     return status
 
 
