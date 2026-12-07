@@ -1,9 +1,9 @@
 name: GIL Windows experiment (issue 17, temporary)
 
-# Scaffolding for issue #17, removed before the pull request opens. Builds the Windows wheel once,
-# then runs the long-call GIL cases and their stdlib controls on windows-2022, serially and under
-# the wheel job's `-n 4` with the whole suite beside them, ten times each, under the default rung
-# and `generic`, and tabulates the pass counts.
+# Scaffolding for issue #17, removed before the pull request opens. Builds the Windows wheel twice,
+# as it ships and with the GIL release of Bezier `split` removed, then runs the wheel job's own test
+# command (tools/wheel_test.py <checkout> -n 4) five times on each, on windows-2022, and prints each
+# run's summary lines and the long-call test's failures.
 
 on:
   push:
@@ -17,11 +17,30 @@ env:
 
 jobs:
   wheel:
-    name: "build Windows wheel"
+    name: "build Windows wheel (${{ matrix.variant }})"
     runs-on: windows-2022
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [shipped, split-holds-gil]
     steps:
       - uses: actions/checkout@v7
+      - name: Remove the GIL release of split
+        if: matrix.variant == 'split-holds-gil'
+        shell: bash
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          p = Path("bindings/src/bezier.cpp")
+          s = p.read_text()
+          old = ('"split",\n          [](const B& b, long long direction, double value) {\n'
+                 '            const ReleaseIfParallel release(b.size(), ops_per_control_point(b));\n')
+          new = '"split",\n          [](const B& b, long long direction, double value) {\n'
+          assert s.count(old) == 1, s.count(old)
+          p.write_text(s.replace(old, new))
+          EOF
+          git diff --stat
       - uses: actions/cache@v5
         with:
           path: build/ci-deps/eigen
@@ -36,20 +55,20 @@ jobs:
           PANTR_EIGEN_SOURCE_DIR: ${{ github.workspace }}/build/ci-deps/eigen
       - uses: actions/upload-artifact@v7
         with:
-          name: wheel-windows-amd64
+          name: wheel-${{ matrix.variant }}
           path: wheelhouse/*.whl
           if-no-files-found: error
 
   run:
-    name: "run (${{ matrix.invocation }}, ${{ matrix.repeat }})"
+    name: "run (${{ matrix.variant }}, ${{ matrix.repeat }})"
     needs: wheel
     runs-on: windows-2022
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        invocation: [serial, n4]
-        repeat: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        variant: [shipped, split-holds-gil]
+        repeat: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -57,47 +76,18 @@ jobs:
           python-version: "3.12"
       - uses: actions/download-artifact@v8
         with:
-          name: wheel-windows-amd64
+          name: wheel-${{ matrix.variant }}
           path: wheelhouse
       - name: Install the wheel and the test requirements
         shell: bash
         run: python -m pip install wheelhouse/*.whl "pytest>=7.4,<9" "pytest-xdist>=3,<4"
-      - name: Run the cases
+      - name: The wheel job's test command
         shell: bash
-        env:
-          PANTR_TEST_INSTALLED: "1"
         run: |
-          mkdir -p results
-          python -c "import os, platform, sys; print(sys.version, platform.platform(), 'cpus', os.cpu_count())"
-          default="$(python -c 'from pantr._ext import ext; print(ext.isa)')"
-          for rung in "$default" generic; do
-            if [ "${{ matrix.invocation }}" = serial ]; then
-              targets=(tests/test_gil_windows_experiment.py "tests/test_gil_release.py::test_long_call_lets_other_threads_run" -p no:xdist)
-            else
-              targets=(tests -n 4)
-            fi
-            PANTR_ISA="$rung" python -m pytest -o pythonpath= -p no:cacheprovider -q -rfEs \
-              --junitxml="results/${{ matrix.invocation }}-${{ matrix.repeat }}-$rung.xml" \
-              "${targets[@]}" || true
-            [ "$rung" = generic ] && break
-          done
-      - uses: actions/upload-artifact@v7
-        with:
-          name: results-${{ matrix.invocation }}-${{ matrix.repeat }}
-          path: results/*.xml
-          if-no-files-found: error
-
-  table:
-    name: "tabulate"
-    needs: run
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: results-*
-          path: results
-          merge-multiple: true
-      - name: Pass counts
-        run: python3 tools/gil_experiment_table.py results | tee -a "$GITHUB_STEP_SUMMARY"
+          python tools/wheel_test.py . -n 4 -- -rfEs 2>&1 | tee log.txt || true
+          {
+            echo "### ${{ matrix.variant }} #${{ matrix.repeat }}"
+            echo '```'
+            grep -E '^== PANTR_ISA|^=+ .*(passed|failed|error)|^FAILED .*test_long_call|^SKIPPED .*test_gil_release' log.txt | cut -c1-400
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
