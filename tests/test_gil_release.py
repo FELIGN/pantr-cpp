@@ -7,14 +7,16 @@ and passes a try that shows at least ``_N_MIN`` of them.
 What a held GIL allows. Compiled code that holds the GIL lets no other thread run, so the ticker
 cannot tick while it runs. It gets in only at a bytecode boundary of the Python around the compiled
 call: at the start, if its wake is already pending, and at the end, when the GIL it has waited for
-is handed over before the try ends. After a tick it sleeps a wake period, far longer than that
-Python takes, so there is no second tick at either end. A call that holds the GIL therefore shows
-at most ``_HELD_TICKS`` ticks, whatever its duration and whatever the machine does (the held call
-of ``test_a_held_compiled_call_leaves_the_ticker_at_most_two_ticks`` shows one). ``_N_MIN`` is four
-times that bound, a heuristic margin, not derived, for the Python between the compiled stretches: a
-thread waiting for the GIL gets it from running bytecode once per switch interval, so that Python
-yields about one tick per switch interval and a wake, and the margin lets through a held call whose
-Python part is shorter than about thirty milliseconds.
+is handed over before the try ends. After a tick it sleeps a wake period, longer than that Python
+takes, so there is usually no second tick at either end, and a held call shows ``_HELD_TICKS``
+ticks, whatever its duration. That is not a bound: where the operating system deschedules the
+calling thread while it waits for the GIL back, or a tracer such as coverage lengthens the Python
+around the call, the ticker can wake again before the call resumes, and a few more ticks get in.
+They are a handful, set by the Python at the two ends and not by the call's duration.
+``_N_MIN`` is four times ``_HELD_TICKS``, a heuristic margin, not derived, for those and for the
+Python between the compiled stretches: a thread waiting for the GIL gets it from running bytecode
+once per switch interval, so that Python yields about one tick per switch interval and a wake, and
+the margin lets through a held call whose Python part is shorter than about thirty milliseconds.
 
 What a released call shows, and the floor. The ticker wakes every ``p``, a wake period and the
 machine's oversleep, except that a loaded or shared host deschedules it for a stall ``S`` that no
@@ -98,9 +100,9 @@ from pantr.quad import gauss_legendre_quadrature
 
 _WAKE_PERIOD = 0.001
 _MIN_DURATION = 0.02  # the floor never goes under this: a shorter call is within a few wakes
-# What a held GIL allows (module docstring): a tick at each end of the compiled call.
+# What a held GIL usually allows (module docstring): a tick at each end of the compiled call.
 _HELD_TICKS = 2
-# A try passes with at least this many ticks: four times what a held GIL allows, a heuristic
+# A try passes with at least this many ticks: four times what a held GIL usually allows, a heuristic
 # margin, not derived, for the Python between the compiled stretches of a call.
 _N_MIN = 4 * _HELD_TICKS
 # A try tells only if it is long enough for this many times ``_N_MIN`` ticks after the control's
@@ -218,7 +220,7 @@ def _rng() -> np.random.Generator:
 def _judge(name: str, tries: list[_Try], tried: list[str], control: _Control) -> None:
     """Fail unless a try at least ``_floor(control)`` long showed ``_N_MIN`` ticks.
 
-    A held GIL leaves at most ``_HELD_TICKS`` ticks on every try, so it cannot pass; a released
+    A held GIL leaves a handful of ticks, short of ``_N_MIN``, on every try, so it fails; a released
     call can still lose ticks to a stall of the machine's, which is why one clean try suffices.
 
     Args:
@@ -1138,16 +1140,17 @@ def test_a_compiled_call_that_holds_the_gil_fails() -> None:
         _check_case("holding", _untimed(_holding))
 
 
-def test_a_held_compiled_call_leaves_the_ticker_at_most_two_ticks() -> None:
-    """A call that keeps the GIL through compiled code shows at most ``_HELD_TICKS`` ticks.
+def test_a_held_compiled_call_leaves_the_ticker_short_of_a_pass() -> None:
+    """A call that keeps the GIL through compiled code shows fewer than ``_N_MIN`` ticks.
 
-    The bound is the one the module docstring derives: a tick at each end of the compiled call, at
-    a bytecode boundary of the Python around it, and none while it runs, however long that is.
+    The module docstring's argument: ticks at the ends of the compiled call, at a bytecode boundary
+    of the Python around it, and none while it runs, however long that is. Not at most
+    ``_HELD_TICKS``: a descheduled caller lets in more under load or coverage, which this test met.
     """
     items = 6_000_000
     tries = [_ticked(lambda: sum(range(items))) for _ in range(5)]
     assert all(t.duration >= 0.04 for t in tries), f"too short to tell: {tries}"
-    assert all(t.ticks <= _HELD_TICKS for t in tries), f"ticks of a held GIL: {tries}"
+    assert all(t.ticks < _N_MIN for t in tries), f"ticks of a held GIL: {tries}"
 
 
 def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil(
