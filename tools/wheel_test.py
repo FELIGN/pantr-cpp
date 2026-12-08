@@ -202,7 +202,12 @@ def run_suites(root: Path, rungs: list[str], workers: str, extra: list[str]) -> 
             print(f"== PANTR_ISA={rung}: {' '.join(command)}", flush=True)
             codes.append(subprocess.run(command, cwd=root, env=env, check=False).returncode)
         if extra and NOTHING_COLLECTED in codes and codes.count(NOTHING_COLLECTED) < len(codes):
-            print("== the extra arguments select nothing of one run, which counts as passed")
+            empty = "parallel" if codes[0] == NOTHING_COLLECTED else "serial"
+            print(
+                f"== PANTR_ISA={rung}: the extra arguments select nothing of the {empty} run, "
+                "which counts as passed",
+                flush=True,
+            )
             codes = [0 if code == NOTHING_COLLECTED else code for code in codes]
         status = status or next((code for code in codes if code != 0), 0)
     return status
