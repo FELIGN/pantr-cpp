@@ -238,7 +238,7 @@ def _tries(first: _Try, call: Callable[[], object]) -> Iterator[_Try]:
 
 
 def _judge(name: str, tries: Iterable[_Try], tried: list[str], control: _Control) -> bool:
-    """Pass a try at least ``_floor(control)`` long with ``_N_MIN`` ticks; fail tries that all tell.
+    """Judge a case's tries: pass on a telling try with ``_N_MIN`` ticks, fail where all tell.
 
     A held GIL leaves a handful of ticks, short of ``_N_MIN``, on every try, so it fails; a released
     call can still lose ticks to a stall of the machine's, which is why one clean try suffices. The
@@ -321,7 +321,7 @@ def _grown(
     target = _TARGET_FACTOR * floor
     tried: list[str] = []
     judged = False
-    fell = ""  # where the last scale was judged and left untold: what fell short
+    fell = ""  # names the later tries in the stop message where the last scale was left untold
     longest = 0.0
     scale = 1
     for doubling in range(_MAX_DOUBLINGS + 1):
@@ -403,7 +403,7 @@ def _check_case(name: str, sized: _Sized) -> None:
         sized (_Sized): The case.
 
     Raises:
-        AssertionError: If the judgement fails, at the first telling scale or the last (``_judge``).
+        AssertionError: If the judgement fails at a judged scale (``_judge``).
         pytest.skip.Exception: If only the machine keeps the case from telling (``_stop``).
         pytest.fail.Exception: If growth ends short of the floor otherwise (``_stop``).
     """
@@ -1110,6 +1110,7 @@ def test_the_judgement_fails_a_held_call_however_long() -> None:
     short = _Try(0.99 * floor, 10 * _N_MIN, _STALLED.stall, _STALLED.period)
     assert not _judge("short", [short] * 3, [], _STALLED)
     assert not _judge("held then short", [held, short, short], [], _STALLED)
+    assert not _judge("short between held", [held, short, held], [], _STALLED)
     released = _Try(floor, _N_MIN, _STALLED.stall, _STALLED.period)
     assert _judge("released", [held, held, released], [], _STALLED)
 
@@ -1360,8 +1361,8 @@ def _uneven(
     """A stalled machine whose first try at a scale lasts longer, or shorter, than the later ones.
 
     A first try can last several times the later ones at its scale, cold where they are warm, or
-    lengthened by a stall that also takes its ticks: on the macOS wheel job, a case's first try of
-    0.17 s showed 7 ticks and the two after it lasted 0.02 s and 0.03 s, short of the floor.
+    lengthened by a stall that also takes its ticks, while the later ones fall short of the floor,
+    as a case's tries did on the macOS wheel job (#143).
 
     Args:
         monkeypatch (pytest.MonkeyPatch): The test's, which undoes the replacement.
@@ -1444,19 +1445,39 @@ def test_a_held_call_whose_later_tries_fall_short_fails_at_a_larger_scale(
     assert scales == [1, 2, 4, 8, 8, 8, 16, 16, 16]
 
 
-@pytest.mark.parametrize("held", [False, True], ids=["released", "held"])
 def test_a_case_whose_later_tries_always_fall_short_is_skipped(
-    held: bool, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A case whose later tries fall short of the floor at every scale is skipped, loudly.
 
     Its first tries tell and are starved, so it is judged at every scale and never told: neither a
-    pass nor a failure is shown, held or released. Growth ends at the doubling cap and skips there.
+    pass nor a failure is shown. Growth ends at the doubling cap and skips there.
     """
-    _uneven(monkeypatch, lambda _s: 0.12, lambda _s: 0.05, lambda _s: True, held=held)
+    scales = _uneven(monkeypatch, lambda _s: 0.12, lambda _s: 0.05, lambda _s: True)
     with pytest.raises(pytest.skip.Exception, match="cannot tell on this machine") as info:
         _check_case("uneven", _instant)
-    assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
+    assert "the later tries of the last scale" in str(info.value)
+    assert scales == [2**d for d in range(_MAX_DOUBLINGS + 1) for _ in range(_TRIES)]
+
+
+def test_a_case_left_untold_at_the_memory_cap_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scale left untold where a doubling would pass the memory cap ends growth there, loudly.
+
+    Its input is six tenths of the cap, so the case is judged at scale 1 and does not grow past it.
+    """
+    _uneven(monkeypatch, lambda _s: 0.12, lambda _s: 0.05, lambda _s: True)
+
+    def heavy(scale: int) -> _Setup:
+        def setup() -> Callable[[], object]:
+            buffer = np.empty(scale * (6 * _MAX_TRACED_BYTES // 10), dtype=np.uint8)  # untouched
+            return lambda: scale + 0 * buffer.size
+
+        return setup
+
+    with pytest.raises(pytest.skip.Exception, match="memory cap") as info:
+        _check_case("heavy", heavy)
+    assert "the later tries of the last scale" in str(info.value)
+    assert "scale 2:" not in str(info.value)
 
 
 def test_the_floor_grows_with_one_stall() -> None:
