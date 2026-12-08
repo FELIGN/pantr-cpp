@@ -1,0 +1,233 @@
+"""Tests for the suite runner of ``tools/wheel_test.py``, the wheel job's test command.
+
+Most tests replace ``subprocess.run`` with a stub that records each run and returns the exit code a
+table gives it, so they check which runs go out and what status comes back without running a suite.
+Two oracles come from another route than the code: a real pytest run of ``run_suites`` over a small
+planted suite, which logs where and how each test ran, and the syntax tree of the real
+``tests/test_gil_release.py``, which must define the test ``SERIAL_TEST`` names.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import pathlib
+import subprocess
+import sys
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+_TOOL = pathlib.Path(__file__).resolve().parents[1] / "tools" / "wheel_test.py"
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("wheel_test", _TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+wheel_test = _load()
+
+_ROOT = pathlib.Path("/checkout")
+"""A checkout path the stubbed runs never touch."""
+
+_EMPTY = int(pytest.ExitCode.NO_TESTS_COLLECTED)
+"""pytest's exit code for a run that collected nothing, taken from pytest rather than the tool."""
+
+Codes = dict[tuple[str, bool], int]
+"""Exit codes by rung and whether the run is the serial one; a run not listed passes."""
+
+
+def _stub(monkeypatch: pytest.MonkeyPatch, codes: Codes) -> list[tuple[list[str], dict[str, Any]]]:
+    """Replace ``subprocess.run`` for ``run_suites``, returning the runs it is given.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): The fixture that undoes the replacement.
+        codes (Codes): The exit code of each run, by its rung and whether it is the serial run.
+
+    Returns:
+        list[tuple[list[str], dict[str, Any]]]: Each run's command and keyword arguments, in order.
+    """
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(
+            command, codes.get((kwargs["env"]["PANTR_ISA"], "no:xdist" in command), 0)
+        )
+
+    monkeypatch.setattr(wheel_test.subprocess, "run", run)
+    return calls
+
+
+def test_each_rung_runs_the_suite_then_the_serial_test_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every rung gets a parallel run without the serial test, then a serial run of it alone."""
+    calls = _stub(monkeypatch, {})
+    assert wheel_test.run_suites(_ROOT, ["v3", "generic"], "4", ["-rfEs"]) == 0
+    assert [kwargs["env"]["PANTR_ISA"] for _, kwargs in calls] == ["v3", "v3", "generic", "generic"]
+    parallel, serial = calls[0][0], calls[1][0]
+    assert parallel[parallel.index("-n") + 1] == "4"
+    assert str(_ROOT / "tests") in parallel
+    assert parallel[parallel.index("--deselect") + 1] == f"{wheel_test.SERIAL_TEST}["
+    assert "no:xdist" not in parallel
+    assert "no:xdist" in serial
+    assert str(_ROOT / wheel_test.SERIAL_TEST) in serial
+    assert "-n" not in serial
+    assert "--deselect" not in serial
+    assert parallel[-1] == serial[-1] == "-rfEs"
+
+
+def test_every_run_gets_the_installed_mode_environment_and_the_checkout_as_cwd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each run is pytest in installed mode, from the checkout, keeping the caller's environment."""
+    monkeypatch.setenv("PANTR_WHEEL_TEST_SENTINEL", "kept")
+    calls = _stub(monkeypatch, {})
+    wheel_test.run_suites(_ROOT, ["v3"], "4", [])
+    assert len(calls) == 2
+    for command, kwargs in calls:
+        assert command[:3] == [sys.executable, "-m", "pytest"]
+        assert command[command.index("-o") + 1] == "pythonpath="
+        assert kwargs["cwd"] == _ROOT
+        assert kwargs["env"]["PANTR_TEST_INSTALLED"] == "1"
+        assert kwargs["env"]["PANTR_WHEEL_TEST_SENTINEL"] == "kept"
+        assert kwargs["check"] is False
+
+
+@pytest.mark.parametrize(
+    ("codes", "expected"),
+    [
+        pytest.param({("generic", True): 1}, 1, id="last-run-fails"),
+        pytest.param({("v3", False): 2}, 2, id="first-run-fails"),
+        pytest.param({("v3", False): 2, ("v3", True): 3}, 2, id="parallel-before-serial"),
+        pytest.param({("v3", False): 1, ("generic", False): 3}, 1, id="first-rung-smaller"),
+        pytest.param({("v3", True): 3, ("generic", False): 1}, 3, id="first-rung-larger"),
+    ],
+)
+def test_status_is_the_first_failure_in_run_order(
+    monkeypatch: pytest.MonkeyPatch, codes: Codes, expected: int
+) -> None:
+    """The status is the first nonzero code in run order, and every run still goes out."""
+    calls = _stub(monkeypatch, codes)
+    assert wheel_test.run_suites(_ROOT, ["v3", "generic"], "4", []) == expected
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("serial", [True, False], ids=["serial-empty", "parallel-empty"])
+def test_extra_arguments_may_leave_one_run_empty(
+    monkeypatch: pytest.MonkeyPatch, serial: bool
+) -> None:
+    """With extra arguments, one run of a rung collecting nothing counts as passed."""
+    _stub(monkeypatch, {("v3", serial): _EMPTY})
+    assert wheel_test.run_suites(_ROOT, ["v3"], "4", ["-k", "split"]) == 0
+
+
+@pytest.mark.parametrize("serial", [True, False], ids=["serial-empty", "parallel-empty"])
+def test_an_empty_run_does_not_forgive_the_other_runs_failure(
+    monkeypatch: pytest.MonkeyPatch, serial: bool
+) -> None:
+    """A forgiven empty run leaves the other run's failure as the status."""
+    _stub(monkeypatch, {("v3", serial): _EMPTY, ("v3", not serial): 1})
+    assert wheel_test.run_suites(_ROOT, ["v3"], "4", ["-k", "split"]) == 1
+
+
+def test_extra_arguments_that_select_nothing_fail(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With extra arguments, both runs of a rung collecting nothing is a failure."""
+    _stub(monkeypatch, {("v3", False): _EMPTY, ("v3", True): _EMPTY})
+    assert wheel_test.run_suites(_ROOT, ["v3"], "4", ["-k", "nomatch"]) == _EMPTY
+
+
+def test_forgiveness_is_judged_per_rung(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One empty run in a rung is forgiven; both empty in the next rung still fails."""
+    _stub(
+        monkeypatch, {("v3", False): _EMPTY, ("generic", False): _EMPTY, ("generic", True): _EMPTY}
+    )
+    assert wheel_test.run_suites(_ROOT, ["v3", "generic"], "4", ["-k", "split"]) == _EMPTY
+
+
+@pytest.mark.parametrize("serial", [True, False], ids=["serial-empty", "parallel-empty"])
+def test_an_empty_run_without_extra_arguments_fails(
+    monkeypatch: pytest.MonkeyPatch, serial: bool
+) -> None:
+    """Without extra arguments, a run collecting nothing is a failure: a test is gone."""
+    _stub(monkeypatch, {("v3", serial): _EMPTY})
+    assert wheel_test.run_suites(_ROOT, ["v3"], "4", []) == _EMPTY
+
+
+def test_the_serial_test_names_a_parametrized_test_of_the_suite() -> None:
+    """``SERIAL_TEST`` names one parametrized test of the real suite, so its ``[`` cases exist."""
+    module, name = wheel_test.SERIAL_TEST.split("::")
+    path = _TOOL.parents[1] / module
+    assert path.is_file(), path
+    functions = [
+        node
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    ]
+    assert len(functions) == 1
+    assert any("parametrize" in ast.unparse(d) for d in functions[0].decorator_list)
+
+
+_PLANTED_LOGGER = """\
+import os
+import pathlib
+import sys
+
+import pytest
+
+
+def _log(request):
+    root = pathlib.Path(__file__).resolve().parents[1]
+    mode = "workers" if hasattr(request.config, "workerinput") else "alone"
+    row = [
+        os.environ.get("PANTR_ISA"),
+        os.environ.get("PANTR_TEST_INSTALLED"),
+        mode,
+        pathlib.Path.cwd().resolve() == root,
+        str(root / "src") in sys.path,
+        request.node.name,
+    ]
+    with (root / "ran.log").open("a") as handle:
+        handle.write(" ".join(map(str, row)) + "\\n")
+"""
+"""The head of each planted test module: a helper logging how and where a test ran."""
+
+
+def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathlib.Path) -> None:
+    """A real run over a planted suite: the serial test's cases alone, the rest on the workers.
+
+    The planted suite holds the serial test, parametrized, a sibling whose name extends it (which
+    ``--deselect`` with the bare name would drop from the parallel run), and one other test; its
+    ``pytest.ini`` puts ``src`` on the path, which the runs must empty. Each test logs its rung, the
+    installed-mode variable, whether it ran on an xdist worker, the working directory and the path.
+    """
+    root = tmp_path.resolve()
+    (root / "src").mkdir()
+    (root / "tests").mkdir()
+    (root / "pytest.ini").write_text("[pytest]\npythonpath = src\n")
+    module, name = wheel_test.SERIAL_TEST.split("::")
+    (root / module).write_text(
+        f"{_PLANTED_LOGGER}\n\n@pytest.mark.parametrize('case', ['a', 'b'])\n"
+        f"def {name}(request, case):\n    _log(request)\n\n\n"
+        f"def {name}_sibling(request):\n    _log(request)\n"
+    )
+    (root / "tests" / "test_other.py").write_text(
+        f"{_PLANTED_LOGGER}\n\ndef test_other(request):\n    _log(request)\n"
+    )
+    assert wheel_test.run_suites(root, ["generic"], "2", []) == 0
+    rows = sorted(line.split() for line in (root / "ran.log").read_text().splitlines())
+    head = ["generic", "1"]
+    assert rows == [
+        [*head, "alone", "True", "False", f"{name}[a]"],
+        [*head, "alone", "True", "False", f"{name}[b]"],
+        [*head, "workers", "True", "False", f"{name}_sibling"],
+        [*head, "workers", "True", "False", "test_other"],
+    ]

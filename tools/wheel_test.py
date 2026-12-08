@@ -10,7 +10,9 @@ dependencies. It runs the suite of ``<checkout>/tests`` with ``PANTR_TEST_INSTAL
 ``-o pythonpath=``, so the checkout's ``src`` is never imported (``tests/conftest.py`` refuses to
 start otherwise), first under the rung the default ladder picks, then under ``PANTR_ISA=generic``
 when that is a different module. A tuned rung the CPU cannot run is not tested here: the ladder
-would never load it.
+would never load it. Under each rung the suite runs on the xdist workers, all but
+``test_long_call_lets_other_threads_run``, which then runs alone (``SERIAL_TEST``). Extra pytest
+arguments go to both runs.
 
 Before the suite it checks what the wheel installed: exactly the extension modules of this
 machine's rung ladder (``_pantr``, ``_pantr_cpu`` and one module per tuned rung of the
@@ -35,6 +37,15 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+
+# The long-call GIL test counts the wakes of a second thread during a call. On the Windows wheel
+# runner it passed run alone and failed under the xdist workers, and a stdlib call that releases the
+# GIL while keeping every CPU busy withheld the wakes too, run alone (#17). That the workers starve
+# the ticker by keeping the cores busy is a hypothesis, not measured. The test runs alone, after the
+# parallel run, on every platform.
+SERIAL_TEST = "tests/test_gil_release.py::test_long_call_lets_other_threads_run"
+# pytest's exit code when it collected no test.
+NOTHING_COLLECTED = 5
 
 
 def rungs_to_test() -> list[str]:
@@ -162,11 +173,52 @@ def mpi_content_problems(checkout: Path) -> list[str]:
     return problems
 
 
-def main() -> int:
-    """Run the suite per rung.
+def run_suites(root: Path, rungs: list[str], workers: str, extra: list[str]) -> int:
+    """Run, under each rung, the suite on the xdist workers, then ``SERIAL_TEST`` alone.
+
+    Extra arguments that narrow the selection, such as ``-k``, can leave one run nothing to collect
+    (``NOTHING_COLLECTED``), which is no failure of the wheel; when both runs of a rung collect
+    nothing, the arguments selected no test at all, and that is a failure.
+
+    Args:
+        root (Path): The source checkout holding ``tests/``.
+        rungs (list[str]): The rungs to run under, each set as ``PANTR_ISA``.
+        workers (str): The number of xdist workers of the parallel run.
+        extra (list[str]): Extra pytest arguments, passed to both runs.
 
     Returns:
         int: 0 when every run passed, else the first nonzero pytest exit code.
+    """
+    status = 0
+    base = [sys.executable, "-m", "pytest", "-o", "pythonpath=", "-p", "no:cacheprovider"]
+    # ``--deselect`` drops every node id it prefixes: with the ``[`` it drops the cases of
+    # ``SERIAL_TEST`` and not a test whose name extends it, which the serial run would not select.
+    parallel = [*base, "-n", workers, str(root / "tests"), "--deselect", f"{SERIAL_TEST}[", *extra]
+    serial = [*base, "-p", "no:xdist", str(root / SERIAL_TEST), *extra]
+    for rung in rungs:
+        env = dict(os.environ, PANTR_ISA=rung, PANTR_TEST_INSTALLED="1")
+        codes: list[int] = []
+        for command in (parallel, serial):
+            print(f"== PANTR_ISA={rung}: {' '.join(command)}", flush=True)
+            codes.append(subprocess.run(command, cwd=root, env=env, check=False).returncode)
+        if extra and NOTHING_COLLECTED in codes and codes.count(NOTHING_COLLECTED) < len(codes):
+            empty = "parallel" if codes[0] == NOTHING_COLLECTED else "serial"
+            print(
+                f"== PANTR_ISA={rung}: the extra arguments select nothing of the {empty} run, "
+                "which counts as passed",
+                flush=True,
+            )
+            codes = [0 if code == NOTHING_COLLECTED else code for code in codes]
+        status = status or next((code for code in codes if code != 0), 0)
+    return status
+
+
+def main() -> int:
+    """Check the installed wheel's contents, then run the suite under each rung.
+
+    Returns:
+        int: 0 when the contents are as expected and every run passed, 1 for a contents problem,
+        else the first nonzero pytest exit code.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("checkout", type=Path, help="the source checkout holding tests/")
@@ -192,27 +244,7 @@ def main() -> int:
     if problems:
         return 1
     print(f"== wheel contents: modules {sorted(installed_modules())}, licence files present")
-    status = 0
-    for rung in rungs_to_test():
-        env = dict(os.environ, PANTR_ISA=rung, PANTR_TEST_INSTALLED="1")
-        command = [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-o",
-            "pythonpath=",
-            "-p",
-            "no:cacheprovider",
-            "-n",
-            args.workers,
-            str(root / "tests"),
-            *args.pytest_args,
-        ]
-        print(f"== PANTR_ISA={rung}: {' '.join(command)}", flush=True)
-        result = subprocess.run(command, cwd=root, env=env, check=False)
-        if result.returncode != 0 and status == 0:
-            status = result.returncode
-    return status
+    return run_suites(root, rungs_to_test(), args.workers, args.pytest_args)
 
 
 if __name__ == "__main__":

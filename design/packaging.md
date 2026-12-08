@@ -40,8 +40,9 @@ of every contributor rest on it. Architecture: `design/port_design.md` §1.6 to 
   `interface_version` must equal `pantr._ext.EXPECTED_INTERFACE`, and the test session refuses a
   module older than any source under `include/`, `bindings/` or `providers/*/include`.
 - **The installed wheel is tested as such.** `tools/wheel_test.py` runs the suite with
-  `PANTR_TEST_INSTALLED=1` and an empty `pythonpath`, once under the default rung and once under
-  `generic`, and the session refuses a `pantr` that resolves to the checkout.
+  `PANTR_TEST_INSTALLED=1` and an empty `pythonpath`, under the default rung and then under
+  `generic`, and the session refuses a `pantr` that resolves to the checkout. Under each rung the
+  suite runs on xdist workers, all but the long-call GIL test, which then runs alone (#17).
 
 ## Why
 
