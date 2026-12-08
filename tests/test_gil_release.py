@@ -36,7 +36,8 @@ What the control cannot see. A sleeping call leaves its core free, so the contro
 host does to the ticker, not what a call that keeps cores busy does to it. Where every core is busy,
 the ticker can get none for most of a released call, and the floor does not cover that: on the
 Windows wheel runner a stdlib call releasing the GIL on every CPU starved it, and so did the
-parallel suite around this test (#17), which is why the wheel job runs the test alone.
+parallel suite around this test, probably for the same reason (#17), which is why the wheel job
+runs the test alone.
 
 What it gives up. The criterion asks for ``_N_MIN`` ticks, not for ticks throughout. A call that
 releases the GIL for only part of its duration passes if that part is long enough to show them,

@@ -130,12 +130,11 @@ constructions `make_compat`, `create_ruled`, `create_revolution`, `create_coons_
 and `subdivide` then build the new space with the GIL held, a large share of the call at large
 sizes. The CAD primitives (`create_line`, `create_circle`, `create_bilinear`, `create_trilinear`)
 build a handful of control points and keep it. Several Python threads then run PaNTr kernels
-concurrently, as in this pattern. These calls release the GIL on every platform the wheels are
-built for, Windows included: whether a call releases it depends only on its size. A thread still
-needs a free core to run, so on a machine whose cores are all busy the others wait for one, GIL or
-not. A call counts as long when its estimated work reaches a fixed threshold, about the work of the
-default switch interval (`sys.getswitchinterval()`, 5 ms); the threshold does not follow a changed
-interval. The estimates bound the work from below, and the one
+concurrently, as in this pattern. A call that releases the GIL does so on every platform the wheels
+are built for, Windows included: whether it does depends only on its size. A thread still needs a
+free core to run, so on a machine whose cores are all busy the others wait for one, GIL or not. A
+call counts as long when its estimated work reaches a fixed threshold, about the work of the default
+switch interval (`sys.getswitchinterval()`, 5 ms); the threshold does not follow a changed interval. The estimates bound the work from below, and the one
 for a degree reduction's first build of its exact operator is conservative: it counts only the
 assembly of the Gram matrices, so a cold reduction of middle degree can keep the GIL for its whole
 first call. `Bspline.reduce_degree` does not count that build at all.
