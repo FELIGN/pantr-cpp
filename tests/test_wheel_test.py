@@ -231,3 +231,31 @@ def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathli
         [*head, "workers", "True", "False", f"{name}_sibling"],
         [*head, "workers", "True", "False", "test_other"],
     ]
+
+
+def test_both_runs_name_each_skipped_and_failed_test(
+    tmp_path: pathlib.Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A real run over a planted suite: each run's log names its skips with their reasons.
+
+    A case of the serial test skips, as does a test of the parallel run, and one more test fails.
+    The wheel job's log is the only record of a run on its runner, so each skip must appear there by
+    its test and its reason, and the failure must still be listed beside them (#148).
+    """
+    root = tmp_path.resolve()
+    (root / "tests").mkdir()
+    module, name = wheel_test.SERIAL_TEST.split("::")
+    (root / module).write_text(
+        "import pytest\n\n\n@pytest.mark.parametrize('case', ['a', 'b'])\n"
+        f"def {name}(case):\n"
+        "    if case == 'b':\n        pytest.skip('planted serial skip')\n"
+    )
+    (root / "tests" / "test_other.py").write_text(
+        "import pytest\n\n\ndef test_skipped():\n    pytest.skip('planted parallel skip')\n\n\n"
+        "def test_failed():\n    assert False\n"
+    )
+    assert wheel_test.run_suites(root, ["generic"], "2", []) == 1
+    out = capfd.readouterr().out
+    assert "SKIPPED [1] tests/test_other.py:5: planted parallel skip" in out
+    assert "SKIPPED [1] tests/test_gil_release.py:7: planted serial skip" in out
+    assert "FAILED tests/test_other.py::test_failed" in out
