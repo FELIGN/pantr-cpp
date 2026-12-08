@@ -110,8 +110,8 @@ _N_MIN = 4 * _HELD_TICKS
 _TICK_MARGIN = 2
 # A long case is grown until one try lasts one and a half times the floor: a heuristic margin, not
 # derived, so that a later try, run only when the ones before it failed, and which a drop in the
-# machine's load can make faster, stays above the floor. Each doubling past the floor costs a try
-# and an input of the larger scale (#143).
+# machine's load can make faster, stays above the floor; one that falls below it costs a doubling.
+# Each doubling past the floor costs a try and an input of the larger scale (#143).
 _TARGET_FACTOR = 1.5
 # A case is judged on at most this many tries at a scale; one is made only while every telling try
 # before it failed: a heuristic, not derived, against a stall that takes one try's ticks.
@@ -237,13 +237,19 @@ def _tries(first: _Try, call: Callable[[], object]) -> Iterator[_Try]:
         yield _ticked(call)
 
 
-def _judge(name: str, tries: Iterable[_Try], tried: list[str], control: _Control) -> None:
-    """Fail unless a try at least ``_floor(control)`` long showed ``_N_MIN`` ticks.
+def _judge(name: str, tries: Iterable[_Try], tried: list[str], control: _Control) -> bool:
+    """Pass a try at least ``_floor(control)`` long with ``_N_MIN`` ticks; fail tries that all tell.
 
     A held GIL leaves a handful of ticks, short of ``_N_MIN``, on every try, so it fails; a released
     call can still lose ticks to a stall of the machine's, which is why one clean try suffices. The
     tries are taken one at a time and no more once one passes, which leaves the verdict as it would
     be on all of them: a try after a passing one cannot change it.
+
+    A try shorter than the floor tells nothing. A first try lengthened by a stall, or slower cold
+    than the later ones are warm, can reach the floor where they fall short of it, which leaves one
+    try that told: a stall that takes its ticks would fail a released call on it. So the case fails
+    only where every try reached the floor; where one fell short and none passed, the scale is left
+    untold, and the caller grows the case on.
 
     Args:
         name (str): The case, for the failure message.
@@ -251,15 +257,20 @@ def _judge(name: str, tries: Iterable[_Try], tried: list[str], control: _Control
         tried (list[str]): The scales grown through, for the failure message.
         control (_Control): The stall and the period measured on the control (``_control``).
 
+    Returns:
+        bool: Whether a try passed: ``False`` where none did and one fell short of the floor.
+
     Raises:
-        AssertionError: If no try at least the floor long showed ``_N_MIN`` ticks.
+        AssertionError: If every try reached the floor and none showed ``_N_MIN`` ticks.
     """
     floor = _floor(control)
     seen: list[_Try] = []
     for t in tries:
         seen.append(t)
         if t.duration >= floor and t.ticks >= _N_MIN:
-            return
+            return True
+    if any(t.duration < floor for t in seen):
+        return False
     raise AssertionError(
         f"{name}: blocked: ticks per try {[t.ticks for t in seen]} (duration "
         f"{[round(t.duration, 4) for t in seen]} s) against {_N_MIN} needed in a try of at least "
@@ -271,7 +282,7 @@ def _judge(name: str, tries: Iterable[_Try], tried: list[str], control: _Control
 def _grown(
     name: str, sized: _Sized, control: _Control
 ) -> tuple[Callable[[], object], _Try, list[str]]:
-    """Double a case's scale from 1 until a try lasts the target; return the call and try.
+    """Double a case's scale from 1 until a try lasts the target, and judge the case there.
 
     The floor is ``_floor(control)`` and the target ``_TARGET_FACTOR`` times it.
 
@@ -279,11 +290,15 @@ def _grown(
     first scale whose try reaches the floor but not the target, the case is judged there
     (``_judge``, on at most ``_TRIES`` tries) before it grows on: a call that holds the GIL at
     that scale and releases it at a larger one, as an estimate too low would make it, still fails.
-    Growing past it cannot hide a held GIL: it only lengthens the block.
+    Growing past it cannot hide a held GIL: it only lengthens the block. At the first scale whose
+    try reaches the target the case is judged again, and returned once it passes. A scale the
+    judgement leaves untold, its later tries short of the floor, is grown past: the next telling
+    scale is judged in its place.
 
     A large stall can put the target past what the caps allow. Where growth has to stop, by the
-    memory cap or the last doubling, at a scale whose try reached the floor, that scale is returned:
-    it tells, and only the target's margin for the later tries is missing.
+    memory cap or the last doubling, at a scale whose try reached the floor, the case is judged
+    there and returned once it passes: that scale tells, and only the target's margin for the later
+    tries is missing.
 
     Args:
         name (str): The case, for the failure message.
@@ -291,22 +306,22 @@ def _grown(
         control (_Control): The stall and the period measured on the control (``_control``).
 
     Returns:
-        tuple[Callable[[], object], _Try, list[str]]: The call at the first scale long enough, or at
-        the last one growth reached where that one reached the floor, its arguments built; that
-        try; and each scale tried, with its try's duration and traced memory.
+        tuple[Callable[[], object], _Try, list[str]]: The call at the scale that passed, the first
+        long enough or the last one growth reached, its arguments built; that scale's first try;
+        and each scale tried, with its try's duration and traced memory.
 
     Raises:
         pytest.skip.Exception: With each scale tried, if the doublings are spent or the next one
-            would pass ``_MAX_TRACED_BYTES`` short of the floor, but a try reached the floor of a
+            would pass ``_MAX_TRACED_BYTES`` before a scale told, but a try reached the floor of a
             machine that does not stall the ticker (``_stop``).
         pytest.fail.Exception: The same, where no try reached even that floor.
-        AssertionError: If the first scale whose try reached the floor but not the target fails
-            the judgement (``_judge``).
+        AssertionError: If a judged scale fails the judgement (``_judge``).
     """
     floor = _floor(control)
     target = _TARGET_FACTOR * floor
     tried: list[str] = []
     judged = False
+    fell = ""  # where the last scale was judged and left untold: what fell short
     longest = 0.0
     scale = 1
     for doubling in range(_MAX_DOUBLINGS + 1):
@@ -327,38 +342,42 @@ def _grown(
                 tracemalloc.stop()
         tried.append(f"scale {scale}: {first.duration:.4f} s, {peak / 2**20:.1f} MiB")
         longest = max(longest, first.duration)
-        if first.duration >= target:
-            return call, first, tried
-        if first.duration >= floor and not judged:
-            _judge(name, _tries(first, call), tried, control)
-            judged = True
         capped = 2 * peak > _MAX_TRACED_BYTES  # the input grows about in proportion to the scale
-        if first.duration >= floor and (capped or doubling == _MAX_DOUBLINGS):
-            return call, first, tried
+        last = first.duration >= target or capped or doubling == _MAX_DOUBLINGS
+        untold = False
+        if first.duration >= floor and (last or not judged):
+            passed = _judge(name, _tries(first, call), tried, control)
+            if passed and last:
+                return call, first, tried
+            judged = judged or passed
+            untold = not passed
         del call  # the next scale's input is not built beside this one
+        fell = ", the later tries of the last scale" if untold else ""
         if capped:
             _stop(
                 name,
-                f"a doubling would pass the memory cap of {_MAX_TRACED_BYTES} bytes",
+                f"a doubling would pass the memory cap of {_MAX_TRACED_BYTES} bytes{fell}",
                 longest,
                 tried,
                 control,
             )
         scale *= 2
-    _stop(name, f"after {_MAX_DOUBLINGS} doublings", longest, tried, control)
+    _stop(name, f"after {_MAX_DOUBLINGS} doublings{fell}", longest, tried, control)
 
 
 def _stop(name: str, why: str, longest: float, tried: list[str], control: _Control) -> NoReturn:
-    """Stop a case whose growth ended short of the floor: skip it if only the stall is to blame.
+    """Stop a case whose growth ended before a scale told: skip it if only the machine is to blame.
 
     A case whose longest try reached the floor of a machine that does not stall the ticker
-    (``_floor(_NO_STALL)``) would tell there: it is the stall that put the floor out of reach, and
-    nothing about the GIL was learned, so the case is skipped, loudly. A case short of that floor
-    too is sized wrong, or does not lengthen with its scale, and fails.
+    (``_floor(_NO_STALL)``) would tell there: it is the stall that put the floor out of reach, or
+    the later tries of the last scale that fell short of it, and nothing about the GIL was learned,
+    so the case is skipped, loudly. A case short of that floor too is sized wrong, or does not
+    lengthen with its scale, and fails.
 
     Args:
         name (str): The case, for the message.
-        why (str): What stopped the growth.
+        why (str): What stopped the growth, and what fell short of the floor where it was not the
+            longest try.
         longest (float): The longest try's duration, in seconds.
         tried (list[str]): Each scale tried, for the message.
         control (_Control): The stall and the period measured on the control.
@@ -377,7 +396,7 @@ def _stop(name: str, why: str, longest: float, tried: list[str], control: _Contr
 
 
 def _check_case(name: str, sized: _Sized) -> None:
-    """Measure the control, grow a case until a try tells, and judge it on up to ``_TRIES`` tries.
+    """Measure the control, then grow a case until a try tells and judge it (``_grown``).
 
     Args:
         name (str): The case, for the failure message.
@@ -385,12 +404,10 @@ def _check_case(name: str, sized: _Sized) -> None:
 
     Raises:
         AssertionError: If the judgement fails, at the first telling scale or the last (``_judge``).
-        pytest.skip.Exception: If only the machine's stall keeps the case from telling (``_stop``).
+        pytest.skip.Exception: If only the machine keeps the case from telling (``_stop``).
         pytest.fail.Exception: If growth ends short of the floor otherwise (``_stop``).
     """
-    control = _control()
-    call, first, tried = _grown(name, sized, control)
-    _judge(name, _tries(first, call), tried, control)
+    _grown(name, sized, _control())
 
 
 def _untimed(call: Callable[[int], object]) -> _Sized:
@@ -935,7 +952,8 @@ def test_long_call_lets_other_threads_run(name: str) -> None:
     """Another Python thread runs during the call: it ticks ``_N_MIN`` times in some try.
 
     The case is grown until a try is long enough to tell (``_grown``), which is the first, and
-    judged on it and, while none has passed, on more, up to ``_TRIES`` (``_judge``).
+    judged on it and, while none has passed, on more, up to ``_TRIES`` (``_judge``); a scale whose
+    later tries fall short of the floor tells nothing, and the case grows on.
     """
     _check_case(name, SETUPS[name])
 
@@ -1082,17 +1100,18 @@ def test_growth_returns_the_first_scale_long_enough(
 def test_the_judgement_fails_a_held_call_however_long() -> None:
     """A try at the held-GIL bound fails at any duration; one short of the floor never passes.
 
-    One try of ``_N_MIN`` ticks at the floor passes, whatever the other tries showed.
+    One try of ``_N_MIN`` ticks at the floor passes, whatever the other tries showed. Tries short of
+    the floor leave the judgement untold, beside a held try too: neither passed nor failed.
     """
     floor = _floor(_STALLED)
     held = _Try(10 * floor, _HELD_TICKS, 10 * floor, 10 * floor)
     with pytest.raises(AssertionError, match="held: blocked"):
         _judge("held", [held] * 3, [], _STALLED)
     short = _Try(0.99 * floor, 10 * _N_MIN, _STALLED.stall, _STALLED.period)
-    with pytest.raises(AssertionError, match="short: blocked"):
-        _judge("short", [short] * 3, [], _STALLED)
+    assert not _judge("short", [short] * 3, [], _STALLED)
+    assert not _judge("held then short", [held, short, short], [], _STALLED)
     released = _Try(floor, _N_MIN, _STALLED.stall, _STALLED.period)
-    _judge("released", [held, held, released], [], _STALLED)
+    assert _judge("released", [held, held, released], [], _STALLED)
 
 
 def _held_until(scale: int) -> _Setup:
@@ -1247,7 +1266,7 @@ def _scripted(monkeypatch: pytest.MonkeyPatch, failing: set[int]) -> list[int]:
 
     A scale's try lasts ``0.0075 * scale`` s. With ``_STALLED``'s floor of 0.1036 s and target of
     0.1554 s, scale 16 (0.12 s) is the first telling scale and short of the target, so ``_grown``
-    judges it, and scale 32 (0.24 s) reaches the target, so ``_check_case`` judges it: both places
+    judges it, and scale 32 (0.24 s) reaches the target, so ``_grown`` judges it again: both places
     that take tries one at a time are reached. The telling tries are counted from 0 across both.
 
     Args:
