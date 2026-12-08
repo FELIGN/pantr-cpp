@@ -1330,6 +1330,116 @@ def test_three_failed_telling_tries_fail_the_case(
     assert scales == expected
 
 
+def _uneven(
+    monkeypatch: pytest.MonkeyPatch,
+    first: Callable[[int], float],
+    later: Callable[[int], float],
+    starved: Callable[[int], bool],
+    *,
+    held: bool = False,
+) -> list[int]:
+    """A stalled machine whose first try at a scale lasts longer, or shorter, than the later ones.
+
+    A first try can last several times the later ones at its scale, cold where they are warm, or
+    lengthened by a stall that also takes its ticks: on the macOS wheel job, a case's first try of
+    0.17 s showed 7 ticks and the two after it lasted 0.02 s and 0.03 s, short of the floor.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): The test's, which undoes the replacement.
+        first (Callable[[int], float]): The first try's duration at a scale, in seconds.
+        later (Callable[[int], float]): A later try's duration at a scale, in seconds.
+        starved (Callable[[int], bool]): Whether the first try at a scale shows no tick.
+        held (bool): Whether every try shows no tick, as on a call that holds the GIL.
+
+    Returns:
+        list[int]: The scale of each try, in the order the tries were made.
+    """
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "_control", lambda: _STALLED)
+    scales: list[int] = []
+
+    def ticked(call: Callable[[], object]) -> _Try:
+        scale = cast(int, call())
+        is_first = scale not in scales
+        scales.append(scale)
+        duration = first(scale) if is_first else later(scale)
+        t = _released(_STALLED, lambda _scale: duration)(call)
+        return t._replace(ticks=0) if held or (is_first and starved(scale)) else t
+
+    monkeypatch.setattr(module, "_ticked", ticked)
+    return scales
+
+
+@pytest.mark.parametrize(
+    ("first", "later", "starved", "expected"),
+    [
+        (
+            lambda s: 0.12 if s == 8 else 0.0075 * s,
+            lambda s: 0.0075 * s,
+            lambda s: s == 8,
+            [1, 2, 4, 8, 8, 8, 16, 32],
+        ),
+        (
+            lambda s: 0.0075 * s,
+            lambda s: 0.09 if s == 32 else 0.0075 * s,
+            lambda s: s == 32,
+            [*_GROWN, 32, 32, 32, 64],
+        ),
+    ],
+    ids=["first-telling-scale", "last-scale"],
+)
+def test_a_scale_whose_later_tries_fall_short_does_not_fail_a_released_call(
+    first: Callable[[int], float],
+    later: Callable[[int], float],
+    starved: Callable[[int], bool],
+    expected: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A starved first try whose later tries fall short of the floor grows the case on.
+
+    The later tries tell nothing, so the starved try is the only one that told: judging the case on
+    it fails a released call on one stall. The case grows on, and passes at the next telling scale.
+    Bug caught (#143): ``to_open_bspline`` failed so on the macOS wheel job.
+    """
+    floor = _floor(_STALLED)
+    assert floor <= 0.12 < _TARGET_FACTOR * floor <= 0.0075 * 32
+    assert 0.09 < floor <= 0.0075 * 32
+    scales = _uneven(monkeypatch, first, later, starved)
+    _unskipped(lambda: _check_case("released", _instant))
+    assert scales == expected
+
+
+def test_a_held_call_whose_later_tries_fall_short_fails_at_a_larger_scale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A held call whose later tries fall short of the floor still fails, where they reach it."""
+    scales = _uneven(
+        monkeypatch,
+        lambda s: 0.12 if s == 8 else 0.0075 * s,
+        lambda s: 0.0075 * s,
+        lambda _s: True,
+        held=True,
+    )
+    with pytest.raises(AssertionError, match="held: blocked"):
+        _unskipped(lambda: _check_case("held", _instant))
+    assert scales == [1, 2, 4, 8, 8, 8, 16, 16, 16]
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["released", "held"])
+def test_a_case_whose_later_tries_always_fall_short_is_skipped(
+    held: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A case whose later tries fall short of the floor at every scale is skipped, loudly.
+
+    Its first tries tell and are starved, so it is judged at every scale and never told: neither a
+    pass nor a failure is shown, held or released. Growth ends at the doubling cap and skips there.
+    """
+    _uneven(monkeypatch, lambda _s: 0.12, lambda _s: 0.05, lambda _s: True, held=held)
+    with pytest.raises(pytest.skip.Exception, match="cannot tell on this machine") as info:
+        _check_case("uneven", _instant)
+    assert f"scale {2**_MAX_DOUBLINGS}:" in str(info.value)
+
+
 def test_the_floor_grows_with_one_stall() -> None:
     """The floor grows by the control's stall, once, and by ``2 * _N_MIN`` periods.
 
