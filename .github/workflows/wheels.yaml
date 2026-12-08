@@ -48,7 +48,7 @@ jobs:
         shell: bash
         run: tools/ci_fetch_eigen.sh build/ci-deps/eigen
       # Builds the cp312-abi3 wheel, repairs it, installs it in a clean environment, checks its
-      # contents and runs the suite against it once per rung the runner can execute
+      # contents and runs the suite against it under each rung the runner can execute
       # ([tool.cibuildwheel] in pyproject.toml, tools/wheel_test.py). The Linux wheels build in
       # the manylinux container with its own compiler: CC and CXX here reach only the macOS leg
       # (the Windows leg builds with MSVC, which ignores them), and the container's GCC version is

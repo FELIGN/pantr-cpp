@@ -32,6 +32,12 @@ bounds no more. The floor grows with one stall, not with a multiple of it, which
 of a few hundred milliseconds, all that the cases' memory and doubling caps allow, tell on a runner
 whose stalls run to many wake periods.
 
+What the control cannot see. A sleeping call leaves its core free, so the control measures what the
+host does to the ticker, not what a call that keeps cores busy does to it. Where every core is busy,
+the ticker can get none for most of a released call, and the floor does not cover that: on the
+Windows wheel runner a stdlib call releasing the GIL on every CPU starved it, and so did the
+parallel suite around this test (#17), which is why the wheel job runs the test alone.
+
 What it gives up. The criterion asks for ``_N_MIN`` ticks, not for ticks throughout. A call that
 releases the GIL for only part of its duration passes if that part is long enough to show them,
 where a comparison of the largest gap with half the call would have failed any call that holds it
@@ -887,10 +893,10 @@ SETUPS: dict[str, _Sized] = {
 
 @pytest.mark.skipif(
     sys.platform == "win32" and "PYTEST_XDIST_WORKER" in os.environ,
-    reason="on Windows a thread that wakes gets no core while every core is busy, whether or not "
-    "the GIL is held (a stdlib call that releases it on every CPU blocks the ticker too, #17), and "
-    "xdist workers keep them all busy: the wheel job runs this test serially instead "
-    "(tools/wheel_test.py)",
+    reason="on the Windows wheel runner the ticker was starved under xdist workers and not when "
+    "the test ran alone, and a stdlib call that releases the GIL on every CPU starved it too "
+    "(#17), so busy cores rather than a held GIL are the likely cause: the wheel job runs this "
+    "test alone instead (tools/wheel_test.py)",
 )
 @pytest.mark.slow
 @pytest.mark.parametrize("name", SETUPS)
