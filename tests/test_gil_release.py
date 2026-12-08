@@ -32,6 +32,13 @@ bounds no more. The floor grows with one stall, not with a multiple of it, which
 of a few hundred milliseconds, all that the cases' memory and doubling caps allow, tell on a runner
 whose stalls run to many wake periods.
 
+What the control cannot see. A sleeping call leaves its core free, so the control measures what the
+host does to the ticker, not what a call that keeps cores busy does to it. Where every core is busy,
+the ticker can get none for most of a released call, and the floor does not cover that: on the
+Windows wheel runner a stdlib call releasing the GIL on every CPU starved it, and so did the
+parallel suite around this test, probably for the same reason (#17), which is why the wheel job
+runs the test alone.
+
 What it gives up. The criterion asks for ``_N_MIN`` ticks, not for ticks throughout. A call that
 releases the GIL for only part of its duration passes if that part is long enough to show them,
 where a comparison of the largest gap with half the call would have failed any call that holds it
@@ -823,13 +830,6 @@ def test_refinement_bound_holds_below_an_unclamped_start(degree: int) -> None:
         assert inside >= rows * (p + 1) - p * (p + 1), f"start class of {s}: {inside} entries"
 
 
-_WINDOWS_BLOCKED = pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="the Windows wheel legs showed slice and restrict, and in a later run split and "
-    "multiply, blocking the ticker on all three tries; the cause is not established, and the "
-    "decision to release depends only on the problem size, so the Linux and macOS legs exercise it",
-)
-
 # Each case takes its scale, ``s``, which multiplies one extent of its input, the one written with
 # it: most often the coordinates (a net's last extent, or a B-spline's rank), else the points, the
 # knots or one direction's cells or intervals. The work and the input then grow about in proportion
@@ -945,7 +945,13 @@ SETUPS: dict[str, _Sized] = {
 }
 
 
-@_WINDOWS_BLOCKED
+@pytest.mark.skipif(
+    sys.platform == "win32" and "PYTEST_XDIST_WORKER" in os.environ,
+    reason="on the Windows wheel runner the ticker was starved under xdist workers and not when "
+    "the test ran alone, and a stdlib call that releases the GIL on every CPU starved it too "
+    "(#17), so busy cores rather than a held GIL are the likely cause: the wheel job runs this "
+    "test alone instead (tools/wheel_test.py)",
+)
 @pytest.mark.slow
 @pytest.mark.parametrize("name", SETUPS)
 def test_long_call_lets_other_threads_run(name: str) -> None:
