@@ -134,10 +134,11 @@ concurrently, as in this pattern. A call that releases the GIL does so on every 
 are built for, Windows included: whether it does depends only on its size. A thread still needs a
 free core to run, so on a machine whose cores are all busy the others wait for one, GIL or not. A
 call counts as long when its estimated work reaches a fixed threshold, about the work of the default
-switch interval (`sys.getswitchinterval()`, 5 ms); the threshold does not follow a changed interval. The estimates bound the work from below, and the one
-for a degree reduction's first build of its exact operator is conservative: it counts only the
-assembly of the Gram matrices, so a cold reduction of middle degree can keep the GIL for its whole
-first call. `Bspline.reduce_degree` does not count that build at all.
+switch interval (`sys.getswitchinterval()`, 5 ms); the threshold does not follow a changed interval.
+The estimates bound the work from below, and the one for a degree reduction's first build of its
+exact operator is conservative: it counts only the assembly of the Gram matrices, so a cold
+reduction of middle degree can keep the GIL for its whole first call. `Bspline.reduce_degree` does
+not count that build at all.
 The estimates of `make_compat`, and of `create_ruled` and `join`, which count its work as part of
 theirs, count beside elevation, opening and dtype widening only the search that merges the inputs'
 knot classes and the knots they can show are missing from an input; those of `create_coons_surface`
