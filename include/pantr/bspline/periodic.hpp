@@ -507,8 +507,10 @@ class PeriodicChange {
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `m_bdy` is outside
 ///         `[1, degree]`; the control points do not match the knots;
-///         the end control points differ by more than the seam budget (clamped knots); the
-///         interior breakpoints are inconsistent at the tolerance; the factor `R` is singular
+///         the end control points differ by more than the seam budget (clamped knots); a knot
+///         class is wider than `tol` (a chain, each knot within `tol` of the next, which no
+///         periodic knot vector holds as one knot without moving a knot by more than `tol`); the
+///         factor `R` is singular
 ///         (`numpy.linalg.LinAlgError` is a `ValueError`); or the residual exceeds the closure
 ///         budget, in main's words.
 template <StorageFloat T>
@@ -560,31 +562,26 @@ template <StorageFloat T>
     }
   }
 
-  const KnotClasses<T> in_domain = unique_knots_and_multiplicity<T>(open_knots, p, tol, true);
-  // Exact breakpoint values taken from the open knots (the first occurrence of each group), to
-  // avoid the drift of the representative the classification chooses.
-  std::vector<T> bp_exact;
-  bp_exact.push_back(open_knots[pu]);
-  for (std::size_t i = pu + 1; i + pu < open_knots.size(); ++i) {
-    const T v = open_knots[i];
-    if (std::abs(static_cast<double>(v) - static_cast<double>(bp_exact.back())) > tol) {
-      bp_exact.push_back(v);
-    }
+  // One classification gives the interior breakpoints (each class's first knot) and their
+  // multiplicities. A chained class, its ends more than `tol` apart, has no breakpoint the periodic
+  // vector could repeat without moving a knot by more than `tol`, so it is refused.
+  if (const std::optional<detail::KnotRun> wide =
+          detail::first_class_wider_than<T>(open_knots, tol);
+      wide.has_value()) {
+    throw value_error("The knots from " + py_repr_of<T>(open_knots[wide->first]) + " to " +
+                      py_repr_of<T>(open_knots[wide->last]) + " are each within the tolerance " +
+                      py_repr(tol) +
+                      " of the next but not of each other, so no periodic knot vector holds them "
+                      "as one knot.");
   }
-  const std::size_t n_bp = bp_exact.size();
-  const std::size_t n_cls = in_domain.multiplicities.size();
-  const std::size_t n_interior_bp = n_bp >= 2 ? n_bp - 2 : 0;
-  const std::size_t n_interior_mult = n_cls >= 2 ? n_cls - 2 : 0;
-  if (n_interior_bp != n_interior_mult) {
-    throw value_error(
-        "The interior breakpoints of the knot vector are not consistent at the "
-        "tolerance " +
-        py_repr(tol) + ": " + std::to_string(n_interior_bp) + " breakpoints, " +
-        std::to_string(n_interior_mult) + " multiplicities.");
-  }
-  const std::span<const T> interior_bp = std::span<const T>(bp_exact).subspan(1, n_interior_bp);
+  const KnotClassification<T> classes = classify_knots<T>(open_knots, p, tol);
+  const std::size_t n_interior =
+      classes.hi_class > classes.lo_class ? classes.hi_class - classes.lo_class - 1 : 0;
+  const std::span<const T> interior_bp =
+      std::span<const T>(classes.classes.knots).subspan(classes.lo_class + 1, n_interior);
   const std::span<const std::int64_t> interior_mults =
-      std::span<const std::int64_t>(in_domain.multiplicities).subspan(1, n_interior_mult);
+      std::span<const std::int64_t>(classes.classes.multiplicities)
+          .subspan(classes.lo_class + 1, n_interior);
 
   std::vector<T> t_per =
       build_periodic_knot_vector<T>(open_knots, p, interior_bp, interior_mults, m_bdy);

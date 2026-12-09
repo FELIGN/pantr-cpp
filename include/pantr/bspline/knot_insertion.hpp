@@ -69,9 +69,10 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `new_knots` is empty; a
-///     value
-///         lies outside the domain (up to `tol`); or a knot's resulting multiplicity would exceed
-///         `degree + 1`.
+///         value lies outside the domain (up to `tol`); a knot's resulting multiplicity would
+///         exceed `degree + 1`; or the merged vector has a knot class whose ends are more than
+///         `tol` apart (a chain, each knot within `tol` of the next), which a space would snap
+///         onto one knot, moving a knot by more than `tol`.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> compute_inserted_knot_vector(std::span<const T> knots, int degree,
                                                           std::span<const T> new_knots,
@@ -114,6 +115,24 @@ template <StorageFloat T>
     throw value_error("Inserting these knots would exceed the maximum multiplicity of " +
                       std::to_string(max_allowed) +
                       ". Maximum multiplicity found: " + std::to_string(found) + ".");
+  }
+
+  // A class wider than `tol` would be snapped onto its first knot by the refined space, moving its
+  // last knot by more than `tol` while the control points were computed for the unsnapped knots.
+  if (const std::optional<detail::KnotRun> wide = detail::first_class_wider_than<T>(merged, tol);
+      wide.has_value()) {
+    const T lo = merged[wide->first];
+    const T hi = merged[wide->last];
+    std::string joining;
+    for (const T v : sorted_new) {
+      if (v >= lo && v <= hi) {
+        joining += joining.empty() ? "" : " ";
+        joining += py_repr_of<T>(v);
+      }
+    }
+    throw value_error("Inserting [" + joining + "] would make the knots from " + py_repr_of<T>(lo) +
+                      " to " + py_repr_of<T>(hi) + " one knot: each is within the tolerance " +
+                      py_repr(tol) + " of the next, but not of each other.");
   }
   return merged;
 }
