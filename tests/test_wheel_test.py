@@ -195,10 +195,13 @@ def _log(request):
         str(root / "src") in sys.path,
         request.node.name,
     ]
-    with (root / "ran.log").open("a") as handle:
-        handle.write(" ".join(map(str, row)) + "\\n")
+    (root / "ran" / request.node.name).write_text(" ".join(map(str, row)))
 """
-"""The head of each planted test module: a helper logging how and where a test ran."""
+"""The head of each planted test module: a helper logging how and where a test ran.
+
+Each test writes a file of its own: two workers appending to one file can lose a line on Windows,
+where an append is a seek to the end and a write rather than one atomic step.
+"""
 
 
 def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathlib.Path) -> None:
@@ -212,6 +215,7 @@ def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathli
     root = tmp_path.resolve()
     (root / "src").mkdir()
     (root / "tests").mkdir()
+    (root / "ran").mkdir()
     (root / "pytest.ini").write_text("[pytest]\npythonpath = src\n")
     module, name = wheel_test.SERIAL_TEST.split("::")
     (root / module).write_text(
@@ -223,7 +227,7 @@ def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathli
         f"{_PLANTED_LOGGER}\n\ndef test_other(request):\n    _log(request)\n"
     )
     assert wheel_test.run_suites(root, ["generic"], "2", []) == 0
-    rows = sorted(line.split() for line in (root / "ran.log").read_text().splitlines())
+    rows = sorted(path.read_text().split() for path in (root / "ran").iterdir())
     head = ["generic", "1"]
     assert rows == [
         [*head, "alone", "True", "False", f"{name}[a]"],
