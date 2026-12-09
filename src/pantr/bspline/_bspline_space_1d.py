@@ -1084,6 +1084,9 @@ class BsplineSpace1D:
         Raises:
             ValueError: If ``n_subdivisions < 2``.
             ValueError: If ``regularity`` is outside ``[-1, degree - 1]``.
+            ValueError: As :meth:`insert_knots`, for the knots the subdivision inserts: one
+                within the tolerance of two knots that are not within it of each other is
+                refused.
             TypeError: If ``n_subdivisions`` or ``regularity`` is not an integer (a float, for
                 instance).
         """

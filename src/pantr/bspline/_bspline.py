@@ -1639,6 +1639,9 @@ class Bspline:
             ValueError: If no direction has a count >= 2.
             ValueError: If ``regularity`` is outside the valid range for any
                 active direction.
+            ValueError: As :meth:`insert_knots`, for the knots a direction's
+                subdivision inserts: one within the direction's tolerance of
+                two knots that are not within it of each other is refused.
         """
         counts: list[int | None]
         if isinstance(n_subdivisions, int):

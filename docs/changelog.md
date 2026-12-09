@@ -32,17 +32,18 @@
   the build finds is this release's wheel (see the distributed guide on build isolation).
 
 ### Rejected where it used to be accepted
-- **`Bspline.insert_knots` and `BsplineSpace1D.insert_knots` of a knot that would join two knots
-  into one** (issue #144) raise
-  `ValueError` ("Inserting [...] would make the knots from ... to ... one knot: each is within the
-  tolerance ... of the next, but not of each other."). Knots group into one knot where each is
-  within the knot tolerance of the next, so a knot within the tolerance of both its neighbours,
-  which are not within it of each other, joined them; the refined space then moved the far
-  neighbour onto the near one, by more than the tolerance. On an open spline the previous release
-  returned a different spline with no error; on a periodic one it raised an internal error ("The
-  interior breakpoints of the knot vector are not consistent ..."). `to_periodic` of a space
-  built with `snap_knots=False` that holds such a run of knots raises the same kind of error,
-  naming the run and the tolerance, in place of that internal one.
+- **`insert_knots` and `subdivide` (of `Bspline` and of `BsplineSpace1D`) and THB space
+  construction, where a knot to insert would join two knots into one** (issue #144), raise
+  `ValueError` ("Inserting [...] would join the knots from ... to ... into one knot: each is
+  within the tolerance ... of the next, but not of each other."). Knots group into one knot where
+  each is within the knot tolerance of the next, so a knot within the tolerance of both its
+  neighbours, which are not within it of each other, joined them, and the refined space then moved
+  the far neighbour onto the first, by more than the tolerance. On an open spline the previous
+  release returned a different spline with no error; on a periodic one it raised an internal error
+  ("The interior breakpoints of the knot vector are not consistent ..."). A space built with
+  `snap_knots=False` that already holds such a run refuses every insertion ("The knot vector holds
+  the knots from ... as one knot: ..."), and `to_periodic` of such a space, where the run lies in
+  the domain, names the run and the tolerance in place of that internal error.
 - **The C++ blossom (`pantr::bspline::blossom`) of a knot vector that is not non-decreasing, or
   with a `tol` that is NaN, infinite or negative,** raises `value_error` ("knots must be
   non-decreasing", "tol must be finite and non-negative, got ..."), at degree 0 too. The previous
@@ -1261,9 +1262,9 @@
   BLAS, so where two candidate cells are equally near up to rounding the two releases can choose
   different cells. Both choices are valid quasi-interpolants and reproduce every THB spline.
 - **A THB space whose subdivision knots fall within the root space's tolerance of each other** is
-  refused with `ValueError` ("level 1 has 4 knot intervals along axis 0 but the grid has 6 cells
-  there; ..."). The previous release built it, with a level space that has fewer intervals than
-  the grid has cells.
+  refused with `ValueError` ("Inserting [...] would join the knots from ... to ... into one knot: ...",
+  the refusal of `insert_knots` above, for the subdivision knots). The previous release built it,
+  with a level space that has fewer intervals than the grid has cells.
 - **The point-membership error of `tabulate_basis` and `tabulate_basis_derivatives`** prints the
   cell bounds and the slack as Python lists of floats (`lo=[0.0, 0.5]`), where it printed NumPy
   arrays (`lo=[0.  0.5]`); the message starts as before.
