@@ -182,6 +182,7 @@ _PLANTED_LOGGER = """\
 import os
 import pathlib
 import sys
+import uuid
 
 import pytest
 
@@ -197,10 +198,12 @@ def _log(request):
         str(root / "src") in sys.path,
         request.node.name,
     ]
-    with (root / "ran.log").open("a") as handle:
-        handle.write(" ".join(map(str, row)) + "\\n")
+    # One file per row: the xdist workers log at once, and on Windows an append to a shared file
+    # is no atomic write, so two rows can tear each other.
+    (root / "ran").mkdir(exist_ok=True)
+    (root / "ran" / uuid.uuid4().hex).write_text(" ".join(map(str, row)))
 """
-"""The head of each planted test module: a helper logging how and where a test ran."""
+"""The head of each planted test module: a helper logging how and where a test ran, a file each."""
 
 
 def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathlib.Path) -> None:
@@ -225,7 +228,7 @@ def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathli
         f"{_PLANTED_LOGGER}\n\ndef test_other(request):\n    _log(request)\n"
     )
     assert wheel_test.run_suites(root, ["generic"], "2", []) == 0
-    rows = sorted(line.split() for line in (root / "ran.log").read_text().splitlines())
+    rows = sorted(path.read_text().split() for path in (root / "ran").iterdir())
     head = ["generic", "1"]
     assert rows == [
         [*head, "alone", "True", "False", f"{name}[a]"],
