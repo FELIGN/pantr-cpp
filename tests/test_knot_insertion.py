@@ -814,6 +814,37 @@ class TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours:
         with pytest.raises(ValueError, match=self._refusal(opened, x)):
             opened.insert_knots(x)
 
+    def test_a_knot_within_the_tolerance_of_one_neighbour_is_accepted(self) -> None:
+        """The refusal is not wider than the join: a knot near one neighbour only is inserted.
+
+        Half the tolerance past an interior knot is within the tolerance of that knot alone (the
+        next is 1.45e-3 away), so the two are one knot of multiplicity 2, in both forms.
+        """
+        bsp, _ = self._case()
+        opened = bsp.to_open_bspline()
+        knot = opened.space.spaces[0].knots[4]
+        x = np.array([knot + np.float32(0.5 * opened.space.spaces[0].tolerance)], dtype=np.float32)
+
+        _, open_mults = opened.insert_knots(x).space.spaces[0].get_unique_knots_and_multiplicity()
+        assert int(np.max(open_mults[1:-1])) == 2
+        assert bsp.insert_knots(x).space.spaces[0].periodic
+
+    def test_the_space_insertion_and_subdivision_refuse_alike(self) -> None:
+        """``BsplineSpace1D.insert_knots`` and ``subdivide`` go through the same refusal.
+
+        In the subdivided space only the interval ``[1000.01, 1000.0114]`` is narrower than twice
+        the float32 tolerance (about 9.5e-4) at ``|x| ~ 1000``: its midpoint is within it of both
+        ends, and the other midpoints are not.
+        """
+        bsp, x = self._case()
+        with pytest.raises(ValueError, match=r"into one knot"):
+            bsp.to_open_bspline().space.spaces[0].insert_knots(x)
+        knots = np.array(
+            [1000.0] * 3 + [1000.01, 1000.0114, 1000.05] + [1000.1] * 3, dtype=np.float32
+        )
+        with pytest.raises(ValueError, match=r"into one knot"):
+            BsplineSpace1D(knots, 2).subdivide(2)
+
     def test_to_periodic_refuses_a_knot_class_wider_than_the_tolerance(self) -> None:
         """An unsnapped open space holding a chained class is refused by name on its way back.
 
@@ -834,7 +865,9 @@ class TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours:
         tol = opened.space.spaces[0].tolerance
         k = open_knots[4]
         knots = np.sort(np.concatenate([open_knots, [k + 0.6 * tol, k + 1.2 * tol]]))
-        refined = oslo_matrix(2, open_knots, knots) @ opened.control_points
+        refined = oslo_matrix(2, np.asarray(open_knots, dtype=np.float64), knots) @ (
+            opened.control_points
+        )
         chained = Bspline(BsplineSpace([BsplineSpace1D(knots, 2, snap_knots=False)]), refined)
 
         with pytest.raises(ValueError, match=rf"tolerance {re.escape(repr(tol))} of the next"):
