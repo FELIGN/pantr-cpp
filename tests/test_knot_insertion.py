@@ -756,6 +756,65 @@ class TestPeriodicInsertKnotsAtTheSeam:
         assert "to_open_bspline" in str(info.value)
 
 
+class TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours:
+    """A float32 knot within the knot tolerance of both its neighbours (#144).
+
+    At ``|x| ~ 1000`` the float32 knot tolerance (``8 eps max(span, |a|, |b|)``) is about 9.5e-4,
+    while 11 intervals on a span of 0.0159 are 1.45e-3 wide: the midpoint of an interval lies
+    within the tolerance of both ends, and the ends are not within it of each other.
+    """
+
+    @staticmethod
+    def _case() -> tuple[Bspline, npt.NDArray[np.float32]]:
+        """Build the periodic float32 spline and the knot to insert, the midpoint of its domain.
+
+        Returns:
+            tuple[Bspline, npt.NDArray[np.float32]]: The spline and the one-knot array.
+        """
+        f32 = np.float32
+        a, b = f32(1000.0), f32(1000.0 + 0.015914817195152864)
+        space_1d = BsplineSpace1D(
+            create_uniform_periodic_knots(11, 2, 1, (a, b), f32), 2, periodic=True
+        )
+        rng = np.random.default_rng(424242)
+        ctrl = rng.standard_normal((space_1d.num_basis, 1)).astype(f32)
+        bsp = Bspline(BsplineSpace([space_1d]), ctrl)
+        lo, hi = space_1d.domain
+        return bsp, np.array([0.5 * (lo + hi)], dtype=f32)
+
+    def test_the_insertion_keeps_the_geometry(self) -> None:
+        """The periodic insertion is accepted and leaves the mapping unchanged.
+
+        The bound is the one ``TestOsloBandedRows.test_geometry_is_preserved`` asserts, with
+        float32's epsilon: both evaluations form ``x - knot`` from float32 values within a factor
+        of two of each other, which Sterbenz's lemma makes exact, so what remains is the rounding
+        of a degree-2 evaluation and of the Oslo rows, each a few ulps of the largest value.
+        """
+        bsp, x = self._case()
+        refined = bsp.insert_knots(x)
+
+        assert refined.space.spaces[0].periodic
+        lo, hi = bsp.space.spaces[0].domain
+        pts = np.linspace(lo, hi, 200, dtype=np.float32)
+        expected = bsp.evaluate(pts)
+        atol = 64.0 * float(np.finfo(np.float32).eps) * float(np.max(np.abs(expected)))
+        np.testing.assert_allclose(refined.evaluate(pts), expected, rtol=0.0, atol=atol)
+
+    def test_the_breakpoints_are_those_of_the_open_form(self) -> None:
+        """The periodic result has the open-form insertion's interior breakpoints and counts."""
+        bsp, x = self._case()
+        periodic_space = bsp.insert_knots(x).space.spaces[0]
+        open_space = bsp.to_open_bspline().insert_knots(x).space.spaces[0]
+
+        per_knots, per_mults = periodic_space.get_unique_knots_and_multiplicity(in_domain=True)
+        open_knots, open_mults = open_space.get_unique_knots_and_multiplicity(in_domain=True)
+
+        np.testing.assert_array_equal(per_mults[1:-1], open_mults[1:-1])
+        np.testing.assert_allclose(
+            per_knots[1:-1], open_knots[1:-1], rtol=0.0, atol=open_space.tolerance
+        )
+
+
 class TestPeriodicBsplineSubdivide:
     """Test that Bspline.subdivide preserves periodicity and geometry."""
 
