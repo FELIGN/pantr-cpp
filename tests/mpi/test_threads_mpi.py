@@ -5,7 +5,8 @@ Skipped unless ``PANTR_RUN_MPI`` is set (and ``mpi4py`` is importable); see
 (``docs/guide/distributed.md``, "Distributed calls from several Python threads"): at
 ``MPI_THREAD_SERIALIZED`` and ``MPI_THREAD_MULTIPLE`` two threads of a rank may each make
 distributed calls, on different communicators, and a rank waiting for the others in a collective
-lets its other Python threads run.
+lets its other Python threads run. At ``MPI_THREAD_SERIALIZED`` that rests on pantr making no MPI
+call of its own outside its lock, so a distributed call reads no rank or size through ``mpi4py``.
 
 The level MPI provides is fixed when ``mpi4py.MPI`` is first imported. The default run gets
 ``MPI_THREAD_MULTIPLE`` (mpi4py's default); run ``MPI4PY_RC_THREAD_LEVEL=serialized PANTR_RUN_MPI=1
@@ -24,7 +25,7 @@ from collections.abc import Iterator
 import pytest
 
 from pantr.bspline import create_uniform_space
-from pantr.mpi import create_distributed_space
+from pantr.mpi import create_distributed_space, interpolate_bspline_distributed
 
 MPI = pytest.importorskip("mpi4py.MPI")
 
@@ -149,3 +150,43 @@ def test_a_second_thread_runs_while_a_collective_waits(watchdog: None) -> None:
     else:
         time.sleep(late)
         create_distributed_space(space, comm)
+
+
+class _NoRankOrSize(MPI.Intracomm):  # type: ignore[misc,name-defined]
+    """An mpi4py communicator whose rank and size reads raise.
+
+    Each read is an ``MPI_Comm_rank`` or ``MPI_Comm_size`` call made outside the lock pantr's MPI
+    calls take at ``MPI_THREAD_SERIALIZED``, so a distributed call over this communicator succeeds
+    only if pantr takes the rank and size from somewhere else.
+    """
+
+    @property
+    def rank(self) -> int:
+        raise AssertionError("pantr read comm.rank through mpi4py")
+
+    @property
+    def size(self) -> int:
+        raise AssertionError("pantr read comm.size through mpi4py")
+
+    def Get_rank(self) -> int:
+        raise AssertionError("pantr called comm.Get_rank() through mpi4py")
+
+    def Get_size(self) -> int:
+        raise AssertionError("pantr called comm.Get_size() through mpi4py")
+
+
+def test_distributed_calls_read_no_rank_or_size_through_mpi4py() -> None:
+    """Building a distributed space and interpolating on it read no rank or size through mpi4py.
+
+    At ``MPI_THREAD_SERIALIZED`` no two MPI calls of a process may overlap, local ones included, so
+    pantr's Python layer takes the rank and size the communicator table read under its lock rather
+    than calling ``MPI_Comm_rank`` or ``MPI_Comm_size`` itself. Run at every level the job provides.
+    """
+    world = MPI.COMM_WORLD
+    comm = _NoRankOrSize(world)
+    space = create_uniform_space([2, 2], [6, 6])
+    distributed = create_distributed_space(space, comm)
+    assert distributed.rank == world.Get_rank()
+    assert distributed.n_parts == world.Get_size()
+    function = interpolate_bspline_distributed(lambda p: p[:, 0] + 2.0 * p[:, 1], distributed)
+    assert function.rank == world.Get_rank()
