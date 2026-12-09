@@ -563,18 +563,25 @@ template <StorageFloat T>
   }
 
   // One classification gives the interior breakpoints (each class's first knot) and their
-  // multiplicities. A chained class, its ends more than `tol` apart, has no breakpoint the periodic
-  // vector could repeat without moving a knot by more than `tol`, so it is refused.
-  if (const std::optional<detail::KnotRun> wide =
-          detail::first_class_wider_than<T>(open_knots, tol);
-      wide.has_value()) {
-    throw value_error("The knots from " + py_repr_of<T>(open_knots[wide->first]) + " to " +
-                      py_repr_of<T>(open_knots[wide->last]) + " are each within the tolerance " +
-                      py_repr(tol) +
-                      " of the next but not of each other, so no periodic knot vector holds them "
-                      "as one knot.");
-  }
+  // multiplicities. A class of the domain whose ends are more than `tol` apart (a chain, each knot
+  // within `tol` of the next) has no breakpoint the periodic vector could repeat without moving a
+  // knot by more than `tol`, so it is refused; the knots outside the domain are not carried over.
   const KnotClassification<T> classes = classify_knots<T>(open_knots, p, tol);
+  std::size_t class_start = 0;
+  for (std::size_t c = 0; c <= classes.hi_class; ++c) {
+    const auto mult = static_cast<std::size_t>(classes.classes.multiplicities[c]);
+    const T first = open_knots[class_start];
+    const T last = open_knots[class_start + mult - 1];
+    if (c >= classes.lo_class && static_cast<double>(static_cast<T>(last - first)) > tol) {
+      throw value_error("The knots from " + py_repr_of<T>(first) + " to " + py_repr_of<T>(last) +
+                        " are each within the tolerance " + py_repr(tol) +
+                        " of the next but not of each other, so no periodic knot vector holds "
+                        "them as one knot.");
+    }
+    class_start += mult;
+  }
+  // `hi_class == lo_class` only for a domain of zero width, which a space refuses and only a direct
+  // call can pass; it then has no interior breakpoint, as main had it.
   const std::size_t n_interior =
       classes.hi_class > classes.lo_class ? classes.hi_class - classes.lo_class - 1 : 0;
   const std::span<const T> interior_bp =

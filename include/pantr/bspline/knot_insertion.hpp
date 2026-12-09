@@ -62,7 +62,8 @@ template <StorageFloat T>
 ///     knots (std::span<const T>): The original knot vector, non-decreasing.
 ///     degree (int): Degree.
 ///     new_knots (std::span<const T>): Knot values to insert, of the storage type already.
-///     tol (double): Absolute parametric tolerance for the domain and multiplicity checks.
+///     tol (double): Absolute parametric tolerance for the domain, multiplicity and knot-class
+///         checks.
 ///
 /// Returns:
 ///     std::vector<T>: The merged, sorted knot vector.
@@ -72,7 +73,9 @@ template <StorageFloat T>
 ///         value lies outside the domain (up to `tol`); a knot's resulting multiplicity would
 ///         exceed `degree + 1`; or the merged vector has a knot class whose ends are more than
 ///         `tol` apart (a chain, each knot within `tol` of the next), which a space would snap
-///         onto one knot, moving a knot by more than `tol`.
+///         onto one knot, moving a knot by more than `tol`. The class may be one the new knots
+///         make, or one `knots` already holds (only a space built without snapping holds one),
+///         which refuses every insertion into it.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> compute_inserted_knot_vector(std::span<const T> knots, int degree,
                                                           std::span<const T> new_knots,
@@ -130,9 +133,14 @@ template <StorageFloat T>
         joining += py_repr_of<T>(v);
       }
     }
-    throw value_error("Inserting [" + joining + "] would make the knots from " + py_repr_of<T>(lo) +
-                      " to " + py_repr_of<T>(hi) + " one knot: each is within the tolerance " +
-                      py_repr(tol) + " of the next, but not of each other.");
+    const std::string range = py_repr_of<T>(lo) + " to " + py_repr_of<T>(hi);
+    const std::string why =
+        ": each is within the tolerance " + py_repr(tol) + " of the next, but not of each other.";
+    if (joining.empty()) {
+      throw value_error("The knot vector holds the knots from " + range + " as one knot" + why);
+    }
+    throw value_error("Inserting [" + joining + "] would join the knots from " + range +
+                      " into one knot" + why);
   }
   return merged;
 }
