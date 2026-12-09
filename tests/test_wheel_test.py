@@ -182,7 +182,6 @@ _PLANTED_LOGGER = """\
 import os
 import pathlib
 import sys
-import uuid
 
 import pytest
 
@@ -198,12 +197,13 @@ def _log(request):
         str(root / "src") in sys.path,
         request.node.name,
     ]
-    # One file per row: the xdist workers log at once, and on Windows an append to a shared file
-    # is no atomic write, so two rows can tear each other.
-    (root / "ran").mkdir(exist_ok=True)
-    (root / "ran" / uuid.uuid4().hex).write_text(" ".join(map(str, row)))
+    (root / "ran" / request.node.name).write_text(" ".join(map(str, row)))
 """
-"""The head of each planted test module: a helper logging how and where a test ran, a file each."""
+"""The head of each planted test module: a helper logging how and where a test ran.
+
+Each test writes a file of its own: two workers appending to one file can lose a line on Windows,
+where an append is a seek to the end and a write rather than one atomic step.
+"""
 
 
 def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathlib.Path) -> None:
@@ -217,6 +217,7 @@ def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathli
     root = tmp_path.resolve()
     (root / "src").mkdir()
     (root / "tests").mkdir()
+    (root / "ran").mkdir()
     (root / "pytest.ini").write_text("[pytest]\npythonpath = src\n")
     module, name = wheel_test.SERIAL_TEST.split("::")
     (root / module).write_text(
