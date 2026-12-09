@@ -2,9 +2,10 @@
 
 Most tests replace ``subprocess.run`` with a stub that records each run and returns the exit code a
 table gives it, so they check which runs go out and what status comes back without running a suite.
-Two oracles come from another route than the code: a real pytest run of ``run_suites`` over a small
-planted suite, which logs where and how each test ran, and the syntax tree of the real
-``tests/test_gil_release.py``, which must define the test ``SERIAL_TEST`` names.
+Three oracles come from another route than the code: a real pytest run of ``run_suites`` over a
+small planted suite, which logs where and how each test ran; the short summary pytest itself prints
+for another planted suite; and the syntax tree of the real ``tests/test_gil_release.py``, which must
+define the test ``SERIAL_TEST`` names.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import pathlib
+import re
 import subprocess
 import sys
 from types import ModuleType
@@ -71,7 +73,7 @@ def test_each_rung_runs_the_suite_then_the_serial_test_alone(
 ) -> None:
     """Every rung gets a parallel run without the serial test, then a serial run of it alone."""
     calls = _stub(monkeypatch, {})
-    assert wheel_test.run_suites(_ROOT, ["v3", "generic"], "4", ["-rfEs"]) == 0
+    assert wheel_test.run_suites(_ROOT, ["v3", "generic"], "4", ["-x"]) == 0
     assert [kwargs["env"]["PANTR_ISA"] for _, kwargs in calls] == ["v3", "v3", "generic", "generic"]
     parallel, serial = calls[0][0], calls[1][0]
     assert parallel[parallel.index("-n") + 1] == "4"
@@ -82,7 +84,7 @@ def test_each_rung_runs_the_suite_then_the_serial_test_alone(
     assert str(_ROOT / wheel_test.SERIAL_TEST) in serial
     assert "-n" not in serial
     assert "--deselect" not in serial
-    assert parallel[-1] == serial[-1] == "-rfEs"
+    assert parallel[-1] == serial[-1] == "-x"
 
 
 def test_every_run_gets_the_installed_mode_environment_and_the_checkout_as_cwd(
@@ -235,3 +237,51 @@ def test_run_suites_runs_a_planted_suite_as_the_wheel_job_needs(tmp_path: pathli
         [*head, "workers", "True", "False", f"{name}_sibling"],
         [*head, "workers", "True", "False", "test_other"],
     ]
+
+
+def _skip_line(module: str, reason: str) -> str:
+    """Return a pattern for pytest's short-summary line of one skip in ``module``.
+
+    Args:
+        module (str): The skipping test's module, relative to the root, with ``/`` separators.
+        reason (str): The reason the test gave.
+
+    Returns:
+        str: A regular expression; pytest prints the path with the platform's separator.
+    """
+    path = r"[\\/]".join(re.escape(part) for part in module.split("/"))
+    return rf"SKIPPED \[1\] {path}:\d+: {re.escape(reason)}"
+
+
+def test_both_runs_name_each_skipped_failed_and_errored_test(
+    tmp_path: pathlib.Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real run over a planted suite: each run's log names its skips with their reasons.
+
+    A case of the serial test skips, as does a test of the parallel run; one more test fails and
+    one errors in its fixture. The wheel job's log is the only record of a run on its runner, so
+    each skip must appear there by its test and its reason, and the failure and the error must
+    still be listed beside them (#148). Colour is turned off so the summary is plain text.
+    """
+    monkeypatch.setenv("PY_COLORS", "0")
+    root = tmp_path.resolve()
+    (root / "tests").mkdir()
+    (root / "pytest.ini").write_text("[pytest]\n")
+    module, name = wheel_test.SERIAL_TEST.split("::")
+    (root / module).write_text(
+        "import pytest\n\n\n@pytest.mark.parametrize('case', ['a', 'b'])\n"
+        f"def {name}(case):\n"
+        "    if case == 'b':\n        pytest.skip('planted serial skip')\n"
+    )
+    (root / "tests" / "test_other.py").write_text(
+        "import pytest\n\n\n@pytest.fixture\ndef broken():\n    raise RuntimeError\n\n\n"
+        "def test_skipped():\n    pytest.skip('planted parallel skip')\n\n\n"
+        "def test_failed():\n    assert False\n\n\n"
+        "def test_errored(broken):\n    pass\n"
+    )
+    assert wheel_test.run_suites(root, ["generic"], "2", []) == 1
+    out = capfd.readouterr().out
+    assert re.search(_skip_line("tests/test_other.py", "planted parallel skip"), out), out
+    assert re.search(_skip_line(module, "planted serial skip"), out), out
+    assert "FAILED tests/test_other.py::test_failed" in out
+    assert "ERROR tests/test_other.py::test_errored" in out

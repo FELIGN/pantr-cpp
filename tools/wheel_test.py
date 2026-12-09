@@ -11,8 +11,9 @@ dependencies. It runs the suite of ``<checkout>/tests`` with ``PANTR_TEST_INSTAL
 start otherwise), first under the rung the default ladder picks, then under ``PANTR_ISA=generic``
 when that is a different module. A tuned rung the CPU cannot run is not tested here: the ladder
 would never load it. Under each rung the suite runs on the xdist workers, all but
-``test_long_call_lets_other_threads_run``, which then runs alone (``SERIAL_TEST``). Extra pytest
-arguments go to both runs.
+``test_long_call_lets_other_threads_run``, which then runs alone (``SERIAL_TEST``). Each run lists
+its failures, errors and skips, with the reason of each skip. Extra pytest arguments go to both
+runs, after the tool's own, so an ``-r`` among them replaces that list.
 
 Before the suite it checks what the wheel installed: exactly the extension modules of this
 machine's rung ladder (``_pantr``, ``_pantr_cpu`` and one module per tuned rung of the
@@ -184,13 +185,17 @@ def run_suites(root: Path, rungs: list[str], workers: str, extra: list[str]) -> 
         root (Path): The source checkout holding ``tests/``.
         rungs (list[str]): The rungs to run under, each set as ``PANTR_ISA``.
         workers (str): The number of xdist workers of the parallel run.
-        extra (list[str]): Extra pytest arguments, passed to both runs.
+        extra (list[str]): Extra pytest arguments, passed to both runs after the tool's own; an
+            ``-r`` among them replaces the tool's ``-rfEs``.
 
     Returns:
         int: 0 when every run passed, else the first nonzero pytest exit code.
     """
     status = 0
-    base = [sys.executable, "-m", "pytest", "-o", "pythonpath=", "-p", "no:cacheprovider"]
+    # The job's log is the only record of a run on its runner, so each run lists its failures and
+    # errors and its skips with their reasons. An ``-r`` replaces pytest's default ``fE`` rather
+    # than adding to it, so ``fE`` is spelled out beside the ``s``.
+    base = [sys.executable, "-m", "pytest", "-o", "pythonpath=", "-p", "no:cacheprovider", "-rfEs"]
     # ``--deselect`` drops every node id it prefixes: with the ``[`` it drops the cases of
     # ``SERIAL_TEST`` and not a test whose name extends it, which the serial run would not select.
     parallel = [*base, "-n", workers, str(root / "tests"), "--deselect", f"{SERIAL_TEST}[", *extra]
