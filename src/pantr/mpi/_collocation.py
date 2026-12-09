@@ -240,8 +240,9 @@ def interpolate_bspline_distributed(
     lattice = PointsLattice(node_arrays)
 
     comm = distributed_space.comm
-    n_parts = int(comm.size)
-    rank = int(comm.rank)
+    # The space's own, read at its construction: no MPI call outside the communicator table's lock.
+    n_parts = distributed_space.n_parts
+    rank = distributed_space.rank
 
     # Refuse a bad tol before the callable is sampled: it may be costly or have side effects.
     check_svd_tolerance(tol)

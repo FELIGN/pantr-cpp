@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .._ext import ext
 from ..bspline import (
     Bspline,
     BsplineSpace,
@@ -25,6 +26,7 @@ from ..bspline import (
     build_local,
     compute_halo,
 )
+from ._comm import as_communicator
 from ._thread_policy import _ensure_default_thread_policy
 
 if TYPE_CHECKING:
@@ -32,6 +34,8 @@ if TYPE_CHECKING:
 
     from ..bspline import LocalSpace
     from ..grid import Partition
+
+_cpp: Any = ext.mpi
 
 
 class DistributedSpace:
@@ -107,7 +111,10 @@ class DistributedSpace:
         """
         _ensure_default_thread_policy()
         _check_global_space(global_space)
-        size = int(comm.size)  # int() guards against mpi4py returning numpy.intp
+        # From the communicator table, which read them under its MPI lock: at
+        # MPI_THREAD_SERIALIZED a read through mpi4py here could overlap another thread's call.
+        rank_size: tuple[int, int] = _cpp.comm_rank_size(as_communicator(comm))
+        rank, size = rank_size
         if size != partition.n_parts:
             raise ValueError(
                 f"comm.size ({size}) must equal partition.n_parts ({partition.n_parts})."
@@ -119,7 +126,6 @@ class DistributedSpace:
                 f"expected {n_global_cells} (the global space's cell count)."
             )
 
-        rank = int(comm.rank)  # int() guards against mpi4py returning numpy.intp
         owned = partition.owned_cells(rank)  # validates rank in [0, n_parts)
         owned.flags.writeable = False
 

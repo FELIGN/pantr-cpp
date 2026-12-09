@@ -111,7 +111,9 @@ def create_distributed_space(  # noqa: PLR0913 -- public factory mirrors the par
     # one), which would give rank 0 the partitioner's own error and every other rank a ValueError
     # naming rank 0's failure.
     _check_global_space(global_space)
-    n_parts = int(comm.size)
+    communicator = as_communicator(comm)
+    # From the communicator table, which read it under its MPI lock (no MPI call of its own here).
+    n_parts = _cpp.comm_rank_size(communicator)[1]
 
     def compute() -> Any:  # noqa: ANN401 -- the compiled Partition
         if method == "grid":
@@ -137,5 +139,5 @@ def create_distributed_space(  # noqa: PLR0913 -- public factory mirrors the par
             )
         return part._h
 
-    partition = Partition._from_handle(_cpp.broadcast_partition(as_communicator(comm), compute))
+    partition = Partition._from_handle(_cpp.broadcast_partition(communicator, compute))
     return DistributedSpace(global_space, partition, comm)

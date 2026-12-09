@@ -1489,7 +1489,8 @@
   its MPI calls under one process-wide lock that is never held while waiting for the other ranks. Holding
   the GIL, or a lock, across the blocking call would deadlock two ranks that enter two
   communicators' collectives in different orders. `MPI_THREAD_MULTIPLE` and `MPI_THREAD_FUNNELED`
-  keep the blocking calls.
+  keep the blocking calls. pantr's Python layer takes a communicator's rank and size from the
+  table pantr-mpi made under that lock, rather than reading them through `mpi4py` (issue #141).
 - **`insert_knots`, `elevate_degree`, `reduce_degree` and the derivative of a rational periodic
   direction, when its domain lies far from the origin** (issue #129) return the result. The knots
   of a periodic space are periodic only to rounding of their absolute coordinates, so the spline

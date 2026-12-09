@@ -307,6 +307,18 @@ void register_mpi(nb::module_& m) {
       nb::arg("n_total"), nb::arg("n_parts"), nb::arg("rank"),
       "This rank's half-open block of a contiguous range split evenly.");
 
+  // A capsule's table read the rank and size when it was made, under its MPI lock, and returns
+  // them without an MPI call: at MPI_THREAD_SERIALIZED the Python layer then makes none of its own.
+  m.def(
+      "comm_rank_size",
+      [](nb::handle comm) {
+        const AnyCommunicator c = to_communicator(comm);
+        return std::make_pair(c.rank(), c.size());
+      },
+      nb::arg("comm"),
+      "This rank and the communicator's size: a capsule's cached values, or a duck-typed "
+      "communicator's attributes.");
+
   def_collocate<double, double>(m);
   def_collocate<double, float>(m);
   def_collocate<float, double>(m);
