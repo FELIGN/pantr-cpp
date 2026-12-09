@@ -1047,6 +1047,10 @@ class BsplineSpace1D:
             ValueError: If any new knot lies outside the domain.
             ValueError: If inserting a knot would exceed maximum multiplicity
                 ``degree + 1``.
+            ValueError: If an inserted knot would join two knots into one: knots
+                each within the tolerance of the next group into one knot, so a
+                knot within the tolerance of two neighbours that are not within it
+                of each other would move one of them by more than the tolerance.
         """
         arr = np.asarray(new_knots, dtype=self.dtype)
         if arr.size == 0:

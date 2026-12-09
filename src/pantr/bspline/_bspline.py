@@ -881,6 +881,11 @@ class Bspline:
             ValueError: If all directions have empty or ``None`` knot arrays.
             ValueError: If any knot lies outside its direction's domain.
             ValueError: If any insertion would exceed maximum multiplicity.
+            ValueError: If an inserted knot would join two knots into one: knots
+                each within the direction's tolerance of the next group into one
+                knot, so a knot within the tolerance of two neighbours that are not
+                within it of each other would move one of them by more than the
+                tolerance.
             ValueError: If a periodic direction of positive degree gets values at its
                 domain ends (the seam) that raise the seam multiplicity above the
                 degree. Each such value, at either end, adds one copy of the seam, and

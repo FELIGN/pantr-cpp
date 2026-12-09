@@ -32,6 +32,17 @@
   the build finds is this release's wheel (see the distributed guide on build isolation).
 
 ### Rejected where it used to be accepted
+- **`Bspline.insert_knots` and `BsplineSpace1D.insert_knots` of a knot that would join two knots
+  into one** (issue #144) raise
+  `ValueError` ("Inserting [...] would make the knots from ... to ... one knot: each is within the
+  tolerance ... of the next, but not of each other."). Knots group into one knot where each is
+  within the knot tolerance of the next, so a knot within the tolerance of both its neighbours,
+  which are not within it of each other, joined them; the refined space then moved the far
+  neighbour onto the near one, by more than the tolerance. On an open spline the previous release
+  returned a different spline with no error; on a periodic one it raised an internal error ("The
+  interior breakpoints of the knot vector are not consistent ..."). `to_periodic` of a space
+  built with `snap_knots=False` that holds such a run of knots raises the same kind of error,
+  naming the run and the tolerance, in place of that internal one.
 - **The C++ blossom (`pantr::bspline::blossom`) of a knot vector that is not non-decreasing, or
   with a `tol` that is NaN, infinite or negative,** raises `value_error` ("knots must be
   non-decreasing", "tol must be finite and non-negative, got ..."), at degree 0 too. The previous
