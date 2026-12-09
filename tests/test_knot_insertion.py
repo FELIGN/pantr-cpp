@@ -782,37 +782,63 @@ class TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours:
         lo, hi = space_1d.domain
         return bsp, np.array([0.5 * (lo + hi)], dtype=f32)
 
-    def test_the_insertion_keeps_the_geometry(self) -> None:
-        """The periodic insertion is accepted and leaves the mapping unchanged.
+    @staticmethod
+    def _refusal(bsp: Bspline, x: npt.NDArray[np.float32]) -> str:
+        """The refusal's pattern: it names the knot to insert and the knot tolerance.
 
-        The bound is the one ``TestOsloBandedRows.test_geometry_is_preserved`` asserts, with
-        float32's epsilon: both evaluations form ``x - knot`` from float32 values within a factor
-        of two of each other, which Sterbenz's lemma makes exact, so what remains is the rounding
-        of a degree-2 evaluation and of the Oslo rows, each a few ulps of the largest value.
+        Args:
+            bsp (Bspline): The spline the knot is inserted into.
+            x (npt.NDArray[np.float32]): The one-knot array.
+
+        Returns:
+            str: A regular expression the error message must match.
+        """
+        tol = bsp.space.spaces[0].tolerance
+        return rf"Inserting \[{re.escape(str(x[0]))}\] .*tolerance {re.escape(repr(tol))}"
+
+    def test_the_periodic_insertion_refuses_naming_the_knot(self) -> None:
+        """The knot would join its two neighbours into one knot, so the insertion is refused.
+
+        A space snaps each knot class onto its first knot; here the class would run from one
+        neighbour to the other, more than the tolerance apart, and snapping it would move a knot
+        by more than the tolerance while the control points were computed for the knots unmoved.
         """
         bsp, x = self._case()
-        refined = bsp.insert_knots(x)
+        with pytest.raises(ValueError, match=self._refusal(bsp, x)):
+            bsp.insert_knots(x)
 
-        assert refined.space.spaces[0].periodic
-        lo, hi = bsp.space.spaces[0].domain
-        pts = np.linspace(lo, hi, 200, dtype=np.float32)
-        expected = bsp.evaluate(pts)
-        atol = 64.0 * float(np.finfo(np.float32).eps) * float(np.max(np.abs(expected)))
-        np.testing.assert_allclose(refined.evaluate(pts), expected, rtol=0.0, atol=atol)
-
-    def test_the_breakpoints_are_those_of_the_open_form(self) -> None:
-        """The periodic result has the open-form insertion's interior breakpoints and counts."""
+    def test_the_open_form_refuses_alike(self) -> None:
+        """The open form refuses the same insertion with the same message."""
         bsp, x = self._case()
-        periodic_space = bsp.insert_knots(x).space.spaces[0]
-        open_space = bsp.to_open_bspline().insert_knots(x).space.spaces[0]
+        opened = bsp.to_open_bspline()
+        with pytest.raises(ValueError, match=self._refusal(opened, x)):
+            opened.insert_knots(x)
 
-        per_knots, per_mults = periodic_space.get_unique_knots_and_multiplicity(in_domain=True)
-        open_knots, open_mults = open_space.get_unique_knots_and_multiplicity(in_domain=True)
+    def test_to_periodic_refuses_a_knot_class_wider_than_the_tolerance(self) -> None:
+        """An unsnapped open space holding a chained class is refused by name on its way back.
 
-        np.testing.assert_array_equal(per_mults[1:-1], open_mults[1:-1])
-        np.testing.assert_allclose(
-            per_knots[1:-1], open_knots[1:-1], rtol=0.0, atol=open_space.tolerance
+        Two knots added after an interior knot ``K``, at ``K + 0.6 tol`` and ``K + 1.2 tol``, each
+        within the tolerance of the one before, make one class whose ends are more than the
+        tolerance apart. ``snap_knots=False`` keeps them; the control points are refined exactly
+        (the Oslo matrix of the open knots into the new ones), so the open form is periodic and
+        only the class stops the conversion. In float64 on ``[0, 1]`` the seam is exact, which the
+        float32 case at ``|x| ~ 1000`` is not.
+        """
+        space_1d = BsplineSpace1D(
+            create_uniform_periodic_knots(5, 2, 1, (0.0, 1.0), np.float64), 2, periodic=True
         )
+        rng = np.random.default_rng(424243)
+        ctrl = rng.standard_normal((space_1d.num_basis, 1))
+        opened = Bspline(BsplineSpace([space_1d]), ctrl).to_open_bspline()
+        open_knots = opened.space.spaces[0].knots
+        tol = opened.space.spaces[0].tolerance
+        k = open_knots[4]
+        knots = np.sort(np.concatenate([open_knots, [k + 0.6 * tol, k + 1.2 * tol]]))
+        refined = oslo_matrix(2, open_knots, knots) @ opened.control_points
+        chained = Bspline(BsplineSpace([BsplineSpace1D(knots, 2, snap_knots=False)]), refined)
+
+        with pytest.raises(ValueError, match=rf"tolerance {re.escape(repr(tol))} of the next"):
+            chained.to_periodic()
 
 
 class TestPeriodicBsplineSubdivide:
