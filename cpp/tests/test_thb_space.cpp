@@ -1683,6 +1683,18 @@ TEST_CASE("THBSplineSpace: the constructor refuses what the Python implementatio
         doctest::Contains("would join the knots from 0.5 to 0.500000000000003 into one knot"),
         pantr::value_error);
   }
+  SUBCASE("a root cell whose midpoint merges with one end only") {
+    // The cell (0.5, 0.5 + 33 ulp) is 2.06 times the knot tolerance (16 ulp at 0.5): its midpoint
+    // is within the tolerance of the left end only, so the insertion joins nothing, but the level-1
+    // space merges the two and has 5 intervals where the grid has 6 cells.
+    const double e = 0.5 + 33.0 * 0x1p-53;
+    const std::vector<double> knots = {0.0, 0.0, 0.0, 0.5, e, 1.0, 1.0, 1.0};
+    Setup tiny{{knots}, {2}, {2}, {std::nullopt}, {{0, {1}, {2}}}, true};
+    THB_THROWS_WITH_AS(make_space(tiny),
+                       doctest::Contains("level 1 has 5 knot intervals along axis 0 but the grid "
+                                         "has 6 cells there"),
+                       pantr::value_error);
+  }
   SUBCASE("a root function with an empty support is refused") {
     // A knot before the domain start, beside `degree` copies of the start: the function whose
     // knots `t_0 .. t_3` are `-1, 0, 0, 0` lies wholly before the domain, so no interval holds it.

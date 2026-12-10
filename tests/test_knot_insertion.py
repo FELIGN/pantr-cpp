@@ -817,13 +817,15 @@ class TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours:
     def test_a_knot_within_the_tolerance_of_one_neighbour_is_accepted(self) -> None:
         """The refusal is not wider than the join: a knot near one neighbour only is inserted.
 
-        Half the tolerance past an interior knot is within the tolerance of that knot alone (the
-        next is 1.45e-3 away), so the two are one knot of multiplicity 2, in both forms.
+        A quarter of the tolerance past an interior knot is within the tolerance of that knot and
+        about 1.2 tolerances from the next (the knots are 1.45e-3 apart, the tolerance about
+        9.5e-4), so the two are one knot of multiplicity 2. This pins the acceptance only: a knot
+        within the tolerance of another is that knot, and the space stores it there.
         """
         bsp, _ = self._case()
         opened = bsp.to_open_bspline()
         knot = opened.space.spaces[0].knots[4]
-        x = np.array([knot + np.float32(0.5 * opened.space.spaces[0].tolerance)], dtype=np.float32)
+        x = np.array([knot + np.float32(0.25 * opened.space.spaces[0].tolerance)], dtype=np.float32)
 
         _, open_mults = opened.insert_knots(x).space.spaces[0].get_unique_knots_and_multiplicity()
         assert int(np.max(open_mults[1:-1])) == 2
@@ -844,16 +846,23 @@ class TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours:
         )
         with pytest.raises(ValueError, match=r"into one knot"):
             BsplineSpace1D(knots, 2).subdivide(2)
+        ctrl = np.ones((BsplineSpace1D(knots, 2).num_basis, 1), dtype=np.float32)
+        with pytest.raises(ValueError, match=r"into one knot"):
+            Bspline(BsplineSpace([BsplineSpace1D(knots, 2)]), ctrl).subdivide(2)
 
-    def test_to_periodic_refuses_a_knot_class_wider_than_the_tolerance(self) -> None:
-        """An unsnapped open space holding a chained class is refused by name on its way back.
+    @staticmethod
+    def _chained() -> tuple[Bspline, float]:
+        """Build an unsnapped open float64 spline holding a chained knot class, and its tolerance.
 
         Two knots added after an interior knot ``K``, at ``K + 0.6 tol`` and ``K + 1.2 tol``, each
         within the tolerance of the one before, make one class whose ends are more than the
         tolerance apart. ``snap_knots=False`` keeps them; the control points are refined exactly
-        (the Oslo matrix of the open knots into the new ones), so the open form is periodic and
-        only the class stops the conversion. In float64 on ``[0, 1]`` the seam is exact, which the
-        float32 case at ``|x| ~ 1000`` is not.
+        (the Oslo matrix of the open knots into the new ones), so the spline is the periodic one
+        it was opened from. In float64 on ``[0, 1]`` the seam is exact, which the float32 case at
+        ``|x| ~ 1000`` is not.
+
+        Returns:
+            tuple[Bspline, float]: The spline and the tolerance of its open form.
         """
         space_1d = BsplineSpace1D(
             create_uniform_periodic_knots(5, 2, 1, (0.0, 1.0), np.float64), 2, periodic=True
@@ -868,10 +877,19 @@ class TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours:
         refined = oslo_matrix(2, np.asarray(open_knots, dtype=np.float64), knots) @ (
             opened.control_points
         )
-        chained = Bspline(BsplineSpace([BsplineSpace1D(knots, 2, snap_knots=False)]), refined)
+        return Bspline(BsplineSpace([BsplineSpace1D(knots, 2, snap_knots=False)]), refined), tol
 
+    def test_to_periodic_refuses_a_knot_class_wider_than_the_tolerance(self) -> None:
+        """An unsnapped open space holding a chained class is refused by name on its way back."""
+        chained, tol = self._chained()
         with pytest.raises(ValueError, match=rf"tolerance {re.escape(repr(tol))} of the next"):
             chained.to_periodic()
+
+    def test_a_space_holding_a_chained_class_refuses_every_insertion(self) -> None:
+        """An insertion far from the chained class is refused, naming the class it holds."""
+        chained, _ = self._chained()
+        with pytest.raises(ValueError, match=r"^The knot vector holds the knots from "):
+            chained.insert_knots(np.array([0.1]))
 
 
 class TestPeriodicBsplineSubdivide:
