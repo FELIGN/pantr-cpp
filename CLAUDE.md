@@ -176,6 +176,10 @@ The local suite passing is necessary but not sufficient. Known traps:
   breaks `-Werror`, say) is still on disk from the last good build, so running it tests the old
   code. Run tests only after the build has exited 0, and check that exit status before reading a
   mutation result.
+- **Nothing local checks a workflow file.** Lint a change under `.github/workflows/` with
+  actionlint: `pip install actionlint-py shellcheck-py` into a scratch venv and run it with that
+  venv's `bin` first on `PATH`, so each `run:` script goes through shellcheck too (`ci.yaml` already
+  carries two shellcheck warnings).
 - **CI is the finish line, not the push.** After creating a PR, watch it (`gh pr checks <n> --watch`)
   and do not report the work as done until every required check passes. Avoid pushing twice in quick
   succession: `ci.yaml` sets `cancel-in-progress: true`, so a second push cancels the first run's
