@@ -48,38 +48,6 @@ jobs:
       - name: Eigen from the cache, else from GitLab with retries
         shell: bash
         run: tools/ci_fetch_eigen.sh build/ci-deps/eigen
-      # Probe (#19 AC1): an msvcp140.dll whose file version reads 14.16.27012.0 (a copy of the
-      # toolset's with its VS_FIXEDFILEINFO lowered by pefile) first on PATH, and the repair command
-      # overridden from the environment by plain delvewheel, which takes DLLs in PATH order and runs
-      # no check. Expected: cibuildwheel green, the check step after it red.
-      - name: "Probe: pefile"
-        if: runner.os == 'Windows'
-        run: python -m pip install "pefile>=2024.8.26"
-      - name: "Probe: an older msvcp140.dll first on PATH"
-        if: runner.os == 'Windows'
-        shell: python
-        run: |
-          import os
-          import sys
-          from pathlib import Path
-
-          import pefile
-
-          sys.path.insert(0, "tools")
-          import msvc_runtime
-
-          source = msvc_runtime.toolset_crt_dir("x64") / "msvcp140.dll"
-          print("toolset copy:", source, msvc_runtime.file_version(source.read_bytes()))
-          pe = pefile.PE(str(source))
-          info = pe.VS_FIXEDFILEINFO[0]
-          info.FileVersionMS = (14 << 16) | 16
-          info.FileVersionLS = 27012 << 16
-          target = Path("old-crt").resolve()
-          target.mkdir()
-          pe.write(str(target / "msvcp140.dll"))
-          print("planted:", msvc_runtime.file_version((target / "msvcp140.dll").read_bytes()))
-          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
-              print(target, file=path_file)
       # Builds the cp312-abi3 wheel, repairs it, installs it in a clean environment, checks its
       # contents and runs the suite against it under each rung the runner can execute
       # ([tool.cibuildwheel] in pyproject.toml, tools/wheel_test.py). The Linux wheels build in
@@ -93,7 +61,6 @@ jobs:
           CXX: ${{ matrix.cxx || 'g++-14' }}
           PANTR_EIGEN_SOURCE_DIR: ${{ github.workspace }}/build/ci-deps/eigen
           CIBW_ENVIRONMENT_LINUX: PANTR_EIGEN_SOURCE_DIR=/project/build/ci-deps/eigen
-          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair -w {dest_dir} -v {wheel}
       # The repair command checks the bundled C++ runtime already (tools/msvc_runtime.py); this
       # step checks the wheel that is uploaded, so a CIBW_REPAIR_WHEEL_COMMAND in the environment,
       # which replaces pyproject's repair command, cannot drop the check. pefile as delvewheel
@@ -196,13 +163,13 @@ jobs:
           - os: ubuntu-24.04
             label: linux-x86_64
             archs: x86_64
-            family: openmpi
+            family: mpich
             runtime: mpich
             mpi-tests: --mpiexec 2
           - os: ubuntu-24.04-arm
             label: linux-aarch64
             archs: aarch64
-            family: openmpi
+            family: mpich
             runtime: mpich
             mpi-tests: --mpiexec 2
           - os: macos-15
@@ -229,17 +196,17 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
           CIBW_CONFIG_SETTINGS: cmake.define.PANTR_MPI_FAMILY=${{ matrix.family }}
-          CIBW_BEFORE_ALL_LINUX: dnf install -y openmpi-devel
+          CIBW_BEFORE_ALL_LINUX: dnf install -y mpich-devel
           # The pantr wheel of this run satisfies pantr-mpi's pantr==<version> build requirement
           # (before that version is on PyPI), and MPICH's compiler wrappers are on PATH for FindMPI.
           CIBW_ENVIRONMENT_LINUX: >-
-            PATH=/usr/lib64/openmpi/bin:$PATH
+            PATH=/usr/lib64/mpich/bin:$PATH
             PIP_FIND_LINKS=/project/wheelhouse-pantr
           CIBW_ENVIRONMENT_MACOS: >-
             MACOSX_DEPLOYMENT_TARGET=14.0
             PIP_FIND_LINKS=${{ github.workspace }}/wheelhouse-pantr
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
-            auditwheel repair --exclude libmpi.so.40 -w {dest_dir} {wheel}
+            auditwheel repair --exclude libmpi.so.12 -w {dest_dir} {wheel}
           CIBW_REPAIR_WHEEL_COMMAND_MACOS: >-
             delocate-wheel --require-archs {delocate_archs} --exclude libmpi -w {dest_dir} -v {wheel}
           # On Linux the real-MPI tests then run under the mpiexec of the MPICH wheel installed here,

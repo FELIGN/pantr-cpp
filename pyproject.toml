@@ -130,7 +130,7 @@ install.components = ["python", "development"]
 # the -O3 the release build asks for (design/packaging.md).
 install.strip = false
 build-dir = "build/skbuild/{wheel_tag}"
-sdist.exclude = [".claude", "benchmarks/results", "cmake/PantrDependencies.cmake"]
+sdist.exclude = [".claude", "benchmarks/results"]
 
 [tool.scikit-build.cmake]
 build-type = "Release"
