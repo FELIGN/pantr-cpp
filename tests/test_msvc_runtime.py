@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import subprocess
 import sys
 import zipfile
 from types import ModuleType
@@ -168,3 +169,142 @@ def test_a_platform_pantr_does_not_build_is_refused() -> None:
     """Only the platform tags with a known redistributable architecture are looked up."""
     with pytest.raises(RuntimeError, match="no redistributable architecture for win32"):
         msvc_runtime.wheel_crt_dir(pathlib.Path("pantr-0.7.0-cp312-abi3-win32.whl"))
+
+
+def _plant_visual_studio(root: pathlib.Path, crt_dirs: list[str]) -> pathlib.Path:
+    """Plant the parts of a Visual Studio installation the tool reads.
+
+    Args:
+        root (pathlib.Path): The installation path vswhere is made to print.
+        crt_dirs (list[str]): The ``Microsoft.VC*.CRT`` directories to create under ``x64``.
+
+    Returns:
+        pathlib.Path: The redistributable's ``x64`` directory.
+    """
+    build = root / "VC" / "Auxiliary" / "Build"
+    build.mkdir(parents=True)
+    (build / "Microsoft.VCRedistVersion.default.txt").write_text("14.44.35112\n")
+    x64 = root / "VC" / "Redist" / "MSVC" / "14.44.35112" / "x64"
+    for name in crt_dirs:
+        (x64 / name).mkdir(parents=True)
+    return x64
+
+
+def _stub_vswhere(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, printed: str
+) -> list[list[str]]:
+    """Make ``subprocess.run`` answer as vswhere printing ``printed``, recording each command.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Undoes the replacement.
+        tmp_path (pathlib.Path): Stands in for ``PROGRAMFILES(X86)``.
+        printed (str): What the stub vswhere prints.
+
+    Returns:
+        list[list[str]]: The commands run, in order.
+    """
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=printed)
+
+    monkeypatch.setenv("PROGRAMFILES(X86)", str(tmp_path))
+    monkeypatch.setattr(msvc_runtime.subprocess, "run", run)
+    return calls
+
+
+def test_the_toolset_runtime_is_the_default_redistributable_of_the_latest_install(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The install vswhere names, and its default redistributable version, give the directory."""
+    install = tmp_path / "VS"
+    x64 = _plant_visual_studio(install, ["Microsoft.VC143.CRT", "Microsoft.VC143.OpenMP"])
+    calls = _stub_vswhere(monkeypatch, tmp_path, f"{install}\r\n")
+    assert msvc_runtime.toolset_crt_dir("x64") == x64 / "Microsoft.VC143.CRT"
+    (command,) = calls
+    assert pathlib.Path(command[0]).parts[-3:] == (
+        "Microsoft Visual Studio",
+        "Installer",
+        "vswhere.exe",
+    )
+    assert command[command.index("-requires") + 1] == msvc_runtime.VC_TOOLS
+    assert "-latest" in command
+
+
+@pytest.mark.parametrize(
+    ("printed", "crt_dirs", "message"),
+    [
+        pytest.param("", [], "no Visual Studio installation", id="no-install"),
+        pytest.param(None, [], "expected one", id="no-crt-dir"),
+        pytest.param(
+            None, ["Microsoft.VC142.CRT", "Microsoft.VC143.CRT"], "expected one", id="two"
+        ),
+    ],
+)
+def test_an_ambiguous_or_missing_toolset_is_refused(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    printed: str | None,
+    crt_dirs: list[str],
+    message: str,
+) -> None:
+    """No installation, or not exactly one runtime directory, raises rather than guessing."""
+    install = tmp_path / "VS"
+    _plant_visual_studio(install, crt_dirs)
+    _stub_vswhere(monkeypatch, tmp_path, str(install) if printed is None else printed)
+    with pytest.raises(RuntimeError, match=message):
+        msvc_runtime.toolset_crt_dir("x64")
+
+
+def test_repair_puts_the_toolset_runtime_first_then_checks_the_repaired_wheel(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``repair`` runs delvewheel with ``--add-path`` the toolset's directory, then the check."""
+    wheel, crt = _plant(
+        tmp_path,
+        monkeypatch,
+        {f"pantr.libs/msvcp140-{_HASH}.dll": "14.40.0.0"},
+        {"msvcp140.dll": "14.44.35211.0"},
+    )
+    dest = tmp_path / "repaired"
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        dest.mkdir()
+        (dest / wheel.name).write_bytes(wheel.read_bytes())
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(msvc_runtime.subprocess, "run", run)
+    monkeypatch.setattr(msvc_runtime, "wheel_crt_dir", lambda _: crt)
+    monkeypatch.setattr(sys, "argv", ["msvc_runtime.py", "repair", "-w", str(dest), str(wheel)])
+    assert msvc_runtime.main() == 1
+    (command,) = calls
+    assert command[1:4] == ["-m", "delvewheel", "repair"]
+    assert command[command.index("--add-path") + 1] == str(crt)
+    assert command[command.index("-w") + 1] == str(dest)
+    assert command[-1] == str(wheel)
+
+
+def test_a_failed_delvewheel_is_the_status(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed delvewheel's code comes back, and no check runs on a wheel it did not write."""
+    crt = tmp_path / "crt"
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, 3)
+
+    monkeypatch.setattr(msvc_runtime.subprocess, "run", run)
+    monkeypatch.setattr(msvc_runtime, "wheel_crt_dir", lambda _: crt)
+    monkeypatch.setattr(sys, "argv", ["msvc_runtime.py", "repair", "-w", str(tmp_path), _WHEEL])
+    assert msvc_runtime.main() == 3
+
+
+def test_check_of_an_empty_directory_fails(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory holding no wheel is a failure, not a pass over nothing."""
+    monkeypatch.setattr(sys, "argv", ["msvc_runtime.py", "check", str(tmp_path)])
+    assert msvc_runtime.main() == 1

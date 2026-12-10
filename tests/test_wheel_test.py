@@ -391,7 +391,7 @@ def test_a_skip_on_one_rank_fails_the_run(
     assert re.search(
         _skip_line("tests/mpi/test_planted_mpi.py", "planted skip on one rank"), out
     ), out
-    assert "1 skipped across the ranks" in out
+    assert "1 skip lines across the ranks" in out
 
 
 def test_a_failure_on_one_rank_fails_the_run(
@@ -414,3 +414,22 @@ def test_mpiexec_needs_the_mpi_wheel_mode() -> None:
     )
     assert result.returncode == 2
     assert "--mpiexec needs --mpi-wheel" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        pytest.param(["--contents-only", "--mpi-wheel"], "not allowed with", id="two-modes"),
+        pytest.param(["--mpi-wheel", "--mpiexec", "1"], "at least 2 ranks", id="one-rank"),
+    ],
+)
+def test_conflicting_or_useless_modes_are_refused(arguments: list[str], message: str) -> None:
+    """The modes exclude each other, and a single rank would skip the multi-rank tests."""
+    result = subprocess.run(
+        [sys.executable, str(_TOOL), str(_ROOT), *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert message in result.stderr

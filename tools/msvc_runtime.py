@@ -16,8 +16,9 @@ module (#19). The bundled copy is the one the module loads (delvewheel renames i
     binaries built by different supported versions of the build tools, the Redistributable version
     must be at least as new as the latest build tools used by any app component."
 
-So the bundled runtime must be no older than the one the compiling toolset redistributes, the
-Redistributable Microsoft ships with those build tools.
+The threshold taken here is the inference that the Redistributable Microsoft ships with the
+compiling build tools meets that rule, so the bundled runtime must be no older than that copy. Its
+file version is the Redistributable's, not the build tools' own.
 
 ``repair`` runs ``delvewheel repair`` with that toolset's redistributable directory passed as
 ``--add-path``, which delvewheel puts ahead of ``PATH``, then ``check``. ``check`` reads the file

@@ -51,10 +51,13 @@ from pathlib import Path
 SERIAL_TEST = "tests/test_gil_release.py::test_long_call_lets_other_threads_run"
 # pytest's exit code when it collected no test.
 NOTHING_COLLECTED = 5
-# The start of a line of pytest's ``-rs`` short summary, one per skipped test.
+# The start of a line of pytest's ``-rs`` short summary, one per skip location and reason (pytest
+# folds the skips sharing both into one ``SKIPPED [N]`` line).
 SKIP_LINE = "SKIPPED ["
 # The MPI launcher, found on PATH: in the pantr-mpi wheel job, the MPICH wheel's.
 MPIEXEC = ("mpiexec",)
+# The fewest MPI processes ``--mpiexec`` takes: tests/mpi skips its multi-rank tests on one.
+MIN_RANKS = 2
 
 
 def rungs_to_test() -> list[str]:
@@ -224,7 +227,9 @@ def run_mpi_tests(root: Path, ranks: int) -> int:
     if run.returncode != 0:
         return run.returncode
     if skipped:
-        print(f"== MPI tests: {skipped} skipped across the ranks, which fails the run", flush=True)
+        print(
+            f"== MPI tests: {skipped} skip lines across the ranks, which fails the run", flush=True
+        )
         return 1
     return 0
 
@@ -273,6 +278,24 @@ def run_suites(root: Path, rungs: list[str], workers: str, extra: list[str]) -> 
     return status
 
 
+def _ranks(text: str) -> int:
+    """Parse ``--mpiexec``'s number of MPI processes.
+
+    Args:
+        text (str): The argument.
+
+    Returns:
+        int: The number, at least 2: a single rank skips the multi-rank tests.
+
+    Raises:
+        argparse.ArgumentTypeError: When it is not an integer of at least 2.
+    """
+    ranks = int(text)
+    if ranks < MIN_RANKS:
+        raise argparse.ArgumentTypeError(f"needs at least {MIN_RANKS} ranks, got {ranks}")
+    return ranks
+
+
 def main() -> int:
     """Check the installed wheel's contents, then run the suite under each rung or the MPI tests.
 
@@ -283,19 +306,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("checkout", type=Path, help="the source checkout holding tests/")
     parser.add_argument("-n", "--workers", default="8", help="pytest-xdist workers (default 8)")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--contents-only",
         action="store_true",
         help="check the installed pantr wheel's contents and run no suite",
     )
-    parser.add_argument(
+    mode.add_argument(
         "--mpi-wheel",
         action="store_true",
         help="check the installed pantr-mpi wheel's contents instead, running no suite",
     )
     parser.add_argument(
         "--mpiexec",
-        type=int,
+        type=_ranks,
         metavar="RANKS",
         help="with --mpi-wheel, then run tests/mpi under mpiexec -n RANKS, failing on any skip",
     )

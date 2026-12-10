@@ -53,7 +53,9 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 
 > `tests/mpi/` holds real-MPI smoke tests; they are **skipped** unless `PANTR_RUN_MPI` is set
 > (and run under `mpiexec`). The default `pytest` run collects and skips them. CI runs them in a
-> dedicated `mpi` job (installs OpenMPI, builds `mpi4py` from source, `mpiexec -n {2,3}`).
+> dedicated `mpi` job (installs OpenMPI, builds `mpi4py` from source, `mpiexec -n {2,3}`), and the
+> Linux `pantr-mpi` wheel jobs run them under the MPICH wheel's `mpiexec -n 2` against the installed
+> wheels, failing on any skip (`tools/wheel_test.py --mpiexec`).
 > The level MPI provides is fixed when `mpi4py.MPI` is first imported, so a test cannot choose
 > it: `MPI4PY_RC_THREAD_LEVEL=serialized` in the launching environment gives `SERIALIZED`, where
 > the table's collectives take their nonblocking path (the CI job runs `tests/mpi/` both ways).

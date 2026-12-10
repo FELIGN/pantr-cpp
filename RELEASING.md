@@ -24,8 +24,9 @@ built and tested:
   bundled (the module links the MPI C API alone, so not even MPICH's `libmpicxx`
   is vendored; `tools/wheel_test.py --mpi-wheel` fails the build on a vendored
   library or a missing licence file; the Linux wheels then pass `tests/mpi/`
-  under `mpiexec -n 2` with no test skipped), and the sdist, which CI also builds into a wheel against the pantr
-  wheel (the route of a user with no matching wheel). pantr-mpi requires
+  under `mpiexec -n 2` with no test skipped), and the sdist, which CI also
+  builds into a wheel against the pantr wheel (the route of a user with no
+  matching wheel). pantr-mpi requires
   `mpi4py>=4` (its stable-ABI C API).
 
 The version is single-sourced from `__version__` in `src/pantr/__init__.py`
