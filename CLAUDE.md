@@ -260,7 +260,7 @@ own CI cannot see breakage there.
 
 - **The serial core never imports `pantr.mpi`.** This is enforced by an import-linter contract (`make import-lint`, run in CI) and a grimp-based test. New core modules are covered automatically by the test.
 - **MPI imports are lazy.** `import pantr.mpi` succeeds even without `mpi4py`; only `pantr.mpi.require_mpi()` imports it (raising a clear error if absent).
-- **`mpi4py` is an opt-in dependency**, declared in the `mpi` extra. A plain `pip install pantr` is serial-only and MPI-free; `pip install "pantr[mpi]"` adds `mpi4py` (and needs an MPI library). The `dev` extra includes `pantr[mpi]`, so contributor installs always get it.
+- **`mpi4py` is an opt-in dependency**, declared in the `mpi` extra. A plain `pip install pantr` is serial-only and MPI-free; `pip install "pantr[mpi]"` adds `mpi4py` (and needs an MPI library). The `dev` extra lists `mpi4py` itself rather than `pantr[mpi]` (whose `pantr-mpi` pin is on no index before a release; `make ext` builds the module in the tree), so contributor installs always get it and `pip install ".[dev]"` resolves.
 
 Other private modules: `_ext.py` (loads the extension's ISA rung and refuses one built for another interface version), `_parallel.py` (thread control), `_basis_utils.py` (`out` validators), `_testing.py` (test helpers).
 

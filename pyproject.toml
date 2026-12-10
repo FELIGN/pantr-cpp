@@ -86,9 +86,12 @@ docs = [
   "trame-vuetify>=2,<4",
   "nest-asyncio2>=1,<2",
 ]
-# `dev` pulls in every optional feature extra so that `make install` (these requirements, then
-# `make ext`; there is no editable install) yields a complete contributor environment and CI runs
-# the full suite (no silently skipped viz/MPI/METIS tests).
+# `dev` pulls in every optional feature so that `make install` (these requirements, then `make ext`;
+# there is no editable install) yields a complete contributor environment and CI runs the full suite
+# (no silently skipped viz/MPI/METIS tests). The MPI extra's mpi4py is listed directly rather than as
+# `pantr[mpi]`, whose pantr-mpi pin no index holds before a release is published (`make ext` builds
+# the module in the tree), so that `pip install ".[dev]"` resolves at any commit;
+# tests/test_mpi.py keeps the two lists in agreement.
 dev = [
   "pytest>=7.4,<9",
   "pytest-cov>=4,<6",
@@ -100,7 +103,7 @@ dev = [
   "clang-format==18.1.8",
   "pre-commit>=3.6,<4",
   "import-linter>=2.0,<3",
-  "pantr[mpi]",
+  "mpi4py>=4.0,<5",
   "pantr[metis]",
   "pantr[viz]",
   "pantr[docs]",
