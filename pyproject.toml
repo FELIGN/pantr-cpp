@@ -132,14 +132,6 @@ install.strip = false
 build-dir = "build/skbuild/{wheel_tag}"
 sdist.exclude = [".claude", "benchmarks/results"]
 
-# The version's single source is `__version__` in the package __init__ (CMakeLists.txt checks
-# that include/pantr/version.hpp agrees).
-[[tool.dynamic-metadata]]
-provider = "scikit_build_core.metadata.regex"
-field = "version"
-input = "src/pantr/__init__.py"
-regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
-
 [tool.scikit-build.cmake]
 build-type = "Release"
 version = ">=3.28"
@@ -158,6 +150,14 @@ PANTR_BUILD_MPI_MODULE = "OFF"
 # Nor pantr::mpi's CMake export: without this an MPI found on the build host would put
 # pantrMpiTargets in the wheel's package, so the wheel's contents would depend on the host.
 CMAKE_DISABLE_FIND_PACKAGE_MPI = "ON"
+
+# The version's single source is `__version__` in the package __init__ (CMakeLists.txt checks
+# that include/pantr/version.hpp agrees).
+[[tool.dynamic-metadata]]
+provider = "scikit_build_core.metadata.regex"
+field = "version"
+input = "src/pantr/__init__.py"
+regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
 
 [tool.cibuildwheel]
 # One cp312-abi3 wheel per platform (R8: Linux x86_64 and aarch64, macOS arm64, Windows amd64),
