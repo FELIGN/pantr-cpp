@@ -257,10 +257,11 @@ is first imported (`mpi4py.rc.thread_level`, `"multiple"` by default):
 - **`MPI_THREAD_SERIALIZED`**: the level forbids two threads inside MPI at once, so pantr starts
   each collective on an `mpi4py` communicator nonblocking and polls it to completion, its MPI calls
   taken one at a time under a lock. Both threads' collectives make progress, whatever order the
-  ranks enter them in, and the MPI calls of those collectives never overlap. Not covered: calls
-  made through `mpi4py`, by the program or by pantr's Python layer, which reads a communicator's
-  `rank` and `size` there, and a duck-typed communicator, whose collectives pantr calls as it is
-  given.
+  ranks enter them in, and the MPI calls of those collectives never overlap. pantr reads a
+  communicator's rank and size under the same lock. Its one other MPI call is a query of the MPI
+  library's version, made once per process, the first time it is given an `mpi4py`
+  communicator, before any of its collectives. Not covered: calls the program makes through
+  `mpi4py`, and a duck-typed communicator, whose collectives pantr calls as it is given.
 - **`MPI_THREAD_FUNNELED`**: only the thread that initialized MPI may make distributed calls; a
   call from another thread raises `RuntimeError`.
 

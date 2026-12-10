@@ -7,8 +7,9 @@ every rank), it builds *this rank's* windowed :class:`~pantr.bspline.LocalSpace`
 and no DOF exchange -- consistent with pantr's redundant per-rank storage model
 (cross-rank coupling is the consumer's job, e.g. via a PETSc ``PtAP``).
 
-``mpi4py`` is not imported by this module: the communicator is treated as an opaque object
-and only its ``rank`` and ``size`` attributes are read.
+``mpi4py`` is not imported by this module. The rank and size of an ``mpi4py`` communicator
+come from the table pantr-mpi makes for it, which reads them under its MPI lock; of a
+duck-typed communicator, from its ``rank`` and ``size`` attributes.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .._ext import ext
 from ..bspline import (
     Bspline,
     BsplineSpace,
@@ -25,6 +27,7 @@ from ..bspline import (
     build_local,
     compute_halo,
 )
+from ._comm import as_communicator
 from ._thread_policy import _ensure_default_thread_policy
 
 if TYPE_CHECKING:
@@ -32,6 +35,8 @@ if TYPE_CHECKING:
 
     from ..bspline import LocalSpace
     from ..grid import Partition
+
+_cpp: Any = ext.mpi
 
 
 class DistributedSpace:
@@ -81,10 +86,14 @@ class DistributedSpace:
                 space, identical on every rank.
             partition (Partition): Owner of every cell of the space's grid, identical on
                 every rank. Its ``n_parts`` must equal ``comm.size``.
-            comm (Any): An MPI communicator (e.g. ``mpi4py.MPI.COMM_WORLD``). Only its
-                ``rank`` and ``size`` attributes are read.
+            comm (Any): An MPI communicator (e.g. ``mpi4py.MPI.COMM_WORLD``), or a
+                duck-typed one, of which only the ``rank`` and ``size`` attributes are read.
 
         Raises:
+            ImportError: If ``comm`` is an ``mpi4py`` communicator and pantr-mpi is not
+                installed, or does not match the MPI library ``mpi4py`` loaded.
+            RuntimeError: If ``comm`` is an ``mpi4py`` communicator and MPI was initialized
+                below ``MPI_THREAD_FUNNELED``, or is finalized.
             ValueError: If ``global_space`` is a periodic
                 :class:`~pantr.bspline.BsplineSpace`; if ``comm.size != partition.n_parts``;
                 if ``partition`` does not match the global space's cell count; or if
@@ -107,7 +116,10 @@ class DistributedSpace:
         """
         _ensure_default_thread_policy()
         _check_global_space(global_space)
-        size = int(comm.size)  # int() guards against mpi4py returning numpy.intp
+        # From the communicator table, which read them under its MPI lock: at
+        # MPI_THREAD_SERIALIZED a read through mpi4py here could overlap another thread's call.
+        rank_size: tuple[int, int] = _cpp.comm_rank_size(as_communicator(comm))
+        rank, size = rank_size
         if size != partition.n_parts:
             raise ValueError(
                 f"comm.size ({size}) must equal partition.n_parts ({partition.n_parts})."
@@ -119,7 +131,6 @@ class DistributedSpace:
                 f"expected {n_global_cells} (the global space's cell count)."
             )
 
-        rank = int(comm.rank)  # int() guards against mpi4py returning numpy.intp
         owned = partition.owned_cells(rank)  # validates rank in [0, n_parts)
         owned.flags.writeable = False
 

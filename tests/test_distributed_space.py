@@ -350,6 +350,16 @@ def test_rank_out_of_range_raises() -> None:
         DistributedSpace(space, part, _FakeComm(4, 4))
 
 
+def test_numpy_integer_rank_and_size_are_accepted() -> None:
+    # A duck-typed communicator may give its rank and size as NumPy integers.
+    space, part = _tp_space_and_partition(4)
+    comm = _FakeComm(np.intp(1), np.int64(4))  # type: ignore[arg-type]
+    distributed = DistributedSpace(space, part, comm)
+    assert distributed.rank == 1
+    assert type(distributed.rank) is int
+    assert distributed.n_parts == 4
+
+
 def test_periodic_space_raises() -> None:
     from pantr.bspline import create_uniform_periodic_knots  # noqa: PLC0415
 

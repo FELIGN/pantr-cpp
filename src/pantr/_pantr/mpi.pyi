@@ -21,6 +21,9 @@ def broadcast_partition(
 def block_bounds(n_total: int, n_parts: int, rank: int) -> tuple[int, int]:
     """This rank's half-open block of a contiguous range split evenly."""
 
+def comm_rank_size(comm: object) -> tuple[int, int]:
+    """This rank and the communicator's size: a capsule's cached values, or a duck-typed communicator's attributes."""
+
 def collocate_f64_f64(
     comm: object, system: pantr._pantr.bspline.TensorCollocationF64, local: object, tol: float
 ) -> NDArray[numpy.float64]:
