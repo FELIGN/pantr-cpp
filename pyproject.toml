@@ -185,6 +185,12 @@ before-build = "test \"$(gcc -dumpversion | cut -d. -f1)\" -ge 14"
 # where the binary cannot load. 14.0 is the lowest target whose tag says what the binary needs.
 environment = { MACOSX_DEPLOYMENT_TARGET = "14.0" }
 
+[tool.cibuildwheel.windows]
+# delvewheel takes each DLL from the first directory on PATH holding it, which on the runner put a
+# JDK's msvcp140.dll in the wheel. The repair puts the compiling toolset's runtime directory first,
+# then fails when a bundled msvcp140*.dll is older than the toolset's (tools/msvc_runtime.py).
+repair-wheel-command = "python {project}/tools/msvc_runtime.py repair -w {dest_dir} {wheel}"
+
 [tool.importlinter]
 root_package = "pantr"
 
