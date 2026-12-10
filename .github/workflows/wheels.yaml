@@ -61,6 +61,16 @@ jobs:
           CXX: ${{ matrix.cxx || 'g++-14' }}
           PANTR_EIGEN_SOURCE_DIR: ${{ github.workspace }}/build/ci-deps/eigen
           CIBW_ENVIRONMENT_LINUX: PANTR_EIGEN_SOURCE_DIR=/project/build/ci-deps/eigen
+      # The repair command checks the bundled C++ runtime already (tools/msvc_runtime.py); this
+      # step checks the wheel that is uploaded, so a CIBW_REPAIR_WHEEL_COMMAND in the environment,
+      # which replaces pyproject's repair command, cannot drop the check. pefile as delvewheel
+      # requires it.
+      - name: The wheel's msvcp140*.dll is no older than the toolset's
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install "pefile>=2024.8.26"
+          python tools/msvc_runtime.py check wheelhouse
       - name: The wheel carries no BeRF-FR file
         shell: bash
         run: |
@@ -94,6 +104,8 @@ jobs:
   pantr-sdist:
     name: "pantr sdist"
     runs-on: ubuntu-24.04
+    # Heuristic: a full source build of the extension, every ISA rung, on a small hosted runner,
+    # with room to spare; the wheel jobs, which also run the suite, get twice as long.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
