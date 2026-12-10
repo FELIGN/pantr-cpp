@@ -113,7 +113,8 @@ def create_distributed_space(  # noqa: PLR0913 -- public factory mirrors the par
     _check_global_space(global_space)
     communicator = as_communicator(comm)
     # From the communicator table, which read it under its MPI lock (no MPI call of its own here).
-    n_parts = _cpp.comm_rank_size(communicator)[1]
+    rank_size: tuple[int, int] = _cpp.comm_rank_size(communicator)
+    _, n_parts = rank_size
 
     def compute() -> Any:  # noqa: ANN401 -- the compiled Partition
         if method == "grid":

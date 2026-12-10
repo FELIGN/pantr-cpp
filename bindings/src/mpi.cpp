@@ -313,7 +313,11 @@ void register_mpi(nb::module_& m) {
       "comm_rank_size",
       [](nb::handle comm) {
         const AnyCommunicator c = to_communicator(comm);
-        return std::make_pair(c.rank(), c.size());
+        // Two statements: a duck-typed communicator's attributes are read in a fixed order,
+        // which the arguments of one call would leave to the compiler.
+        const int size = c.size();
+        const int rank = c.rank();
+        return std::make_pair(rank, size);
       },
       nb::arg("comm"),
       "This rank and the communicator's size: a capsule's cached values, or a duck-typed "

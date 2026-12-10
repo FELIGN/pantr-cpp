@@ -7,8 +7,9 @@ every rank), it builds *this rank's* windowed :class:`~pantr.bspline.LocalSpace`
 and no DOF exchange -- consistent with pantr's redundant per-rank storage model
 (cross-rank coupling is the consumer's job, e.g. via a PETSc ``PtAP``).
 
-``mpi4py`` is not imported by this module: the communicator is treated as an opaque object
-and only its ``rank`` and ``size`` attributes are read.
+``mpi4py`` is not imported by this module. The rank and size of an ``mpi4py`` communicator
+come from the table pantr-mpi makes for it, which reads them under its MPI lock; of a
+duck-typed communicator, from its ``rank`` and ``size`` attributes.
 """
 
 from __future__ import annotations
@@ -85,10 +86,14 @@ class DistributedSpace:
                 space, identical on every rank.
             partition (Partition): Owner of every cell of the space's grid, identical on
                 every rank. Its ``n_parts`` must equal ``comm.size``.
-            comm (Any): An MPI communicator (e.g. ``mpi4py.MPI.COMM_WORLD``). Only its
-                ``rank`` and ``size`` attributes are read.
+            comm (Any): An MPI communicator (e.g. ``mpi4py.MPI.COMM_WORLD``), or a
+                duck-typed one, of which only the ``rank`` and ``size`` attributes are read.
 
         Raises:
+            ImportError: If ``comm`` is an ``mpi4py`` communicator and pantr-mpi is not
+                installed, or does not match the MPI library ``mpi4py`` loaded.
+            RuntimeError: If ``comm`` is an ``mpi4py`` communicator and MPI was initialized
+                below ``MPI_THREAD_FUNNELED``, or is finalized.
             ValueError: If ``global_space`` is a periodic
                 :class:`~pantr.bspline.BsplineSpace`; if ``comm.size != partition.n_parts``;
                 if ``partition`` does not match the global space's cell count; or if
