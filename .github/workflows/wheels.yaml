@@ -163,13 +163,13 @@ jobs:
           - os: ubuntu-24.04
             label: linux-x86_64
             archs: x86_64
-            family: mpich
+            family: openmpi
             runtime: mpich
             mpi-tests: --mpiexec 2
           - os: ubuntu-24.04-arm
             label: linux-aarch64
             archs: aarch64
-            family: mpich
+            family: openmpi
             runtime: mpich
             mpi-tests: --mpiexec 2
           - os: macos-15
@@ -196,17 +196,17 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
           CIBW_CONFIG_SETTINGS: cmake.define.PANTR_MPI_FAMILY=${{ matrix.family }}
-          CIBW_BEFORE_ALL_LINUX: dnf install -y mpich-devel
+          CIBW_BEFORE_ALL_LINUX: dnf install -y openmpi-devel
           # The pantr wheel of this run satisfies pantr-mpi's pantr==<version> build requirement
           # (before that version is on PyPI), and MPICH's compiler wrappers are on PATH for FindMPI.
           CIBW_ENVIRONMENT_LINUX: >-
-            PATH=/usr/lib64/mpich/bin:$PATH
+            PATH=/usr/lib64/openmpi/bin:$PATH
             PIP_FIND_LINKS=/project/wheelhouse-pantr
           CIBW_ENVIRONMENT_MACOS: >-
             MACOSX_DEPLOYMENT_TARGET=14.0
             PIP_FIND_LINKS=${{ github.workspace }}/wheelhouse-pantr
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
-            auditwheel repair --exclude libmpi.so.12 -w {dest_dir} {wheel}
+            auditwheel repair --exclude libmpi.so.40 -w {dest_dir} {wheel}
           CIBW_REPAIR_WHEEL_COMMAND_MACOS: >-
             delocate-wheel --require-archs {delocate_archs} --exclude libmpi -w {dest_dir} -v {wheel}
           # On Linux the real-MPI tests then run under the mpiexec of the MPICH wheel installed here,
