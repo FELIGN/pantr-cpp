@@ -1051,6 +1051,8 @@ class BsplineSpace1D:
                 each within the tolerance of the next group into one knot, so a
                 knot within the tolerance of two neighbours that are not within it
                 of each other would move one of them by more than the tolerance.
+            ValueError: If the space, built with ``snap_knots=False``, already holds
+                such a run of knots: every insertion into it is refused.
         """
         arr = np.asarray(new_knots, dtype=self.dtype)
         if arr.size == 0:
