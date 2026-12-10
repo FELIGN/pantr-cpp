@@ -506,13 +506,12 @@ class PeriodicChange {
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `m_bdy` is outside
-///         `[1, degree]`; the control points do not match the knots;
-///         the end control points differ by more than the seam budget (clamped knots); a knot
-///         class is wider than `tol` (a chain, each knot within `tol` of the next, which no
+///         `[1, degree]`; the control points do not match the knots; the end control points
+///         differ by more than the seam budget (clamped knots); a knot class holding a domain
+///         knot is wider than `tol` (a chain, each knot within `tol` of the next, which no
 ///         periodic knot vector holds as one knot without moving a knot by more than `tol`); the
-///         factor `R` is singular
-///         (`numpy.linalg.LinAlgError` is a `ValueError`); or the residual exceeds the closure
-///         budget, in main's words.
+///         factor `R` is singular (`numpy.linalg.LinAlgError` is a `ValueError`); or the residual
+///         exceeds the closure budget, in main's words.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> to_periodic_1d(std::span<const T> open_knots, int degree,
                                              mdview<const T, 2> ctrl, long long m_bdy, double tol,
@@ -563,9 +562,10 @@ template <StorageFloat T>
   }
 
   // One classification gives the interior breakpoints (each class's first knot) and their
-  // multiplicities. A class of the domain whose ends are more than `tol` apart (a chain, each knot
-  // within `tol` of the next) has no breakpoint the periodic vector could repeat without moving a
-  // knot by more than `tol`, so it is refused; the knots outside the domain are not carried over.
+  // multiplicities. A class holding a domain knot whose ends are more than `tol` apart (a chain,
+  // each knot within `tol` of the next) has no breakpoint the periodic vector could repeat without
+  // moving a knot by more than `tol`, so it is refused; the knots outside the domain are not
+  // carried over.
   const KnotClassification<T> classes = classify_knots<T>(open_knots, p, tol);
   std::size_t class_start = 0;
   for (std::size_t c = 0; c <= classes.hi_class; ++c) {
@@ -580,8 +580,9 @@ template <StorageFloat T>
     }
     class_start += mult;
   }
-  // `hi_class == lo_class` only for a domain of zero width, which a space refuses and only a direct
-  // call can pass; it then has no interior breakpoint, as main had it.
+  // `hi_class == lo_class` only for a domain inside one class (no wider than `tol`, a wider class
+  // being refused above), which a space refuses and only a direct call can pass; it then has no
+  // interior breakpoint, as main had it.
   const std::size_t n_interior =
       classes.hi_class > classes.lo_class ? classes.hi_class - classes.lo_class - 1 : 0;
   const std::span<const T> interior_bp =

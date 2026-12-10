@@ -122,6 +122,15 @@ template <StorageFloat T>
 
   // A class wider than `tol` would be snapped onto its first knot by the refined space, moving its
   // last knot by more than `tol` while the control points were computed for the unsnapped knots.
+  // One the vector already holds (only a space built without snapping holds one) is named as such;
+  // otherwise the new knots made it, and those among it are named.
+  const std::string why =
+      ": each is within the tolerance " + py_repr(tol) + " of the next, but not of each other.";
+  if (const std::optional<detail::KnotRun> held = detail::first_class_wider_than<T>(knots, tol);
+      held.has_value()) {
+    throw value_error("The knot vector holds the knots from " + py_repr_of<T>(knots[held->first]) +
+                      " to " + py_repr_of<T>(knots[held->last]) + " as one knot" + why);
+  }
   if (const std::optional<detail::KnotRun> wide = detail::first_class_wider_than<T>(merged, tol);
       wide.has_value()) {
     const T lo = merged[wide->first];
@@ -133,14 +142,8 @@ template <StorageFloat T>
         joining += py_repr_of<T>(v);
       }
     }
-    const std::string range = py_repr_of<T>(lo) + " to " + py_repr_of<T>(hi);
-    const std::string why =
-        ": each is within the tolerance " + py_repr(tol) + " of the next, but not of each other.";
-    if (joining.empty()) {
-      throw value_error("The knot vector holds the knots from " + range + " as one knot" + why);
-    }
-    throw value_error("Inserting [" + joining + "] would join the knots from " + range +
-                      " into one knot" + why);
+    throw value_error("Inserting [" + joining + "] would join the knots from " + py_repr_of<T>(lo) +
+                      " to " + py_repr_of<T>(hi) + " into one knot" + why);
   }
   return merged;
 }
