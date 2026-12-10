@@ -213,7 +213,9 @@ def run_mpi_tests(root: Path, ranks: int) -> int:
         "-rfEs",
         str(root / "tests" / "mpi"),
     ]
-    env = dict(os.environ, PANTR_RUN_MPI="1", PANTR_TEST_INSTALLED="1")
+    # Unbuffered, so the ranks' progress reaches the job's log as it happens: a hung rank otherwise
+    # leaves the log empty until the job's timeout.
+    env = dict(os.environ, PANTR_RUN_MPI="1", PANTR_TEST_INSTALLED="1", PYTHONUNBUFFERED="1")
     print(f"== {' '.join(command)}", flush=True)
     skipped = 0
     with subprocess.Popen(

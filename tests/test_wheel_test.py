@@ -334,6 +334,7 @@ def test_logs(request):
     row = [
         os.environ.get("PANTR_RUN_MPI"),
         os.environ.get("PANTR_TEST_INSTALLED"),
+        os.environ.get("PYTHONUNBUFFERED"),
         pathlib.Path.cwd().resolve() == root,
         str(root / "src") in sys.path,
     ]
@@ -376,7 +377,7 @@ def test_run_mpi_tests_runs_every_rank_as_the_wheel_job_needs(
     _plant_mpi(root, monkeypatch)
     assert wheel_test.run_mpi_tests(root, 2) == 0
     rows = {path.name: path.read_text().split() for path in (root / "ran").iterdir()}
-    assert rows == {"0": ["1", "1", "True", "False"], "1": ["1", "1", "True", "False"]}
+    assert rows == {"0": ["1", "1", "1", "True", "False"], "1": ["1", "1", "1", "True", "False"]}
 
 
 def test_a_skip_on_one_rank_fails_the_run(
