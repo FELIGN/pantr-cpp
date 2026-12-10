@@ -14,13 +14,17 @@ built and tested:
 
 - pantr: one cp312-abi3 wheel per platform (Linux x86_64 and aarch64, macOS
   arm64, Windows amd64), each built by cibuildwheel and tested against the suite
-  under its rungs, and the sdist;
+  under its rungs (the Windows wheel bundles the C++ runtime of the MSVC toolset
+  that built it, and fails the build if it bundles an older one,
+  `tools/msvc_runtime.py`), and the sdist, which CI builds into a wheel and
+  checks the contents of;
 - pantr-mpi: one wheel per platform (Linux x86_64 and aarch64 against MPICH,
   whose `libmpi.so.12` is the MPICH ABI; macOS arm64 against Open MPI; no
   Windows wheel), with `PANTR_MPI_FAMILY` set explicitly and no MPI library
   bundled (the module links the MPI C API alone, so not even MPICH's `libmpicxx`
   is vendored; `tools/wheel_test.py --mpi-wheel` fails the build on a vendored
-  library or a missing licence file), and the sdist, which CI also builds into a wheel against the pantr
+  library or a missing licence file; the Linux wheels then pass `tests/mpi/`
+  under `mpiexec -n 2` with no test skipped), and the sdist, which CI also builds into a wheel against the pantr
   wheel (the route of a user with no matching wheel). pantr-mpi requires
   `mpi4py>=4` (its stable-ABI C API).
 
