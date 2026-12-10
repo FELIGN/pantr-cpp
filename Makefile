@@ -73,42 +73,64 @@ stubs-check: stubs
 # FETCHCONTENT_SOURCE_DIR_* of another checkout's fetched dependencies in a worktree (CLAUDE.md).
 CPP_CMAKE_ARGS ?=
 
+# Configure preset $(1) with PANTR_WARNINGS_AS_ERRORS=ON and the extra arguments $(2), then check
+# the cache holds it. The preset sets it and the configure passes it again, but when the compiler
+# differs from the cached one (even a symlink to the same binary) CMake deletes the cache and
+# re-runs without the command-line definitions or the preset's variables, which can leave it OFF
+# (#24). The compiler then matches the cache, so one more configure applies both; the gate fails
+# only if the flag is still OFF after it.
+werror-cached = grep -q '^PANTR_WARNINGS_AS_ERRORS:BOOL=ON$$' build/$(1)/CMakeCache.txt
+define configure-werror
+cmake --preset $(1) $(2) -DPANTR_WARNINGS_AS_ERRORS=ON $(CPP_CMAKE_ARGS)
+@$(call werror-cached,$(1)) || { \
+  echo "$@: the configure reset build/$(1)/CMakeCache.txt and left PANTR_WARNINGS_AS_ERRORS OFF;"; \
+  echo "configuring once more with it."; \
+  cmake --preset $(1) $(2) -DPANTR_WARNINGS_AS_ERRORS=ON $(CPP_CMAKE_ARGS); }
+@$(call werror-cached,$(1)) || { \
+  echo "$@: build/$(1)/CMakeCache.txt still does not hold PANTR_WARNINGS_AS_ERRORS=ON:"; \
+  grep '^PANTR_WARNINGS_AS_ERRORS:' build/$(1)/CMakeCache.txt; \
+  exit 1; }
+endef
+
 # The C++ suite under the release preset (the sanitizer presets: CLAUDE.md).
 cpp:
-	cmake --preset gcc-release $(CPP_CMAKE_ARGS)
+	$(call configure-werror,gcc-release,)
 	cmake --build --preset gcc-release
 	ctest --preset gcc-release
 
 # The C++ suite compiled with Clang under warnings as errors, as CI's baseline-ISA clang leg builds
 # it, so a warning only Clang emits (-Wdouble-promotion, say) fails here rather than in CI. CI's
 # x86-64-v3 and scalar clang legs, which compile the other SIMD paths, are not reproduced. Compiling
-# is what catches the warnings, so the tests are not run. The preset sets PANTR_WARNINGS_AS_ERRORS
-# and the configure passes it again, but when the compiler named differs from the cached one (even
-# a symlink to the same binary) CMake deletes the cache and re-runs without the command-line
-# definitions, leaving it OFF (#24): the cache check after the configure stops the gate then, and
-# a second run configures with it ON. CLANG_CXX names the compiler (CI uses
-# clang 18); its version is printed, not enforced. A machine without it stops with a message.
+# is what catches the warnings, so the tests are not run. CLANG_CXX names the compiler, and one
+# whose major version is not CI's is refused, since another major emits other warnings. CI's major
+# is read from the case label that picks the compiler of the clang leg of ci.yaml's cpp job.
 CLANG_CXX ?= clang++
+# In a variable of its own: the `)` of the case label would close a $(shell ...) written inline.
+CLANG_LEG_SED := s/^ *clang-\([0-9][0-9]*\)) preset=clang-release;.*/\1/p
+CLANG_MAJOR := $(shell sed -n '$(CLANG_LEG_SED)' .github/workflows/ci.yaml)
 cpp-clang:
+	@[ "$(words $(CLANG_MAJOR))" = 1 ] || { \
+	  echo "cpp-clang: expected one 'clang-<major>) preset=clang-release' line in"; \
+	  echo ".github/workflows/ci.yaml to read CI's Clang major from; found [$(CLANG_MAJOR)]."; \
+	  exit 1; }
 	@command -v $(CLANG_CXX) >/dev/null 2>&1 || { \
 	  echo "cpp-clang: no $(CLANG_CXX) on PATH. The gate compiles the C++ tests with Clang, as CI does."; \
-	  echo "Install Clang 18 (conda install -c conda-forge clangxx=18, or the system packages), or"; \
-	  echo "name the compiler: make pre-pull-request CLANG_CXX=clang++-18."; \
+	  echo "Install Clang $(CLANG_MAJOR) (conda install -c conda-forge clangxx=$(CLANG_MAJOR), or the"; \
+	  echo "system packages), or name the compiler: make pre-pull-request CLANG_CXX=clang++-$(CLANG_MAJOR)."; \
 	  exit 1; }
-	$(CLANG_CXX) --version | head -n 1
-	cmake --preset clang-release -DCMAKE_CXX_COMPILER=$(CLANG_CXX) -DPANTR_WARNINGS_AS_ERRORS=ON \
-	  $(CPP_CMAKE_ARGS)
-	@grep -q '^PANTR_WARNINGS_AS_ERRORS:BOOL=ON$$' build/clang-release/CMakeCache.txt || { \
-	  echo "cpp-clang: build/clang-release/CMakeCache.txt does not hold PANTR_WARNINGS_AS_ERRORS=ON:"; \
-	  grep '^PANTR_WARNINGS_AS_ERRORS:' build/clang-release/CMakeCache.txt; \
-	  echo "A change of compiler resets the cache without the -D options; run the target again."; \
+	@$(CLANG_CXX) --version | head -n 1
+	@major="$$($(CLANG_CXX) --version | sed -n 's/.*clang version \([0-9][0-9]*\).*/\1/p' | head -n 1)"; \
+	[ "$$major" = "$(CLANG_MAJOR)" ] || { \
+	  echo "cpp-clang: $(CLANG_CXX) is $${major:+Clang }$${major:-not a Clang this gate can read}, but CI builds with Clang $(CLANG_MAJOR)."; \
+	  echo "Name a Clang $(CLANG_MAJOR): make pre-pull-request CLANG_CXX=clang++-$(CLANG_MAJOR)."; \
 	  exit 1; }
+	$(call configure-werror,clang-release,-DCMAKE_CXX_COMPILER=$(CLANG_CXX))
 	cmake --build --preset clang-release
 
-# The formatting check of CI's lint job: the same files (the "clang-format check" step of
-# .github/workflows/ci.yaml; keep the patterns in step) and the clang-format the dev extra pins
-# (pyproject.toml), since its output differs between versions. Another version refuses rather than
-# checks. CLANG_FORMAT names the binary, e.g. one installed into a virtual environment.
+# The formatting check, which CI's lint job runs too: these patterns are the one list of the C++
+# files checked, and the clang-format the dev extra pins (pyproject.toml) is the one checked with,
+# since its output differs between versions. Another version refuses rather than checks.
+# CLANG_FORMAT names the binary, e.g. one installed into a virtual environment.
 CLANG_FORMAT ?= clang-format
 CLANG_FORMAT_PATTERNS = 'include/*.h' 'include/*.hpp' 'cpp/*.h' 'cpp/*.hpp' 'cpp/*.cpp' \
   'bindings/*.h' 'bindings/*.hpp' 'bindings/*.cpp' 'providers/*.h' 'providers/*.hpp' \
@@ -133,7 +155,7 @@ clang-format-check:
 # `max` break code GCC and Clang accept; this finds them before the push
 # (tools/check_msvc_macros.py, over the files of CLANG_FORMAT_PATTERNS).
 msvc-macro-check:
-	python tools/check_msvc_macros.py
+	python tools/check_msvc_macros.py $(CLANG_FORMAT_PATTERNS)
 
 # Run the test suite. PYTEST_WORKERS defaults to 8, not auto:
 # pytest-xdist sizes `auto` from os.cpu_count(), which ignores the process affinity mask,

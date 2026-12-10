@@ -60,14 +60,11 @@ jobs:
         run: ruff format --check .
       - name: No numba or threadpoolctl; scipy only in its boundary modules
         run: python tools/check_dependencies.py
+      # The Makefile holds the file list and refuses a clang-format other than the pinned one.
       - name: clang-format check
-        run: |
-          git ls-files -- 'include/*.h' 'include/*.hpp' 'cpp/*.h' 'cpp/*.hpp' 'cpp/*.cpp' \
-            'bindings/*.h' 'bindings/*.hpp' 'bindings/*.cpp' 'providers/*.h' 'providers/*.hpp' \
-            'providers/*.cpp' \
-            | xargs clang-format --dry-run --Werror
+        run: make clang-format-check
       - name: No C++ name the Windows SDK headers define as a macro
-        run: python tools/check_msvc_macros.py
+        run: make msvc-macro-check
       - name: The C ABI header compiles as C
         run: gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c include/pantr/mpi/comm_capsule.h
 
