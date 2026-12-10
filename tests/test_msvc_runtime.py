@@ -134,7 +134,8 @@ def test_an_unmangled_upper_case_name_is_still_the_runtime(
         {"pantr.libs/MSVCP140.dll": "14.16.27033.0"},
         {"msvcp140.dll": "14.44.35211.0"},
     )
-    assert len(msvc_runtime.check(wheel, crt)) == 1
+    (problem,) = msvc_runtime.check(wheel, crt)
+    assert "bundled 14.16.27033.0 is older than the toolset's 14.44.35211.0" in problem
 
 
 def test_a_wheel_bundling_no_runtime_fails(
@@ -183,6 +184,7 @@ def _plant_visual_studio(root: pathlib.Path, crt_dirs: list[str]) -> pathlib.Pat
     """
     build = root / "VC" / "Auxiliary" / "Build"
     build.mkdir(parents=True)
+    (build / "Microsoft.VCToolsVersion.default.txt").write_text("14.44.35207\n")
     (build / "Microsoft.VCRedistVersion.default.txt").write_text("14.44.35112\n")
     x64 = root / "VC" / "Redist" / "MSVC" / "14.44.35112" / "x64"
     for name in crt_dirs:
@@ -215,13 +217,14 @@ def _stub_vswhere(
 
 
 def test_the_toolset_runtime_is_the_default_redistributable_of_the_latest_install(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The install vswhere names, and its default redistributable version, give the directory."""
     install = tmp_path / "VS"
     x64 = _plant_visual_studio(install, ["Microsoft.VC143.CRT", "Microsoft.VC143.OpenMP"])
     calls = _stub_vswhere(monkeypatch, tmp_path, f"{install}\r\n")
     assert msvc_runtime.toolset_crt_dir("x64") == x64 / "Microsoft.VC143.CRT"
+    assert "build tools 14.44.35207, redistributable 14.44.35112" in capsys.readouterr().out
     (command,) = calls
     assert pathlib.Path(command[0]).parts[-3:] == (
         "Microsoft Visual Studio",

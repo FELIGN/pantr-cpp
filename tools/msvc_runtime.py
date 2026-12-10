@@ -16,9 +16,12 @@ module (#19). The bundled copy is the one the module loads (delvewheel renames i
     binaries built by different supported versions of the build tools, the Redistributable version
     must be at least as new as the latest build tools used by any app component."
 
-The threshold taken here is the inference that the Redistributable Microsoft ships with the
-compiling build tools meets that rule, so the bundled runtime must be no older than that copy. Its
-file version is the Redistributable's, not the build tools' own.
+The rule's condition holds for every pantr wheel: its modules, compiled by the runner's toolset,
+are loaded by a CPython whose binaries another toolset built, and share one runtime with them. The
+threshold taken here is a proxy for "the latest build tools used by any app component": the
+Redistributable Microsoft ships with the compiling build tools, so the bundled runtime must be no
+older than that copy. The proxy assumes those tools are the latest any component used, and its file
+version is the Redistributable's, not the build tools' own; the tool prints both versions.
 
 ``repair`` runs ``delvewheel repair`` with that toolset's redistributable directory passed as
 ``--add-path``, which delvewheel puts ahead of ``PATH``, then ``check``. ``check`` reads the file
@@ -28,8 +31,9 @@ one is older, has no toolset copy to compare with, or when the wheel bundles non
 the C++ runtime dynamically, so a wheel without it was repaired some other way.
 
 The toolset is the latest Visual Studio installation with the x64 C++ tools, found with ``vswhere``,
-whose default redistributable version is named in its
-``VC/Auxiliary/Build/Microsoft.VCRedistVersion.default.txt``. Windows only.
+whose default build tools and redistributable versions are named in its
+``VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt`` and
+``Microsoft.VCRedistVersion.default.txt``. Windows only.
 """
 
 from __future__ import annotations
@@ -94,8 +98,11 @@ def toolset_crt_dir(arch: str) -> Path:
     if not found:
         raise RuntimeError(f"vswhere found no Visual Studio installation with {VC_TOOLS}")
     vc = Path(found) / "VC"
-    version = (vc / "Auxiliary" / "Build" / "Microsoft.VCRedistVersion.default.txt").read_text()
-    dirs = sorted((vc / "Redist" / "MSVC" / version.strip() / arch).glob("Microsoft.VC*.CRT"))
+    build = vc / "Auxiliary" / "Build"
+    tools = (build / "Microsoft.VCToolsVersion.default.txt").read_text().strip()
+    version = (build / "Microsoft.VCRedistVersion.default.txt").read_text().strip()
+    print(f"== toolset {found}: build tools {tools}, redistributable {version}", flush=True)
+    dirs = sorted((vc / "Redist" / "MSVC" / version / arch).glob("Microsoft.VC*.CRT"))
     if len(dirs) != 1:
         raise RuntimeError(f"expected one Microsoft.VC*.CRT directory, found {dirs} under {vc}")
     return dirs[0]
