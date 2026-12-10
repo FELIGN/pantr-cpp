@@ -67,7 +67,6 @@ jobs:
       # requires it.
       - name: The wheel's msvcp140*.dll is no older than the toolset's
         if: runner.os == 'Windows'
-        shell: bash
         run: |
           python -m pip install "pefile>=2024.8.26"
           python tools/msvc_runtime.py check wheelhouse

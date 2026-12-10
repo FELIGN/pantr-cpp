@@ -16,12 +16,13 @@ module (#19). The bundled copy is the one the module loads (delvewheel renames i
     binaries built by different supported versions of the build tools, the Redistributable version
     must be at least as new as the latest build tools used by any app component."
 
-The rule's condition holds for every pantr wheel: its modules, compiled by the runner's toolset,
-are loaded by a CPython whose binaries another toolset built, and share one runtime with them. The
-threshold taken here is a proxy for "the latest build tools used by any app component": the
-Redistributable Microsoft ships with the compiling build tools, so the bundled runtime must be no
-older than that copy. The proxy assumes those tools are the latest any component used, and its file
-version is the Redistributable's, not the build tools' own; the tool prints both versions.
+The rule binds pantr's wheel even with one toolset: its modules are all compiled by the runner's
+build tools and load the private ``msvcp140*.dll`` copies delvewheel bundles, so those copies must
+be at least as new as those tools. The ``vcruntime140*.dll`` the modules share with CPython (whose
+binaries another toolset built) is neither bundled (delvewheel leaves it to the interpreter) nor
+checked here. The threshold is a proxy for "the latest build tools": the Redistributable Microsoft
+ships with the compiling build tools, whose file version is the Redistributable's, not the build
+tools' own; the tool prints both versions.
 
 ``repair`` runs ``delvewheel repair`` with that toolset's redistributable directory passed as
 ``--add-path``, which delvewheel puts ahead of ``PATH``, then ``check``. ``check`` reads the file
@@ -65,6 +66,8 @@ VC_TOOLS: Final[str] = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
 def toolset_crt_dir(arch: str) -> Path:
     """Return the directory of the C++ runtime DLLs the latest Visual Studio toolset redistributes.
 
+    Prints the installation and its default build tools and redistributable versions.
+
     Args:
         arch (str): The redistributable's architecture directory, such as ``x64``.
 
@@ -73,6 +76,7 @@ def toolset_crt_dir(arch: str) -> Path:
 
     Raises:
         RuntimeError: When no installation, or not exactly one such directory, is found.
+        OSError: When the installation lacks either default version file.
     """
     vswhere = (
         Path(os.environ["PROGRAMFILES(X86)"])

@@ -305,6 +305,40 @@ def test_a_failed_delvewheel_is_the_status(
     assert msvc_runtime.main() == 3
 
 
+def test_check_passes_a_directory_of_conforming_wheels(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``check`` exits 0 and says so when every bundled runtime is as new as the toolset's."""
+    wheel, crt = _plant(
+        tmp_path,
+        monkeypatch,
+        {f"pantr.libs/msvcp140-{_HASH}.dll": "14.44.35211.0"},
+        {"msvcp140.dll": "14.44.35211.0"},
+    )
+    monkeypatch.setattr(msvc_runtime, "wheel_crt_dir", lambda _: crt)
+    monkeypatch.setattr(sys, "argv", ["msvc_runtime.py", "check", str(wheel.parent)])
+    assert msvc_runtime.main() == 0
+    out, err = capsys.readouterr()
+    assert "== msvc runtime: every bundled msvcp140*.dll is at least as new" in out
+    assert err == ""
+
+
+def test_check_fails_a_directory_holding_an_older_runtime(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``check`` exits 1 and names the problem on stderr when a bundled runtime is older."""
+    wheel, crt = _plant(
+        tmp_path,
+        monkeypatch,
+        {f"pantr.libs/msvcp140-{_HASH}.dll": "14.40.0.0"},
+        {"msvcp140.dll": "14.44.35211.0"},
+    )
+    monkeypatch.setattr(msvc_runtime, "wheel_crt_dir", lambda _: crt)
+    monkeypatch.setattr(sys, "argv", ["msvc_runtime.py", "check", str(wheel.parent)])
+    assert msvc_runtime.main() == 1
+    assert "msvc runtime: " in capsys.readouterr().err
+
+
 def test_check_of_an_empty_directory_fails(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
