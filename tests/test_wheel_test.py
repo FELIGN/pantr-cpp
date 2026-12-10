@@ -14,6 +14,7 @@ import ast
 import importlib.util
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 from types import ModuleType
@@ -311,6 +312,9 @@ import os
 import subprocess
 import sys
 
+if sys.argv[1:] == ["--version"]:
+    print("fake mpiexec 1.0")
+    sys.exit(0)
 ranks = int(sys.argv[2])
 codes = [
     subprocess.run(sys.argv[3:], env=dict(os.environ, FAKE_RANK=str(rank))).returncode
@@ -370,12 +374,18 @@ def _plant_mpi(root: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_run_mpi_tests_runs_every_rank_as_the_wheel_job_needs(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A real run over a planted ``tests/mpi``: each rank in installed mode, MPI tests enabled."""
+    """A real run over a planted ``tests/mpi``: each rank in installed mode, MPI tests enabled.
+
+    The log names the launcher and its version before the run.
+    """
     root = tmp_path.resolve()
     _plant_mpi(root, monkeypatch)
     assert wheel_test.run_mpi_tests(root, 2) == 0
+    out = capfd.readouterr().out
+    assert f"== MPI launcher: {shutil.which(sys.executable)}" in out
+    assert "fake mpiexec 1.0" in out
     rows = {path.name: path.read_text().split() for path in (root / "ran").iterdir()}
     assert rows == {"0": ["1", "1", "1", "True", "False"], "1": ["1", "1", "1", "True", "False"]}
 

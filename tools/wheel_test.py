@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -58,6 +59,12 @@ SKIP_LINE = "SKIPPED ["
 MPIEXEC = ("mpiexec",)
 # The fewest MPI processes ``--mpiexec`` takes: tests/mpi skips its multi-rank tests on one.
 MIN_RANKS = 2
+# pytest against the installed wheels rather than the checkout's ``src``: ``pytest.ini``'s
+# ``pythonpath`` emptied (with ``PANTR_TEST_INSTALLED=1``, see ``installed_env``), no cache written
+# into the checkout, and the failures, errors and skips listed with their reasons, since the job's
+# log is the only record of a run on its runner. An ``-r`` replaces pytest's default ``fE`` rather
+# than adding to it, so ``fE`` is spelled out beside the ``s``.
+INSTALLED_PYTEST = ("-m", "pytest", "-o", "pythonpath=", "-p", "no:cacheprovider", "-rfEs")
 
 
 def rungs_to_test() -> list[str]:
@@ -185,6 +192,25 @@ def mpi_content_problems(checkout: Path) -> list[str]:
     return problems
 
 
+def installed_env(**variables: str) -> dict[str, str]:
+    """Return the environment of a pytest run against the installed wheels.
+
+    Args:
+        **variables (str): Further variables to set.
+
+    Returns:
+        dict[str, str]: This process's environment with ``PANTR_TEST_INSTALLED=1`` and
+        ``variables``, which ``tests/conftest.py`` reads to refuse a ``pantr`` from the checkout.
+    """
+    return dict(os.environ, PANTR_TEST_INSTALLED="1", **variables)
+
+
+def log_launcher() -> None:
+    """Print which MPI launcher ``MPIEXEC`` resolves to on ``PATH``, and its version."""
+    print(f"== MPI launcher: {shutil.which(MPIEXEC[0])}", flush=True)
+    subprocess.run([*MPIEXEC, "--version"], check=False)
+
+
 def run_mpi_tests(root: Path, ranks: int) -> int:
     """Run ``<root>/tests/mpi`` under ``mpiexec -n ranks`` against the installed wheels.
 
@@ -199,25 +225,13 @@ def run_mpi_tests(root: Path, ranks: int) -> int:
         int: 0 when every rank passed and skipped nothing, else nonzero: the launcher's exit code
         when it failed, 1 when it passed with a skip.
     """
-    command = [
-        *MPIEXEC,
-        "-n",
-        str(ranks),
-        sys.executable,
-        "-m",
-        "pytest",
-        "-o",
-        "pythonpath=",
-        "-p",
-        "no:cacheprovider",
-        # Plain text whatever PY_COLORS or FORCE_COLOR say: colour hides the skip lines counted.
-        "--color=no",
-        "-rfEs",
-        str(root / "tests" / "mpi"),
-    ]
+    # Plain text whatever PY_COLORS or FORCE_COLOR say: colour hides the skip lines counted.
+    pytest = [sys.executable, *INSTALLED_PYTEST, "--color=no", str(root / "tests" / "mpi")]
+    command = [*MPIEXEC, "-n", str(ranks), *pytest]
     # Unbuffered, so the ranks' progress reaches the job's log as it happens: a hung rank otherwise
     # leaves the log empty until the job's timeout.
-    env = dict(os.environ, PANTR_RUN_MPI="1", PANTR_TEST_INSTALLED="1", PYTHONUNBUFFERED="1")
+    env = installed_env(PANTR_RUN_MPI="1", PYTHONUNBUFFERED="1")
+    log_launcher()
     print(f"== {' '.join(command)}", flush=True)
     skipped = 0
     with subprocess.Popen(
@@ -256,16 +270,13 @@ def run_suites(root: Path, rungs: list[str], workers: str, extra: list[str]) -> 
         int: 0 when every run passed, else the first nonzero pytest exit code.
     """
     status = 0
-    # The job's log is the only record of a run on its runner, so each run lists its failures and
-    # errors and its skips with their reasons. An ``-r`` replaces pytest's default ``fE`` rather
-    # than adding to it, so ``fE`` is spelled out beside the ``s``.
-    base = [sys.executable, "-m", "pytest", "-o", "pythonpath=", "-p", "no:cacheprovider", "-rfEs"]
+    base = [sys.executable, *INSTALLED_PYTEST]
     # ``--deselect`` drops every node id it prefixes: with the ``[`` it drops the cases of
     # ``SERIAL_TEST`` and not a test whose name extends it, which the serial run would not select.
     parallel = [*base, "-n", workers, str(root / "tests"), "--deselect", f"{SERIAL_TEST}[", *extra]
     serial = [*base, "-p", "no:xdist", str(root / SERIAL_TEST), *extra]
     for rung in rungs:
-        env = dict(os.environ, PANTR_ISA=rung, PANTR_TEST_INSTALLED="1")
+        env = installed_env(PANTR_ISA=rung)
         codes: list[int] = []
         for command in (parallel, serial):
             print(f"== PANTR_ISA={rung}: {' '.join(command)}", flush=True)
