@@ -250,8 +250,9 @@ def test_mpi_extra_pins_pantr_mpi_at_this_version() -> None:
 def test_dev_extra_carries_the_mpi_extra_but_pantr_mpi() -> None:
     """``dev`` lists every requirement of the ``mpi`` extra itself, all but pantr-mpi.
 
-    ``dev`` cannot name ``pantr[mpi]``: its pantr-mpi pin is on no index before a release is
-    published, so ``pip install ".[dev]"`` would not resolve. The copy must keep up with the extra.
+    ``dev`` cannot reach ``pantr[mpi]``, directly or through another ``pantr[...]`` extra it names:
+    its pantr-mpi pin is on no index before a release is published, so ``pip install ".[dev]"``
+    would not resolve. The copy must keep up with the extra.
     """
     root = Path(__file__).resolve().parents[1]
     if not (root / "pyproject.toml").exists():
@@ -260,14 +261,16 @@ def test_dev_extra_carries_the_mpi_extra_but_pantr_mpi() -> None:
         "optional-dependencies"
     ]
     dev = extras["dev"]
-    assert not [req for req in dev if req.startswith("pantr-mpi")]
-    self_extras = {
-        name.strip()
-        for req in dev
-        if (match := re.fullmatch(r"pantr\[([^\]]+)\]", req.replace(" ", "")))
-        for name in match.group(1).split(",")
-    }
-    assert "mpi" not in self_extras
+    reached: set[str] = set()
+    pending = ["dev"]
+    while pending:
+        for req in extras[pending.pop()]:
+            assert not req.startswith("pantr-mpi"), req
+            if match := re.fullmatch(r"pantr\[([^\]]+)\]", req.replace(" ", "")):
+                names = set(match.group(1).split(",")) - reached
+                reached |= names
+                pending.extend(names)
+    assert "mpi" not in reached
     wanted = [req for req in extras["mpi"] if not req.startswith("pantr-mpi")]
     assert wanted, extras["mpi"]
     assert [req for req in wanted if req not in dev] == []
