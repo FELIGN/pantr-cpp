@@ -117,11 +117,6 @@ Issues = "https://github.com/FELIGN/pantr/issues"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
-# The version's single source is `__version__` in the package __init__ (CMakeLists.txt checks
-# that include/pantr/version.hpp agrees).
-metadata.version.provider = "scikit_build_core.metadata.regex"
-metadata.version.input = "src/pantr/__init__.py"
-metadata.version.regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
 # One cp312-abi3 wheel per platform serves every CPython >= 3.12 (nanobind STABLE_ABI; the CMake
 # side asks for Python's SABIModule component when PANTR_STABLE_ABI is ON).
 wheel.py-api = "cp312"
@@ -136,6 +131,14 @@ install.components = ["python", "development"]
 install.strip = false
 build-dir = "build/skbuild/{wheel_tag}"
 sdist.exclude = [".claude", "benchmarks/results"]
+
+# The version's single source is `__version__` in the package __init__ (CMakeLists.txt checks
+# that include/pantr/version.hpp agrees).
+[[tool.dynamic-metadata]]
+provider = "scikit_build_core.metadata.regex"
+field = "version"
+input = "src/pantr/__init__.py"
+regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
 
 [tool.scikit-build.cmake]
 build-type = "Release"

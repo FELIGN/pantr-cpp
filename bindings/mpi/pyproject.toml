@@ -25,7 +25,11 @@ dependencies = ["mpi4py>=4.0,<5"]
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
-# One version for pantr and pantr-mpi: read from pantr's __init__ in this source tree.
+# One version for pantr and pantr-mpi: read from pantr's __init__ in this source tree. Kept in the
+# deprecated tool.scikit-build.metadata table (pantr's pyproject uses [[tool.dynamic-metadata]]),
+# since the override below must read another file when building from the sdist: scikit-build-core
+# 1.1.1 applies overrides to tool.scikit-build alone, reading [[tool.dynamic-metadata]] as written,
+# and refuses the two tables together. So every build of pantr-mpi prints the deprecation warning.
 metadata.version.provider = "scikit_build_core.metadata.regex"
 metadata.version.input = "../../src/pantr/__init__.py"
 metadata.version.regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
