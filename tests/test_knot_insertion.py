@@ -892,6 +892,97 @@ class TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours:
             chained.insert_knots(np.array([0.1]))
 
 
+class TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps:
+    """An inserted knot the refined space snaps leaves the spline unchanged (#152).
+
+    The refined space stores each knot class (consecutive steps within its tolerance) as its first
+    knot. Knot insertion must compute the control points for the knots the space stores, or the
+    returned spline moves by about ``tol * max|f'|``. The oracle is the input spline itself:
+    insertion does not change the curve, so the two are compared at sample points against
+    ``64 eps`` times the input's size. That factor is a heuristic margin over the rounding of the
+    Oslo sums and of evaluation, each of order ``(degree + 1) eps``; the defect is 112 eps (case
+    A) and 2.9e-2 of the spline's size (case B).
+    """
+
+    @staticmethod
+    def _max_change(before: Bspline, after: Bspline, n: int) -> float:
+        """The largest change of the spline over ``n`` sample points of its domain.
+
+        Args:
+            before (Bspline): The input spline.
+            after (Bspline): The refined spline.
+            n (int): The number of sample points.
+
+        Returns:
+            float: ``max |after(t) - before(t)|``.
+        """
+        lo, hi = before.space.spaces[0].domain
+        dtype = before.control_points.dtype
+        t = np.linspace(lo, hi, n, dtype=dtype)
+        return float(np.max(np.abs(after.evaluate(t) - before.evaluate(t))))
+
+    def test_a_periodic_run_just_wider_than_the_tolerance_is_kept(self) -> None:
+        """Case A: knots at steps just above the input tolerance, in a periodic float64 cubic.
+
+        The steps exceed the input space's tolerance, so the insertion accepts them as separate
+        knots; the refined periodic space's ghost knots differ, and with them the tolerance it
+        derives, by one ulp, which made it snap the run onto one knot.
+        """
+        pk = np.array(
+            [
+                -0.09999999999999999,
+                -0.09999999999999999,
+                0.0,
+                0.0,
+                0.09999999999999999,
+                0.09999999999999999,
+                0.19999999999999998,
+                0.19999999999999998,
+                0.3,
+                0.3,
+                0.39999999999999997,
+                0.39999999999999997,
+            ]
+        )
+        space_1d = BsplineSpace1D(pk, 3, periodic=True)
+        rng = np.random.default_rng(0)
+        bsp = Bspline(BsplineSpace([space_1d]), rng.standard_normal((space_1d.num_basis, 1)))
+        refined = bsp.insert_knots(np.array([0.1999999999999991, 0.20000000000000087]))
+
+        bound = 64.0 * np.finfo(np.float64).eps * float(np.max(np.abs(bsp.control_points)))
+        assert self._max_change(bsp, refined, 20001) <= bound
+
+    @pytest.mark.parametrize("offset", [-0.4, -0.25, 0.25, 0.4])
+    @pytest.mark.parametrize("periodic", [False, True])
+    def test_a_knot_within_the_tolerance_of_one_knot_is_that_knot(
+        self, offset: float, periodic: bool
+    ) -> None:
+        """Case B: a float32 knot inside one knot's tolerance, at ``|x| ~ 1000``, both forms.
+
+        The knot is ``offset`` tolerances from an interior knot and more than the tolerance from
+        every other (the knots are 1.45e-3 apart, the tolerance about 9.5e-4), so it is that knot:
+        the insertion repeats it, and the spline is unchanged.
+        """
+        bsp, _ = TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours._case()
+        target = bsp if periodic else bsp.to_open_bspline()
+        opened = bsp.to_open_bspline().space.spaces[0]
+        knot = opened.knots[4]
+        x = np.array([knot + np.float32(offset * opened.tolerance)], dtype=np.float32)
+        refined = target.insert_knots(x)
+
+        size = float(
+            np.max(
+                np.abs(
+                    target.evaluate(
+                        np.linspace(*target.space.spaces[0].domain, 2001, dtype=np.float32)
+                    )
+                )
+            )
+        )
+        bound = 64.0 * float(np.finfo(np.float32).eps) * size
+        assert self._max_change(target, refined, 2001) <= bound
+
+
 class TestPeriodicBsplineSubdivide:
     """Test that Bspline.subdivide preserves periodicity and geometry."""
 
