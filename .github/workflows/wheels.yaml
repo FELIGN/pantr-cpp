@@ -6,7 +6,7 @@ name: Wheels
 #
 # Artifacts:
 #   wheel-<label>            the pantr cp312-abi3 wheel of one platform, tested against the suite
-#   sdist-pantr              the pantr sdist
+#   sdist-pantr              the pantr sdist, built into a wheel whose contents are checked
 #   wheel-mpi-<label>        the pantr-mpi wheel of one platform (MPICH ABI on Linux, Open MPI on
 #                            macOS; no Windows wheel), built against that platform's pantr wheel
 #   sdist-pantr-mpi          the pantr-mpi sdist, built into a wheel against the pantr wheel
@@ -93,17 +93,39 @@ jobs:
   pantr-sdist:
     name: "pantr sdist"
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - uses: actions/cache@v5
+        with:
+          path: build/ci-deps/eigen
+          key: eigen-${{ hashFiles('cmake/PantrDependencies.cmake') }}
+      - name: Eigen from the cache, else from GitLab with retries
+        shell: bash
+        run: tools/ci_fetch_eigen.sh build/ci-deps/eigen
       - name: Build and check the sdist
         run: |
           python -m pip install build twine
           python -m build --sdist --outdir dist .
           python -m twine check --strict dist/*
+      # The route of a user with no matching wheel: a file the build needs that sdist.exclude or the
+      # sdist rules drop fails here rather than on their machine. GCC 14, as the manylinux build
+      # asserts ([tool.cibuildwheel.linux]).
+      - name: Build a wheel from the sdist, install it and check its contents
+        env:
+          CC: gcc-14
+          CXX: g++-14
+          PANTR_EIGEN_SOURCE_DIR: ${{ github.workspace }}/build/ci-deps/eigen
+        run: |
+          sudo apt-get install -y ninja-build
+          python -m pip wheel --no-deps -w built dist/pantr-*.tar.gz
+          python -m venv sdist-env
+          sdist-env/bin/pip install built/pantr-*.whl
+          sdist-env/bin/python -c "import pantr; from pantr._ext import ext; print(pantr.__file__, ext.isa)"
+          sdist-env/bin/python tools/wheel_test.py . --contents-only
       - uses: actions/upload-artifact@v7
         with:
           name: sdist-pantr

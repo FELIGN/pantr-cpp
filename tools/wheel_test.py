@@ -3,6 +3,7 @@
 Usage::
 
     python tools/wheel_test.py <checkout> [-n WORKERS] [-- extra pytest arguments]
+    python tools/wheel_test.py <checkout> --contents-only
     python tools/wheel_test.py <checkout> --mpi-wheel
 
 Run it with the interpreter whose environment has pantr installed (a wheel) and the test
@@ -19,7 +20,7 @@ Before the suite it checks what the wheel installed: exactly the extension modul
 machine's rung ladder (``_pantr``, ``_pantr_cpu`` and one module per tuned rung of the
 architecture, so a build that lost the multi-ISA ladder fails here), and in the distribution's
 ``.dist-info/licenses`` the ``LICENSE``, ``THIRD_PARTY_NOTICES.md`` and every file of the
-checkout's ``licenses/``.
+checkout's ``licenses/``. With ``--contents-only`` it stops after that check.
 
 With ``--mpi-wheel`` it checks the installed pantr-mpi wheel instead and runs no suite: the package
 holds only ``__init__.py``, ``_build_info.py`` and the one ``_pantr_mpi`` extension module, with no
@@ -229,6 +230,11 @@ def main() -> int:
     parser.add_argument("checkout", type=Path, help="the source checkout holding tests/")
     parser.add_argument("-n", "--workers", default="8", help="pytest-xdist workers (default 8)")
     parser.add_argument(
+        "--contents-only",
+        action="store_true",
+        help="check the installed pantr wheel's contents and run no suite",
+    )
+    parser.add_argument(
         "--mpi-wheel",
         action="store_true",
         help="check the installed pantr-mpi wheel's contents and run no suite",
@@ -249,6 +255,8 @@ def main() -> int:
     if problems:
         return 1
     print(f"== wheel contents: modules {sorted(installed_modules())}, licence files present")
+    if args.contents_only:
+        return 0
     return run_suites(root, rungs_to_test(), args.workers, args.pytest_args)
 
 

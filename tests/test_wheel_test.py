@@ -285,3 +285,22 @@ def test_both_runs_name_each_skipped_failed_and_errored_test(
     assert re.search(_skip_line(module, "planted serial skip"), out), out
     assert "FAILED tests/test_other.py::test_failed" in out
     assert "ERROR tests/test_other.py::test_errored" in out
+
+
+def test_contents_only_checks_the_contents_and_runs_no_suite(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--contents-only`` returns after a clean contents check, and fails on a problem."""
+
+    def no_suite(*args: Any) -> int:
+        raise AssertionError("the suite ran")
+
+    monkeypatch.setattr(wheel_test, "run_suites", no_suite)
+    monkeypatch.setattr(wheel_test, "installed_modules", lambda: {"_pantr"})
+    monkeypatch.setattr(sys, "argv", ["wheel_test.py", str(_ROOT), "--contents-only"])
+    monkeypatch.setattr(wheel_test, "content_problems", lambda root: [])
+    assert wheel_test.main() == 0
+    assert "== wheel contents: modules ['_pantr']" in capsys.readouterr().out
+    monkeypatch.setattr(wheel_test, "content_problems", lambda root: ["planted problem"])
+    assert wheel_test.main() == 1
+    assert "wheel contents: planted problem" in capsys.readouterr().err
