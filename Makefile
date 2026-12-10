@@ -75,18 +75,18 @@ CPP_CMAKE_ARGS ?=
 
 # Configure preset $(1) with PANTR_WARNINGS_AS_ERRORS=ON and the extra arguments $(2), then check
 # the cache holds it. The preset sets it and the configure passes it again, but when the compiler
-# named differs from the cached one (even a symlink to the same binary) CMake deletes the cache and
-# re-runs without the command-line definitions, which can leave it OFF (#24). The compiler then
-# matches the cache, so one more configure keeps the definitions; the gate fails only if the flag
-# is still OFF after it.
-WERROR_CACHED = grep -q '^PANTR_WARNINGS_AS_ERRORS:BOOL=ON$$' build/$(1)/CMakeCache.txt
+# differs from the cached one (even a symlink to the same binary) CMake deletes the cache and
+# re-runs without the command-line definitions or the preset's variables, which can leave it OFF
+# (#24). The compiler then matches the cache, so one more configure applies both; the gate fails
+# only if the flag is still OFF after it.
+werror-cached = grep -q '^PANTR_WARNINGS_AS_ERRORS:BOOL=ON$$' build/$(1)/CMakeCache.txt
 define configure-werror
 cmake --preset $(1) $(2) -DPANTR_WARNINGS_AS_ERRORS=ON $(CPP_CMAKE_ARGS)
-@$(WERROR_CACHED) || { \
+@$(call werror-cached,$(1)) || { \
   echo "$@: the configure reset build/$(1)/CMakeCache.txt and left PANTR_WARNINGS_AS_ERRORS OFF;"; \
   echo "configuring once more with it."; \
   cmake --preset $(1) $(2) -DPANTR_WARNINGS_AS_ERRORS=ON $(CPP_CMAKE_ARGS); }
-@$(WERROR_CACHED) || { \
+@$(call werror-cached,$(1)) || { \
   echo "$@: build/$(1)/CMakeCache.txt still does not hold PANTR_WARNINGS_AS_ERRORS=ON:"; \
   grep '^PANTR_WARNINGS_AS_ERRORS:' build/$(1)/CMakeCache.txt; \
   exit 1; }
@@ -103,15 +103,15 @@ cpp:
 # x86-64-v3 and scalar clang legs, which compile the other SIMD paths, are not reproduced. Compiling
 # is what catches the warnings, so the tests are not run. CLANG_CXX names the compiler, and one
 # whose major version is not CI's is refused, since another major emits other warnings. CI's major
-# is read from the clang leg of ci.yaml's cpp job, its one copy.
+# is read from the case label that picks the compiler of the clang leg of ci.yaml's cpp job.
 CLANG_CXX ?= clang++
 # In a variable of its own: the `)` of the case label would close a $(shell ...) written inline.
 CLANG_LEG_SED := s/^ *clang-\([0-9][0-9]*\)) preset=clang-release;.*/\1/p
 CLANG_MAJOR := $(shell sed -n '$(CLANG_LEG_SED)' .github/workflows/ci.yaml)
 cpp-clang:
-	@[ -n "$(CLANG_MAJOR)" ] || { \
-	  echo "cpp-clang: found no 'clang-<major>) preset=clang-release' line in"; \
-	  echo ".github/workflows/ci.yaml to read CI's Clang major from."; \
+	@[ "$(words $(CLANG_MAJOR))" = 1 ] || { \
+	  echo "cpp-clang: expected one 'clang-<major>) preset=clang-release' line in"; \
+	  echo ".github/workflows/ci.yaml to read CI's Clang major from; found [$(CLANG_MAJOR)]."; \
 	  exit 1; }
 	@command -v $(CLANG_CXX) >/dev/null 2>&1 || { \
 	  echo "cpp-clang: no $(CLANG_CXX) on PATH. The gate compiles the C++ tests with Clang, as CI does."; \
@@ -121,7 +121,7 @@ cpp-clang:
 	@$(CLANG_CXX) --version | head -n 1
 	@major="$$($(CLANG_CXX) --version | sed -n 's/.*clang version \([0-9][0-9]*\).*/\1/p' | head -n 1)"; \
 	[ "$$major" = "$(CLANG_MAJOR)" ] || { \
-	  echo "cpp-clang: $(CLANG_CXX) is Clang $${major:-(not Clang)}, but CI builds with Clang $(CLANG_MAJOR)."; \
+	  echo "cpp-clang: $(CLANG_CXX) is $${major:+Clang }$${major:-not a Clang this gate can read}, but CI builds with Clang $(CLANG_MAJOR)."; \
 	  echo "Name a Clang $(CLANG_MAJOR): make pre-pull-request CLANG_CXX=clang++-$(CLANG_MAJOR)."; \
 	  exit 1; }
 	$(call configure-werror,clang-release,-DCMAKE_CXX_COMPILER=$(CLANG_CXX))

@@ -103,10 +103,8 @@ The local suite passing is necessary but not sufficient. Known traps:
   pass `CLANG_FORMAT=<venv>/bin/clang-format`. `make cpp-clang` refuses a `CLANG_CXX` (default
   `clang++`) whose major version is not the one of CI's clang leg, read from `ci.yaml`, configures
   `clang-release` with `-DPANTR_WARNINGS_AS_ERRORS=ON` and builds without running the tests; `make
-  cpp` configures `gcc-release` the same way. Naming another compiler than the cached one (a
-  symlink to the same binary, such as `clang++-18`, included) makes CMake delete the cache and
-  re-run without the `-D` options: both targets then check the cache, configure once more, and
-  fail only if the flag is still off. In a
+  cpp` configures `gcc-release` the same way. Both then check the cache holds the flag, and
+  configure once more where a change of compiler reset it (the `Makefile` says why). In a
   worktree, `CPP_CMAKE_ARGS` passes the `FETCHCONTENT_SOURCE_DIR_*` of the paragraph on older
   commits above to both C++ presets.
 - **mypy runs on a Python matrix (3.12, 3.13, 3.14)** while the installed *numpy stub* version is

@@ -150,7 +150,8 @@ def main(pathspecs: Sequence[str]) -> int:
         int: 0 when nothing is found, 1 otherwise.
 
     Raises:
-        ValueError: If ``pathspecs`` is empty, which would check every tracked file.
+        ValueError: If ``pathspecs`` is empty, which would check every tracked file, or matches
+            no tracked file, which would check nothing (a typo, or quoting lost on the way).
     """
     if not pathspecs:
         raise ValueError("no pathspecs given: run it as `make msvc-macro-check`.")
@@ -161,6 +162,8 @@ def main(pathspecs: Sequence[str]) -> int:
         capture_output=True,
         text=True,
     ).stdout.split()
+    if not files:
+        raise ValueError(f"the pathspecs {list(pathspecs)} match no tracked file.")
     found = [v for f in files for v in violations(f, (ROOT / f).read_text(encoding="utf-8"))]
     for v in found:
         print(v)

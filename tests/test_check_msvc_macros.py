@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
-import subprocess
 import sys
 from types import ModuleType
 
@@ -94,20 +93,18 @@ def test_min_and_max_are_checked_only_in_public_headers() -> None:
     assert _found("cpp/tests/test_x.cpp", "auto v = std::max(a, b);\n") == []
 
 
-def test_the_tree_is_clean() -> None:
-    """Over the files the Makefile's ``CLANG_FORMAT_PATTERNS`` name, as the gate and CI run it."""
-    run = subprocess.run(
-        ["make", "-s", "msvc-macro-check"],
-        cwd=_TOOL.parents[1],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "No Windows SDK macro name used as code in" in run.stdout
+# Whether the tree itself is clean is `make msvc-macro-check`'s, run by `make pre-pull-request` and
+# CI's lint job over the Makefile's CLANG_FORMAT_PATTERNS: a test here would need `make`, which
+# the wheel legs' Windows runner lacks, or a copy of that list.
 
 
 def test_no_pathspecs_is_refused() -> None:
     """An empty pathspec list would check every tracked file."""
     with pytest.raises(ValueError, match="no pathspecs"):
         check.main([])
+
+
+def test_pathspecs_matching_nothing_are_refused() -> None:
+    """A pathspec that matches nothing, such as one whose quotes reached it, would check nothing."""
+    with pytest.raises(ValueError, match="match no tracked file"):
+        check.main(["'cpp/*.cpp'"])
