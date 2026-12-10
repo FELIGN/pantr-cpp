@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import subprocess
 import sys
 from types import ModuleType
 
@@ -94,4 +95,19 @@ def test_min_and_max_are_checked_only_in_public_headers() -> None:
 
 
 def test_the_tree_is_clean() -> None:
-    assert check.main() == 0
+    """Over the files the Makefile's ``CLANG_FORMAT_PATTERNS`` name, as the gate and CI run it."""
+    run = subprocess.run(
+        ["make", "-s", "msvc-macro-check"],
+        cwd=_TOOL.parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "No Windows SDK macro name used as code in" in run.stdout
+
+
+def test_no_pathspecs_is_refused() -> None:
+    """An empty pathspec list would check every tracked file."""
+    with pytest.raises(ValueError, match="no pathspecs"):
+        check.main([])

@@ -2,10 +2,11 @@
 
 Usage::
 
-    python tools/check_msvc_macros.py
+    make msvc-macro-check    # python tools/check_msvc_macros.py <pathspec>...
 
 Only CI compiles with MSVC, so these names otherwise fail a pull request after the push. Two
-checks, over the C and C++ files the clang-format check covers (:data:`PATTERNS`):
+checks, over the tracked files the pathspecs match: the Makefile passes CLANG_FORMAT_PATTERNS,
+the C and C++ files the clang-format check covers.
 
 - **near and far.** ``<windows.h>`` defines both as empty macros, so a variable of either name
   compiles with GCC and Clang and fails under MSVC. Checked in every file.
@@ -25,27 +26,12 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
 ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 """The source tree checked."""
-
-PATTERNS: Final[tuple[str, ...]] = (
-    "include/*.h",
-    "include/*.hpp",
-    "cpp/*.h",
-    "cpp/*.hpp",
-    "cpp/*.cpp",
-    "bindings/*.h",
-    "bindings/*.hpp",
-    "bindings/*.cpp",
-    "providers/*.h",
-    "providers/*.hpp",
-    "providers/*.cpp",
-)
-"""Git pathspecs of the files checked: those of CI's clang-format check (``ci.yaml``)."""
 
 PUBLIC_HEADERS: Final[str] = "include/"
 """Prefix of the files a consumer includes, where the ``min``/``max`` check applies."""
@@ -154,14 +140,22 @@ def violations(path: str, text: str) -> Iterator[str]:
             yield f"{path}:{line}: `{match.group(1)}` {message}"
 
 
-def main() -> int:
-    """Run the checks over the tracked files.
+def main(pathspecs: Sequence[str]) -> int:
+    """Run the checks over the tracked files the pathspecs match.
+
+    Args:
+        pathspecs (Sequence[str]): Git pathspecs of the files to check.
 
     Returns:
         int: 0 when nothing is found, 1 otherwise.
+
+    Raises:
+        ValueError: If ``pathspecs`` is empty, which would check every tracked file.
     """
+    if not pathspecs:
+        raise ValueError("no pathspecs given: run it as `make msvc-macro-check`.")
     files = subprocess.run(
-        ["git", "ls-files", "--", *PATTERNS],
+        ["git", "ls-files", "--", *pathspecs],
         cwd=ROOT,
         check=True,
         capture_output=True,
@@ -178,4 +172,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
