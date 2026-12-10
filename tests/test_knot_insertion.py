@@ -999,6 +999,34 @@ class TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps:
         )
         assert np.count_nonzero(refined_space.knots == knot) == 2
 
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("ulps", [1, 8])
+    def test_knots_stored_apart_without_snapping_are_kept(
+        self, dtype: type[np.floating], ulps: int
+    ) -> None:
+        """An insertion into a space built unsnapped keeps the knots it holds within the tolerance.
+
+        The space holds ``0.5`` and ``0.5 + ulps`` ulp as two knots (``snap_knots=False``), and a
+        knot is inserted far from both. Snapping only the inserted knots leaves the existing ones
+        as they are, so the refined knot vector contains the input's and the control points are
+        those of an exact insertion: the oracle is the input spline. Writing a class's existing
+        knots over with one value breaks that containment, and the control points come out of the
+        recurrence for a vector that does not refine the input's.
+        """
+        u = float(np.spacing(dtype(0.5)))
+        knots = np.array([0, 0, 0, 0.5, 0.5 + ulps * u, 1, 1, 1], dtype=dtype)
+        space = BsplineSpace1D(knots, 2, snap_knots=False)
+        assert space.knots[3] != space.knots[4], "the premise: the two knots are stored apart"
+        rng = np.random.default_rng(1)
+        bsp = Bspline(
+            BsplineSpace([space]), rng.standard_normal((space.num_basis, 1)).astype(dtype)
+        )
+        refined = bsp.insert_knots(np.array([0.25], dtype=dtype))
+
+        t = np.linspace(0.0, 1.0, 4001, dtype=dtype)
+        bound = 64.0 * float(np.finfo(dtype).eps) * float(np.max(np.abs(bsp.evaluate(t))))
+        assert self._max_change(bsp, refined, 4001) <= bound
+
 
 class TestPeriodicBsplineSubdivide:
     """Test that Bspline.subdivide preserves periodicity and geometry."""
