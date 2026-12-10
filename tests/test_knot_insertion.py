@@ -978,6 +978,27 @@ class TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps:
         bound = 64.0 * float(np.finfo(np.float32).eps) * float(np.max(np.abs(target.evaluate(t))))
         assert self._max_change(oracle, refined, 2001) <= bound
 
+    @pytest.mark.parametrize("offset", [-0.4, 0.4])
+    def test_the_space_keeps_the_existing_knot_as_the_spline_does(self, offset: float) -> None:
+        """``BsplineSpace1D.insert_knots`` stores the existing knot, as ``Bspline.insert_knots``.
+
+        A knot below an existing one is the first of its class, which a space built from the knots
+        as merged would store, moving the existing knot; the refined space must hold the original
+        one, so the existing knot is kept. The oracle is exact: the knot vector the spline's
+        insertion stores, compared value by value.
+        """
+        bsp, _ = TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours._case()
+        opened = bsp.to_open_bspline()
+        space = opened.space.spaces[0]
+        knot = space.knots[4]
+        x = np.array([knot + np.float32(offset * space.tolerance)], dtype=np.float32)
+
+        refined_space = space.insert_knots(x)
+        np.testing.assert_array_equal(
+            refined_space.knots, opened.insert_knots(x).space.spaces[0].knots
+        )
+        assert np.count_nonzero(refined_space.knots == knot) == 2
+
 
 class TestPeriodicBsplineSubdivide:
     """Test that Bspline.subdivide preserves periodicity and geometry."""
