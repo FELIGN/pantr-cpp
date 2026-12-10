@@ -137,9 +137,9 @@ jobs:
   # (whose libmpi.so.12 is the MPICH ABI that MPICH, Intel MPI and MVAPICH share) and the macOS
   # wheel against Open MPI; neither library is bundled (the repair step excludes it, and the module
   # links the MPI C API alone, so no libmpicxx is vendored either: the test step fails on any
-  # vendored library or missing licence file). The family is
-  # set explicitly rather than read from mpi.h, so a runner image that changes its MPI fails the
-  # build instead of shipping a wheel of another family.
+  # vendored library or missing licence file). The family is set explicitly, and CMake records it
+  # as given without checking it against mpi.h (bindings/mpi/CMakeLists.txt), so it is this
+  # matrix, not the build, that says which MPI each runner's wheel is built against.
   pantr-mpi:
     name: "pantr-mpi wheel (${{ matrix.label }})"
     needs: [pantr]
