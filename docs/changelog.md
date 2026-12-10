@@ -1493,6 +1493,15 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **Knot insertion no longer moves the spline when a new knot is within the tolerance of an
+  existing one** (issue #152). The control points were computed for the knots as merged, and the
+  refined space then snapped them, so the curve moved by up to the tolerance times its slope (3%
+  of its size in float32 at `|x|` near 1000). `compute_inserted_knot_vector`, and with it
+  `Bspline.insert_knots`, `BsplineSpace1D.insert_knots`, subdivision and THB refinement, now
+  stores such a knot as the existing one, its multiplicity raised; a class of new knots alone is
+  stored as its first. A periodic direction's refined space keeps the input's tolerance rather
+  than re-deriving it from the moved ghost knots, which could snap a run the control points kept
+  apart.
 - **Two Python threads of one rank making `pantr.mpi` distributed calls at
   `MPI_THREAD_SERIALIZED`** (issue #16) complete. The collectives release the GIL while a rank
   waits, so the two threads' calls were inside MPI at once, which that level forbids: a rank

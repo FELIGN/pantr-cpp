@@ -185,6 +185,52 @@ template <StorageFloat T>
   return std::nullopt;
 }
 
+/// Move each inserted knot onto the existing knot of its class, in place.
+///
+/// Groups `merged` exactly as `classify_knots` does (a class ends where the step to the next knot,
+/// formed in `T`, exceeds `tol`) and writes over every member of a class the first member that
+/// `knots` held, or, in a class of inserted knots only, its first member. A space at `tol` stores
+/// each class as one value, so refinement computes its control points for that value: on the
+/// knots as merged, an inserted knot the space then moves would leave the spline moved by up to
+/// `tol` times its slope. The existing knot is the value kept because the refined space must
+/// contain the original one, which a moved existing knot breaks.
+///
+/// Args:
+///     merged (std::vector<T>&): `knots` with the inserted knots merged in, sorted, overwritten.
+///     knots (std::span<const T>): The knot vector before insertion, a sub-multiset of `merged`.
+///     tol (double): Absolute parametric tolerance.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+void snap_inserted_knots(std::vector<T>& merged, std::span<const T> knots, double tol) {
+  // Mark the members `knots` held: both are sorted, so one walk matches them value by value.
+  std::vector<bool> held(merged.size(), false);
+  for (std::size_t i = 0, j = 0; i < merged.size() && j < knots.size(); ++i) {
+    if (merged[i] == knots[j]) {
+      held[i] = true;
+      ++j;
+    }
+  }
+  // The steps read the knots as merged, before any class is written over.
+  const std::vector<T> raw = merged;
+  std::size_t start = 0;
+  for (std::size_t i = 1; i <= raw.size(); ++i) {
+    if (i == raw.size() || static_cast<double>(static_cast<T>(raw[i] - raw[i - 1])) > tol) {
+      T value = raw[start];
+      for (std::size_t k = start; k < i; ++k) {
+        if (held[k]) {
+          value = raw[k];
+          break;
+        }
+      }
+      std::fill(merged.begin() + static_cast<std::ptrdiff_t>(start),
+                merged.begin() + static_cast<std::ptrdiff_t>(i), value);
+      start = i;
+    }
+  }
+}
+
 /// Get the largest multiplicity of a knot vector, without building the classes.
 ///
 /// Groups knots exactly as `classify_knots` does (a class ends where the step to the next knot,

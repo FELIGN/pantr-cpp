@@ -63,10 +63,13 @@ template <StorageFloat T>
 ///     degree (int): Degree.
 ///     new_knots (std::span<const T>): Knot values to insert, of the storage type already.
 ///     tol (double): Absolute parametric tolerance for the domain, multiplicity and knot-class
-///         checks.
+///         checks, and for snapping.
 ///
 /// Returns:
-///     std::vector<T>: The merged, sorted knot vector.
+///     std::vector<T>: The merged, sorted knot vector as a space at `tol` stores it: each class
+///         (consecutive steps within `tol`) holds one value, that of its first knot from `knots`,
+///         or of its first knot where all are new. A new knot within `tol` of an existing one is
+///         that knot, its multiplicity raised.
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `new_knots` is empty; a
@@ -145,6 +148,10 @@ template <StorageFloat T>
     throw value_error("Inserting [" + joining + "] would join the knots from " + py_repr_of<T>(lo) +
                       " to " + py_repr_of<T>(hi) + " into one knot" + why);
   }
+  // A space at `tol` stores each class as one value, and the control points are computed for the
+  // knots returned, so they are the stored ones: a new knot within `tol` of an existing one is that
+  // knot, and the refined space holds the original.
+  detail::snap_inserted_knots<T>(merged, knots, tol);
   return merged;
 }
 
@@ -476,7 +483,9 @@ template <StorageFloat T>
 ///         repeatedly.
 ///
 /// Returns:
-///     Bspline<T>: The B-spline with the same geometry and refined knot vectors.
+///     Bspline<T>: The B-spline with the same geometry and refined knot vectors. A value within
+///         the direction's tolerance of an existing knot is that knot (as
+///         `compute_inserted_knot_vector`), and a periodic direction keeps its tolerance.
 ///
 /// Raises:
 ///     value_error: `new_knots.size() != dim` ("new_knots sequence length ..."); every direction is
@@ -538,7 +547,9 @@ template <StorageFloat T>
       const double allowance = periodic_knot_allowance<T>(space, flat.flat());
       KnotsAndCtrl<T> per = to_periodic_1d<T>(refined.knots, p, refined.ctrl.template view<2>(),
                                               m_bdy, tol, std::nullopt, allowance);
-      refined_space = BsplineSpace1D<T>(std::span<const T>(per.knots), p, true);
+      // The refined space keeps the input's tolerance: the one its own knots give can differ (the
+      // ghost knots moved), and would class, and snap, knots the control points kept apart.
+      refined_space = BsplineSpace1D<T>::from_state(std::span<const T>(per.knots), p, true, tol);
       next = bezier::detail::unflatten_along_axis<T>(per.ctrl.template view<2>(), shape, d);
       shape[d] = per.ctrl.shape()[0];
     } else {
