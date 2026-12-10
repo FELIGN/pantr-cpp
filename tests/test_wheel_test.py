@@ -304,3 +304,113 @@ def test_contents_only_checks_the_contents_and_runs_no_suite(
     monkeypatch.setattr(wheel_test, "content_problems", lambda root: ["planted problem"])
     assert wheel_test.main() == 1
     assert "wheel contents: planted problem" in capsys.readouterr().err
+
+
+_FAKE_MPIEXEC = """\
+import os
+import subprocess
+import sys
+
+ranks = int(sys.argv[2])
+codes = [
+    subprocess.run(sys.argv[3:], env=dict(os.environ, FAKE_RANK=str(rank))).returncode
+    for rank in range(ranks)
+]
+sys.exit(max(codes))
+"""
+"""A stand-in for ``mpiexec -n N``: runs the command N times in turn, each with its rank."""
+
+_PLANTED_MPI = """\
+import os
+import pathlib
+import sys
+
+import pytest
+
+
+def test_logs(request):
+    root = pathlib.Path(__file__).resolve().parents[2]
+    rank = os.environ["FAKE_RANK"]
+    row = [
+        os.environ.get("PANTR_RUN_MPI"),
+        os.environ.get("PANTR_TEST_INSTALLED"),
+        pathlib.Path.cwd().resolve() == root,
+        str(root / "src") in sys.path,
+    ]
+    (root / "ran" / rank).write_text(" ".join(map(str, row)))
+
+
+def test_planted():
+    rank = int(os.environ["FAKE_RANK"])
+    if os.environ.get("PLANTED_SKIP_RANK") == str(rank):
+        pytest.skip("planted skip on one rank")
+    assert os.environ.get("PLANTED_FAIL_RANK") != str(rank)
+"""
+"""A planted ``tests/mpi`` module: one test logs how each rank ran, the other skips or fails on the
+rank the environment names."""
+
+
+def _plant_mpi(root: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plant ``tests/mpi`` and a ``pytest.ini`` that puts ``src`` on the path under ``root``.
+
+    Args:
+        root (pathlib.Path): The planted checkout.
+        monkeypatch (pytest.MonkeyPatch): Replaces the tool's launcher with the fake one.
+    """
+    (root / "src").mkdir()
+    (root / "ran").mkdir()
+    (root / "tests" / "mpi").mkdir(parents=True)
+    (root / "pytest.ini").write_text("[pytest]\npythonpath = src\n")
+    (root / "tests" / "mpi" / "test_planted_mpi.py").write_text(_PLANTED_MPI)
+    launcher = root / "fake_mpiexec.py"
+    launcher.write_text(_FAKE_MPIEXEC)
+    monkeypatch.setattr(wheel_test, "MPIEXEC", (sys.executable, str(launcher)))
+    monkeypatch.setenv("PY_COLORS", "0")
+
+
+def test_run_mpi_tests_runs_every_rank_as_the_wheel_job_needs(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real run over a planted ``tests/mpi``: each rank in installed mode, MPI tests enabled."""
+    root = tmp_path.resolve()
+    _plant_mpi(root, monkeypatch)
+    assert wheel_test.run_mpi_tests(root, 2) == 0
+    rows = {path.name: path.read_text().split() for path in (root / "ran").iterdir()}
+    assert rows == {"0": ["1", "1", "True", "False"], "1": ["1", "1", "True", "False"]}
+
+
+def test_a_skip_on_one_rank_fails_the_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A rank's skip fails the run, though pytest exits 0 there: its ``-rs`` summary names it."""
+    root = tmp_path.resolve()
+    _plant_mpi(root, monkeypatch)
+    monkeypatch.setenv("PLANTED_SKIP_RANK", "1")
+    assert wheel_test.run_mpi_tests(root, 2) == 1
+    out = capfd.readouterr().out
+    assert re.search(
+        _skip_line("tests/mpi/test_planted_mpi.py", "planted skip on one rank"), out
+    ), out
+    assert "1 skipped across the ranks" in out
+
+
+def test_a_failure_on_one_rank_fails_the_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rank's failing test makes the launcher's nonzero code the run's status."""
+    root = tmp_path.resolve()
+    _plant_mpi(root, monkeypatch)
+    monkeypatch.setenv("PLANTED_FAIL_RANK", "0")
+    assert wheel_test.run_mpi_tests(root, 2) == int(pytest.ExitCode.TESTS_FAILED)
+
+
+def test_mpiexec_needs_the_mpi_wheel_mode() -> None:
+    """``--mpiexec`` alone is refused before any check runs."""
+    result = subprocess.run(
+        [sys.executable, str(_TOOL), str(_ROOT), "--mpiexec", "2"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "--mpiexec needs --mpi-wheel" in result.stderr

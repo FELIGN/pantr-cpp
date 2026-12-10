@@ -8,7 +8,8 @@ name: Wheels
 #   wheel-<label>            the pantr cp312-abi3 wheel of one platform, tested against the suite
 #   sdist-pantr              the pantr sdist, built into a wheel whose contents are checked
 #   wheel-mpi-<label>        the pantr-mpi wheel of one platform (MPICH ABI on Linux, Open MPI on
-#                            macOS; no Windows wheel), built against that platform's pantr wheel
+#                            macOS; no Windows wheel), built against that platform's pantr wheel;
+#                            the Linux ones also run tests/mpi under MPICH's mpiexec
 #   sdist-pantr-mpi          the pantr-mpi sdist, built into a wheel against the pantr wheel
 
 on:
@@ -153,11 +154,13 @@ jobs:
             archs: x86_64
             family: mpich
             runtime: mpich
+            mpi-tests: --mpiexec 2
           - os: ubuntu-24.04-arm
             label: linux-aarch64
             archs: aarch64
             family: mpich
             runtime: mpich
+            mpi-tests: --mpiexec 2
           - os: macos-15
             label: macos-arm64
             archs: arm64
@@ -195,11 +198,13 @@ jobs:
             auditwheel repair --exclude libmpi.so.12 -w {dest_dir} {wheel}
           CIBW_REPAIR_WHEEL_COMMAND_MACOS: >-
             delocate-wheel --require-archs {delocate_archs} --exclude libmpi -w {dest_dir} -v {wheel}
-          CIBW_TEST_REQUIRES: ${{ matrix.runtime }}
+          # On Linux the real-MPI tests then run under the mpiexec of the MPICH wheel installed here,
+          # against the installed wheels, and fail on any skip (tools/wheel_test.py --mpiexec).
+          CIBW_TEST_REQUIRES: ${{ matrix.runtime }} pytest>=7.4,<9
           CIBW_TEST_COMMAND: >-
             pip install {project}/wheelhouse-pantr/*.whl &&
             python -c "import pantr.mpi as m; m.require_mpi(); import pantr_mpi; print(pantr_mpi.__file__)" &&
-            python {project}/tools/wheel_test.py {project} --mpi-wheel
+            python {project}/tools/wheel_test.py {project} --mpi-wheel ${{ matrix.mpi-tests }}
       - uses: actions/upload-artifact@v7
         with:
           name: wheel-mpi-${{ matrix.label }}

@@ -4,7 +4,7 @@ Usage::
 
     python tools/wheel_test.py <checkout> [-n WORKERS] [-- extra pytest arguments]
     python tools/wheel_test.py <checkout> --contents-only
-    python tools/wheel_test.py <checkout> --mpi-wheel
+    python tools/wheel_test.py <checkout> --mpi-wheel [--mpiexec RANKS]
 
 Run it with the interpreter whose environment has pantr installed (a wheel) and the test
 dependencies. It runs the suite of ``<checkout>/tests`` with ``PANTR_TEST_INSTALLED=1`` and
@@ -22,10 +22,13 @@ architecture, so a build that lost the multi-ISA ladder fails here), and in the 
 ``.dist-info/licenses`` the ``LICENSE``, ``THIRD_PARTY_NOTICES.md`` and every file of the
 checkout's ``licenses/``. With ``--contents-only`` it stops after that check.
 
-With ``--mpi-wheel`` it checks the installed pantr-mpi wheel instead and runs no suite: the package
-holds only ``__init__.py``, ``_build_info.py`` and the one ``_pantr_mpi`` extension module, with no
-vendored library (the MPI library is the user's, and a bundled copy would ship without its licence),
-and ``.dist-info/licenses`` holds the ``LICENSE`` and every file of ``bindings/mpi/licenses/``.
+With ``--mpi-wheel`` it checks the installed pantr-mpi wheel instead: the package holds only
+``__init__.py``, ``_build_info.py`` and the one ``_pantr_mpi`` extension module, with no vendored
+library (the MPI library is the user's, and a bundled copy would ship without its licence), and
+``.dist-info/licenses`` holds the ``LICENSE`` and every file of ``bindings/mpi/licenses/``. With
+``--mpiexec RANKS`` it then runs ``<checkout>/tests/mpi`` under ``mpiexec -n RANKS`` against the
+installed wheels, with ``PANTR_RUN_MPI=1``, and fails on a skip as on a failure: a launcher that
+does not match the MPI library starts single-rank processes, whose multi-rank tests skip.
 
 The script is run as a file, not imported from the checkout, so ``import pantr`` below resolves to
 the installed package.
@@ -48,6 +51,10 @@ from pathlib import Path
 SERIAL_TEST = "tests/test_gil_release.py::test_long_call_lets_other_threads_run"
 # pytest's exit code when it collected no test.
 NOTHING_COLLECTED = 5
+# The start of a line of pytest's ``-rs`` short summary, one per skipped test.
+SKIP_LINE = "SKIPPED ["
+# The MPI launcher, found on PATH: in the pantr-mpi wheel job, the MPICH wheel's.
+MPIEXEC = ("mpiexec",)
 
 
 def rungs_to_test() -> list[str]:
@@ -175,6 +182,53 @@ def mpi_content_problems(checkout: Path) -> list[str]:
     return problems
 
 
+def run_mpi_tests(root: Path, ranks: int) -> int:
+    """Run ``<root>/tests/mpi`` under ``mpiexec -n ranks`` against the installed wheels.
+
+    Each rank lists its skips (``-rs``), and the output is scanned as it streams, since pytest exits
+    0 when it skipped tests and every rank prints its own summary.
+
+    Args:
+        root (Path): The source checkout holding ``tests/mpi``.
+        ranks (int): The number of MPI processes.
+
+    Returns:
+        int: 0 when every rank passed and skipped nothing, else nonzero: the launcher's exit code
+        when it failed, 1 when it passed with a skip.
+    """
+    command = [
+        *MPIEXEC,
+        "-n",
+        str(ranks),
+        sys.executable,
+        "-m",
+        "pytest",
+        "-o",
+        "pythonpath=",
+        "-p",
+        "no:cacheprovider",
+        "-rfEs",
+        str(root / "tests" / "mpi"),
+    ]
+    env = dict(os.environ, PANTR_RUN_MPI="1", PANTR_TEST_INSTALLED="1")
+    print(f"== {' '.join(command)}", flush=True)
+    skipped = 0
+    with subprocess.Popen(
+        command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) as run:
+        assert run.stdout is not None  # stdout=PIPE
+        for line in run.stdout:
+            print(line, end="", flush=True)
+            # Ranks share the stream, so a line may carry another rank's text before the marker.
+            skipped += SKIP_LINE in line
+    if run.returncode != 0:
+        return run.returncode
+    if skipped:
+        print(f"== MPI tests: {skipped} skipped across the ranks, which fails the run", flush=True)
+        return 1
+    return 0
+
+
 def run_suites(root: Path, rungs: list[str], workers: str, extra: list[str]) -> int:
     """Run, under each rung, the suite on the xdist workers, then ``SERIAL_TEST`` alone.
 
@@ -220,11 +274,11 @@ def run_suites(root: Path, rungs: list[str], workers: str, extra: list[str]) -> 
 
 
 def main() -> int:
-    """Check the installed wheel's contents, then run the suite under each rung.
+    """Check the installed wheel's contents, then run the suite under each rung or the MPI tests.
 
     Returns:
-        int: 0 when the contents are as expected and every run passed, 1 for a contents problem,
-        else the first nonzero pytest exit code.
+        int: 0 when the contents are as expected and every run passed, 1 for a contents problem or
+        an MPI test skipped, else the first nonzero exit code of pytest or the MPI launcher.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("checkout", type=Path, help="the source checkout holding tests/")
@@ -237,18 +291,27 @@ def main() -> int:
     parser.add_argument(
         "--mpi-wheel",
         action="store_true",
-        help="check the installed pantr-mpi wheel's contents and run no suite",
+        help="check the installed pantr-mpi wheel's contents instead, running no suite",
+    )
+    parser.add_argument(
+        "--mpiexec",
+        type=int,
+        metavar="RANKS",
+        help="with --mpi-wheel, then run tests/mpi under mpiexec -n RANKS, failing on any skip",
     )
     parser.add_argument("pytest_args", nargs="*", help="extra pytest arguments (after --)")
     args = parser.parse_args()
+    if args.mpiexec is not None and not args.mpi_wheel:
+        parser.error("--mpiexec needs --mpi-wheel")
     root = args.checkout.resolve()
     if args.mpi_wheel:
         mpi_problems = mpi_content_problems(root)
         for problem in mpi_problems:
             print(f"pantr-mpi wheel contents: {problem}", file=sys.stderr)
-        if not mpi_problems:
-            print("== pantr-mpi wheel contents: one extension, no vendored library, licences")
-        return 1 if mpi_problems else 0
+        if mpi_problems:
+            return 1
+        print("== pantr-mpi wheel contents: one extension, no vendored library, licences")
+        return 0 if args.mpiexec is None else run_mpi_tests(root, args.mpiexec)
     problems = content_problems(root)
     for problem in problems:
         print(f"wheel contents: {problem}", file=sys.stderr)
