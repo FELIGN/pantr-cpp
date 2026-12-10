@@ -210,6 +210,8 @@ def run_mpi_tests(root: Path, ranks: int) -> int:
         "pythonpath=",
         "-p",
         "no:cacheprovider",
+        # Plain text whatever PY_COLORS or FORCE_COLOR say: colour hides the skip lines counted.
+        "--color=no",
         "-rfEs",
         str(root / "tests" / "mpi"),
     ]

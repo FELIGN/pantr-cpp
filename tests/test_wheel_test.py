@@ -434,3 +434,16 @@ def test_conflicting_or_useless_modes_are_refused(arguments: list[str], message:
     )
     assert result.returncode == 2
     assert message in result.stderr
+
+
+@pytest.mark.parametrize("variable", ["PY_COLORS", "FORCE_COLOR"])
+def test_a_skip_still_fails_the_run_when_colour_is_forced(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    """Forced colour would wrap ``SKIPPED`` in escape codes and hide it from the count."""
+    root = tmp_path.resolve()
+    _plant_mpi(root, monkeypatch)
+    monkeypatch.delenv("PY_COLORS")
+    monkeypatch.setenv(variable, "1")
+    monkeypatch.setenv("PLANTED_SKIP_RANK", "1")
+    assert wheel_test.run_mpi_tests(root, 2) == 1
