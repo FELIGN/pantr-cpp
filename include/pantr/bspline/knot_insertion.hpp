@@ -66,10 +66,11 @@ template <StorageFloat T>
 ///         checks, and for snapping.
 ///
 /// Returns:
-///     std::vector<T>: The merged, sorted knot vector as a space at `tol` stores it: each class
-///         (consecutive steps within `tol`) holds one value, that of its first knot from `knots`,
-///         or of its first knot where all are new. A new knot within `tol` of an existing one is
-///         that knot, its multiplicity raised.
+///     std::vector<T>: The merged, sorted knot vector, each new knot stored as the first knot
+///         `knots` holds in its class (consecutive steps within `tol`), or as the first of a class
+///         of new knots alone. A new knot within `tol` of an existing one is that knot, its
+///         multiplicity raised; the knots of `knots` keep their values, so a vector stored with
+///         one value per class, as a snapped space stores it, is returned so too.
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `new_knots` is empty; a
@@ -149,8 +150,8 @@ template <StorageFloat T>
                       " to " + py_repr_of<T>(hi) + " into one knot" + why);
   }
   // A space at `tol` stores each class as one value, and the control points are computed for the
-  // knots returned, so they are the stored ones: a new knot within `tol` of an existing one is that
-  // knot, and the refined space holds the original.
+  // knots returned, so a new knot is stored as the existing knot of its class; the existing knots
+  // are kept, so the result refines `knots`.
   detail::snap_inserted_knots<T>(merged, knots, tol);
   return merged;
 }

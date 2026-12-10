@@ -873,8 +873,7 @@ class Bspline:
                 one direction must have a non-empty array of knots to insert.
                 Repeated values in an array insert the same knot multiple times.
                 A value within the direction's tolerance of an existing knot is
-                that knot: its multiplicity is raised, its value kept, and the
-                geometry unchanged.
+                that knot: its multiplicity is raised and its value kept.
 
         Returns:
             Bspline: New B-spline with the same geometry and refined knot vectors.

@@ -900,8 +900,8 @@ class TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps:
     returned spline moves by about ``tol * max|f'|``. The oracle is the input spline itself:
     insertion does not change the curve, so the two are compared at sample points against
     ``64 eps`` times the input's size. That factor is a heuristic margin over the rounding of the
-    Oslo sums and of evaluation, each of order ``(degree + 1) eps``; the defect is 112 eps (case
-    A) and 2.9e-2 of the spline's size (case B).
+    Oslo sums and of evaluation, each of order ``(degree + 1) eps``; the defect is orders of
+    magnitude above it in both cases of issue #152.
     """
 
     @staticmethod
@@ -962,9 +962,9 @@ class TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps:
         The knot is ``offset`` tolerances from an interior knot and more than the tolerance from
         every other (the knots are 1.45e-3 apart, the tolerance about 9.5e-4), so it is that knot:
         the insertion repeats it. In open form the oracle is the input spline. In periodic form it
-        is the insertion of the existing knot itself: there even that moves the curve (by 6.2e-3),
-        through the open and periodic round trip in float32 this far from the origin, a mechanism
-        apart from this one, so only the agreement of the two insertions is #152's.
+        is the insertion of the existing knot itself: there even that moves the curve far beyond
+        the bound, through the open and periodic round trip in float32 this far from the origin, a
+        mechanism apart from this one, so only the agreement of the two insertions is #152's.
         """
         bsp, _ = TestPeriodicInsertKnotsWithinToleranceOfBothNeighbours._case()
         target = bsp if periodic else bsp.to_open_bspline()
