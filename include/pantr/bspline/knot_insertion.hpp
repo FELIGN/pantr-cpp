@@ -62,16 +62,20 @@ template <StorageFloat T>
 ///     knots (std::span<const T>): The original knot vector, non-decreasing.
 ///     degree (int): Degree.
 ///     new_knots (std::span<const T>): Knot values to insert, of the storage type already.
-///     tol (double): Absolute parametric tolerance for the domain and multiplicity checks.
+///     tol (double): Absolute parametric tolerance for the domain, multiplicity and knot-class
+///         checks.
 ///
 /// Returns:
 ///     std::vector<T>: The merged, sorted knot vector.
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `new_knots` is empty; a
-///     value
-///         lies outside the domain (up to `tol`); or a knot's resulting multiplicity would exceed
-///         `degree + 1`.
+///         value lies outside the domain (up to `tol`); a knot's resulting multiplicity would
+///         exceed `degree + 1`; or the merged vector has a knot class whose ends are more than
+///         `tol` apart (a chain, each knot within `tol` of the next), which a space would snap
+///         onto one knot, moving a knot by more than `tol`. The class may be one the new knots
+///         make, or one `knots` already holds (only a space built without snapping holds one),
+///         which refuses every insertion into it.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> compute_inserted_knot_vector(std::span<const T> knots, int degree,
                                                           std::span<const T> new_knots,
@@ -114,6 +118,32 @@ template <StorageFloat T>
     throw value_error("Inserting these knots would exceed the maximum multiplicity of " +
                       std::to_string(max_allowed) +
                       ". Maximum multiplicity found: " + std::to_string(found) + ".");
+  }
+
+  // A class wider than `tol` would be snapped onto its first knot by the refined space, moving its
+  // last knot by more than `tol` while the control points were computed for the unsnapped knots.
+  // One the vector already holds (only a space built without snapping holds one) is named as such;
+  // otherwise the new knots made it, and those among it are named.
+  const std::string why =
+      ": each is within the tolerance " + py_repr(tol) + " of the next, but not of each other.";
+  if (const std::optional<detail::KnotRun> held = detail::first_class_wider_than<T>(knots, tol);
+      held.has_value()) {
+    throw value_error("The knot vector holds the knots from " + py_repr_of<T>(knots[held->first]) +
+                      " to " + py_repr_of<T>(knots[held->last]) + " as one knot" + why);
+  }
+  if (const std::optional<detail::KnotRun> wide = detail::first_class_wider_than<T>(merged, tol);
+      wide.has_value()) {
+    const T lo = merged[wide->first];
+    const T hi = merged[wide->last];
+    std::string joining;
+    for (const T v : sorted_new) {
+      if (v >= lo && v <= hi) {
+        joining += joining.empty() ? "" : " ";
+        joining += py_repr_of<T>(v);
+      }
+    }
+    throw value_error("Inserting [" + joining + "] would join the knots from " + py_repr_of<T>(lo) +
+                      " to " + py_repr_of<T>(hi) + " into one knot" + why);
   }
   return merged;
 }

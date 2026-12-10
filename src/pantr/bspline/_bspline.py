@@ -881,6 +881,13 @@ class Bspline:
             ValueError: If all directions have empty or ``None`` knot arrays.
             ValueError: If any knot lies outside its direction's domain.
             ValueError: If any insertion would exceed maximum multiplicity.
+            ValueError: If an inserted knot would join two knots into one: knots
+                each within the direction's tolerance of the next group into one
+                knot, so a knot within the tolerance of two neighbours that are not
+                within it of each other would move one of them by more than the
+                tolerance.
+            ValueError: If a direction's space, built with ``snap_knots=False``,
+                already holds such a run of knots: every insertion into it is refused.
             ValueError: If a periodic direction of positive degree gets values at its
                 domain ends (the seam) that raise the seam multiplicity above the
                 degree. Each such value, at either end, adds one copy of the seam, and
@@ -1246,6 +1253,10 @@ class Bspline:
             ValueError: If the function is not periodic (endpoint mismatch
                 or residual exceeds tolerance).
             ValueError: If ``continuity`` is out of range.
+            ValueError: If a direction's space, built with ``snap_knots=False``,
+                holds in its domain a run of knots each within the tolerance of the
+                next but not of each other, which no periodic knot vector holds as
+                one knot.
         """
         cont: list[int | None]
         if continuity is None:
@@ -1634,6 +1645,9 @@ class Bspline:
             ValueError: If no direction has a count >= 2.
             ValueError: If ``regularity`` is outside the valid range for any
                 active direction.
+            ValueError: As :meth:`insert_knots`, for the knots a direction's
+                subdivision inserts: one within the direction's tolerance of
+                two knots that are not within it of each other is refused.
         """
         counts: list[int | None]
         if isinstance(n_subdivisions, int):

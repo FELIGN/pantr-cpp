@@ -386,6 +386,67 @@ TEST_CASE_TEMPLATE("knot insertion: the largest multiplicity agrees with the kno
   CHECK(bs::detail::max_multiplicity<T>(std::span<const T>(), 1e-12) == 0);
 }
 
+TEST_CASE_TEMPLATE("knot insertion: the first class wider than the tolerance is found", T, double,
+                   float) {
+  // On [0, 1] the knot tolerance is 8 eps = 16 units in the last place at 0.5, in both types, and
+  // the steps below, formed in `T`, are exact (Sterbenz): a class of width 16 ulp is not wider than
+  // the tolerance, one of 17 ulp is. Each expected range is the first such class, by hand.
+  const double tol = bs::knot_tolerance<T>(sp(cast_all<T>(std::vector<double>{0.0, 1.0})));
+  const double u = static_cast<double>(std::numeric_limits<T>::epsilon()) / 2.0;
+  REQUIRE(tol == 16.0 * u);
+  const double m = 0.5;
+  struct Row {
+    std::vector<double> knots;
+    std::optional<std::pair<std::size_t, std::size_t>> want;
+  };
+  const std::vector<Row> rows = {
+      {{0, 0, 0, m, m, 1, 1, 1}, std::nullopt},
+      {{0, 0, 0, m, m + 8 * u, 1, 1, 1}, std::nullopt},
+      {{0, 0, 0, m, m + 8 * u, m + 16 * u, 1, 1, 1}, std::nullopt},
+      {{0, 0, 0, m, m + 8 * u, m + 17 * u, 1, 1, 1}, std::pair<std::size_t, std::size_t>{3, 5}},
+      {{0, 0, 0, 0.25, m, m + 10 * u, m + 20 * u, 0.75, 0.75 + 10 * u, 0.75 + 20 * u, 1, 1, 1},
+       std::pair<std::size_t, std::size_t>{4, 6}},
+      {{0, 8 * u, 17 * u, m, 1, 1, 1}, std::pair<std::size_t, std::size_t>{0, 2}},
+      {{0, 0, 0, m, 1 - 17 * u, 1 - 9 * u, 1}, std::pair<std::size_t, std::size_t>{4, 6}},
+  };
+  for (const Row& row : rows) {
+    const std::vector<T> k = cast_all<T>(row.knots);
+    const std::optional<bs::detail::KnotRun> got =
+        bs::detail::first_class_wider_than<T>(sp(k), tol);
+    REQUIRE(got.has_value() == row.want.has_value());
+    if (got.has_value()) {
+      CHECK(got->first == row.want->first);
+      CHECK(got->last == row.want->second);
+    }
+  }
+  CHECK_FALSE(bs::detail::first_class_wider_than<T>(std::span<const T>(), 1e-12).has_value());
+}
+
+TEST_CASE_TEMPLATE("knot insertion: a knot joining two knots into one is refused", T, double,
+                   float) {
+  // With the tolerance 16 ulp at 0.5 (see above): two new knots 8 and 16 ulp past an interior knot
+  // make one class of width 16 ulp, merged as given; at 8 and 17 ulp the class is wider than the
+  // tolerance and the insertion is refused, naming the knots that made it.
+  const double tol = bs::knot_tolerance<T>(sp(cast_all<T>(std::vector<double>{0.0, 1.0})));
+  const double u = static_cast<double>(std::numeric_limits<T>::epsilon()) / 2.0;
+  REQUIRE(tol == 16.0 * u);
+  const std::vector<T> k = cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 1, 1, 1});
+  const std::vector<T> tie = cast_all<T>(std::vector<double>{0.5 + 8 * u, 0.5 + 16 * u});
+  CHECK(bs::compute_inserted_knot_vector<T>(sp(k), 2, sp(tie), tol) ==
+        cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 0.5 + 8 * u, 0.5 + 16 * u, 1, 1, 1}));
+  const std::vector<T> wide = cast_all<T>(std::vector<double>{0.5 + 8 * u, 0.5 + 17 * u});
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::compute_inserted_knot_vector<T>(sp(k), 2, sp(wide), tol)),
+      doctest::Contains("] would join the knots from 0.5 to "), pantr::value_error);
+  // A vector that already holds such a class refuses any insertion, and says so.
+  const std::vector<T> held =
+      cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 0.5 + 8 * u, 0.5 + 17 * u, 1, 1, 1});
+  const std::vector<T> elsewhere = cast_all<T>(std::vector<double>{0.25});
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::compute_inserted_knot_vector<T>(sp(held), 2, sp(elsewhere), tol)),
+      doctest::Contains("The knot vector holds the knots from 0.5 to "), pantr::value_error);
+}
+
 TEST_CASE_TEMPLATE("knot insertion: a multiplicity past degree + 1 is refused at every degree", T,
                    double, float) {
   for (int p = 1; p <= 4; ++p) {

@@ -1047,6 +1047,12 @@ class BsplineSpace1D:
             ValueError: If any new knot lies outside the domain.
             ValueError: If inserting a knot would exceed maximum multiplicity
                 ``degree + 1``.
+            ValueError: If an inserted knot would join two knots into one: knots
+                each within the tolerance of the next group into one knot, so a
+                knot within the tolerance of two neighbours that are not within it
+                of each other would move one of them by more than the tolerance.
+            ValueError: If the space, built with ``snap_knots=False``, already holds
+                such a run of knots: every insertion into it is refused.
         """
         arr = np.asarray(new_knots, dtype=self.dtype)
         if arr.size == 0:
@@ -1080,6 +1086,9 @@ class BsplineSpace1D:
         Raises:
             ValueError: If ``n_subdivisions < 2``.
             ValueError: If ``regularity`` is outside ``[-1, degree - 1]``.
+            ValueError: As :meth:`insert_knots`, for the knots the subdivision inserts: one
+                within the tolerance of two knots that are not within it of each other is
+                refused.
             TypeError: If ``n_subdivisions`` or ``regularity`` is not an integer (a float, for
                 instance).
         """

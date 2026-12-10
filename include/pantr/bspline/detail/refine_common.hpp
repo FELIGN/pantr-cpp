@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -141,6 +142,47 @@ template <StorageFloat T>
     }
   }
   return out;
+}
+
+/// The first and last index of a run of knots, both inclusive.
+///
+/// Attributes:
+///     first (std::size_t): Index of the run's first knot.
+///     last (std::size_t): Index of the run's last knot.
+struct KnotRun {
+  std::size_t first = 0;
+  std::size_t last = 0;
+};
+
+/// Find the first knot class whose ends are more than `tol` apart.
+///
+/// Groups knots exactly as `classify_knots` does (a class ends where the step to the next knot,
+/// formed in `T`, exceeds `tol`). Such a class is a chain, each knot within `tol` of the next and
+/// its ends not: snapping it onto its first knot, as a space does, moves its last knot by more
+/// than `tol` and so changes the space.
+///
+/// Args:
+///     knots (std::span<const T>): Non-decreasing knot vector.
+///     tol (double): Absolute parametric tolerance.
+///
+/// Returns:
+///     std::optional<KnotRun>: The class's index range, or no value when no class is wider than
+///         `tol`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::optional<KnotRun> first_class_wider_than(std::span<const T> knots, double tol) {
+  std::size_t start = 0;
+  for (std::size_t i = 1; i <= knots.size(); ++i) {
+    if (i == knots.size() || static_cast<double>(static_cast<T>(knots[i] - knots[i - 1])) > tol) {
+      if (static_cast<double>(static_cast<T>(knots[i - 1] - knots[start])) > tol) {
+        return KnotRun{start, i - 1};
+      }
+      start = i;
+    }
+  }
+  return std::nullopt;
 }
 
 /// Get the largest multiplicity of a knot vector, without building the classes.
