@@ -30,6 +30,9 @@ minimum-version = "build-system.requires"
 # since the override below must read another file when building from the sdist: scikit-build-core
 # 1.1.1 applies overrides to tool.scikit-build alone, reading [[tool.dynamic-metadata]] as written,
 # and refuses the two tables together. So every build of pantr-mpi prints the deprecation warning.
+# An in-project provider (`provider-path` naming a module here, scikit-build-core's
+# builder/_load_provider.py; needs `experimental = true`) reading the tree's __init__ and falling
+# back to PKG-INFO could replace this table under [[tool.dynamic-metadata]]; not done.
 metadata.version.provider = "scikit_build_core.metadata.regex"
 metadata.version.input = "../../src/pantr/__init__.py"
 metadata.version.regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
