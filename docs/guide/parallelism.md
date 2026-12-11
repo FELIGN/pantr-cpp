@@ -126,9 +126,9 @@ modifications (`insert_knots`, `subdivide`, `restrict`, `split`, `to_open_bsplin
 `elevate_degree`, `reduce_degree`, `remove_knots`, a non-rational B-spline's `derivative`, and
 `BsplineSpace1D.insert_knots` and `subdivide`), and the CAD constructions `make_compat`,
 `create_ruled`, `create_revolution`, `create_coons_surface`, `create_coons_volume` and `join`)
-release it only when they are long. The CAD primitives (`create_line`, `create_circle`, `create_bilinear`, `create_trilinear`)
-build a handful of control points and keep it. Several Python threads then run PaNTr kernels
-concurrently, as in this pattern. A call that releases the GIL does so on every platform the wheels
+release it only when they are long. The CAD primitives (`create_line`, `create_circle`,
+`create_bilinear`, `create_trilinear`) build a handful of control points and keep it. Several
+Python threads then run PaNTr kernels concurrently, as in this pattern. A call that releases the GIL does so on every platform the wheels
 are built for, Windows included: whether it does depends only on its size. A thread still needs a
 free core to run, so on a machine whose cores are all busy the others wait for one, GIL or not. A
 call counts as long when its estimated work reaches a fixed threshold, about the work of the default
