@@ -261,6 +261,32 @@ def test_full_change_of_basis_cases_find_nothing(
     assert not unexpected, "\n".join(unexpected)
 
 
+def test_full_cardinal_extraction_cases_find_nothing() -> None:
+    # `tabulate_cardinal_extraction_operators` inherits the cardinal-to-Bernstein matrix's
+    # degree domain, so the bspline group grades a degree past it as built to be refused, the
+    # domain read from the same limit object the basis group reads.
+    probes_bspline: Any = import_module("tools.adversarial_sweep._probes_bspline")
+    cases = [
+        case
+        for case in probes_bspline._space_operation_cases(Profile.FULL)
+        if case.label.startswith("cardinal_extraction_")
+    ]
+    outcomes = [run_case(i, case) for i, case in enumerate(cases)]
+
+    findings = [
+        f"{o.case.label} [{o.verdict.name}]: {o.detail.splitlines()[0]}"
+        for o in outcomes
+        if o.verdict in (Verdict.BUG, Verdict.UNDOCUMENTED_REJECTION)
+    ]
+    assert not findings, "\n".join(findings)
+    # Both sides of the domain are swept: the full profile reaches degrees 15 and 62.
+    refused = [o.case for o in outcomes if o.verdict is Verdict.DOCUMENTED_REJECTION]
+    assert any(o.verdict is Verdict.OK for o in outcomes)
+    assert refused
+    unexpected = [case.label for case in refused if not case.must_reject]
+    assert not unexpected, "\n".join(unexpected)
+
+
 def _accepts(func: Callable[..., Any], degree: int, dtype: np.dtype[Any]) -> bool:
     """Say whether a builder returns, rather than refusing the degree as outside its domain."""
     try:
