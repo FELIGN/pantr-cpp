@@ -429,12 +429,14 @@ template <StorageFloat T>
 /// new control point is within `gamma_K M` of the exact elevation of the stored control points,
 /// `M` the largest magnitude of that coordinate among them and `K = 6 p t + 3 t^2 - t` for degree
 /// `p` and increment `t` (`6 p + 2` for `t = 1`); a `float` result is rounded once more, adding
-/// half an ulp of `M`. The argument: a Boehm combination of computed weights is within `gamma_5
-/// max(|a|, |b|)` of the exact combination of its inputs, and its exact weights are convex, so at
-/// most `p` insertions leave a blossom value within `gamma_{5p} M`; the weighted sum and the
-/// division by `p + 1` add `p + 2` roundings per term; a later degree step passes earlier errors
-/// through unamplified, so the steps' exponents add. `tests/test_degree_elevation_accuracy.py`
-/// carries the argument in full and holds the kernel to the bound against an exact elevation.
+/// `2^-24 (1 + gamma_K) M`. The rounding model needs normal numbers: control points of magnitude
+/// below about `2^-1021` (subnormal intermediates) are outside the bound. The argument: a Boehm
+/// combination of computed weights is within `gamma_5 max(|a|, |b|)` of the exact combination of
+/// its inputs, and its exact weights are convex, so at most `p` insertions leave a blossom value
+/// within `gamma_{5p} M`; the weighted sum and the division by `p + 1` add `p + 2` roundings per
+/// term; a later degree step passes earlier errors through unamplified, so the steps' exponents
+/// add. `tests/test_degree_elevation_accuracy.py` carries the argument in full and holds the kernel
+/// to the bound against an exact elevation.
 ///
 /// Arithmetic: knots are compared in the storage type, by `==` on bits; knot differences, weights
 /// and control points are `double` for both storage types, and the result is rounded to the storage
@@ -706,10 +708,11 @@ template <StorageFloat T>
 /// Accuracy (derived, `detail::degree_elevate_kernel`): each coordinate of each new control point
 /// is within `gamma_K M` of the exact elevation, `M` the largest magnitude of that coordinate among
 /// the control points, `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` for degree
-/// `p` and increment `t`; a `float` result adds half an ulp of `M`. On every knot vector accepted,
-/// for finite data where no intermediate overflows: a knot span past the `double` range, or
-/// control points above about `DBL_MAX / (p + 1)`, are outside the bound, and a NaN control point
-/// can reach every new control point of the pieces it touches. The bound holds with or without
+/// `p` and increment `t`; a `float` result adds `2^-24 (1 + gamma_K) M`. On every knot vector
+/// accepted, for finite data where no intermediate overflows or underflows: a knot span past the
+/// `double` range, control points above about `DBL_MAX / (p + 1)`, or control points small enough
+/// for subnormal intermediates (below about `2^-1021`), are outside the bound, and a NaN control
+/// point can reach new control points of the pieces it touches. The bound holds with or without
 /// `fma` contraction, which only removes roundings.
 ///
 /// Args:
@@ -849,9 +852,10 @@ namespace detail {
 /// the stored control points, `M` the largest magnitude of that coordinate among them,
 /// `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` (about `(3 p + 1)` binary64
 /// machine epsilons, `2^-52`, of `M` for `t = 1`), on every knot vector accepted, for finite data
-/// where no intermediate overflows (see `elevate_degree_1d`); a `float` result adds half an ulp of
-/// `M`. Elevating several directions composes those bounds, each step's exact map being
-/// nonnegative with unit row sums. A periodic direction is elevated through its open form, whose
+/// where no intermediate overflows or underflows (see `elevate_degree_1d`); a `float` result adds
+/// `2^-24 (1 + gamma_K) M`. Elevating several directions composes those bounds, each step's exact
+/// map being nonnegative with unit row sums; a `float` result pays its rounding once per direction
+/// elevated. A periodic direction is elevated through its open form, whose
 /// conversions back and forth are not covered by this bound.
 ///
 /// Returns:

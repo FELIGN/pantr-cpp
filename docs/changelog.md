@@ -1507,7 +1507,7 @@
   `gamma_K * M` of the exact elevation (`K = 6 p t + 3 t^2 - t` for degree `p` and increment `t`,
   `M` the largest magnitude of the coordinate among the control points, `u = 2^-53`; derived, and
   tested against an exact elevation on graded, random, multiple-knot and nearly coincident knots),
-  plus half an ulp for a `float32` result. The fix reaches `Bspline.derivative`'s
+  plus `2^-24 (1 + gamma_K) M` per direction for a `float32` result. The fix reaches `Bspline.derivative`'s
   degree-preserving path and `cad.join`, which elevate through the same kernel. The knots are
   unchanged bit for bit. The cost is cubic in the degree per control point. The clamped-knot
   refusal message states its new reason.

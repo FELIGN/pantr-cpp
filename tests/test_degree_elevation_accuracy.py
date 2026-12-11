@@ -27,6 +27,9 @@ both in ``[0, 1]`` and summing to 1 in exact arithmetic:
   ``p + 2`` roundings, so the new control point is within
   ``((1 + gamma_{5p}) (1 + gamma_{p+2}) - 1) M <= gamma_{6p+2} M`` of the exact one.
 
+The rounding model ``fl(x op y) = (x op y)(1 + delta)`` needs normal numbers, so the bound
+assumes no intermediate overflows or underflows; the data here stay far from both.
+
 So ``c(p) eps = gamma_{6p+2}`` with ``eps = 2 u``: ``c(p) = (3p + 1) / (1 - (6p + 2) u)``, linear in
 ``p`` up to a factor within ``1e-13`` of 1. An increment ``t`` is ``t`` passes, the exact operator
 of each nonnegative with unit row sums, so the errors add up to ``gamma_K``,
@@ -283,8 +286,9 @@ def test_degree_15_reproduction_of_issue_163(dtype: type[np.floating]) -> None:
     The bound is ``8 (p + 1) eps max(max|ctrl|, 1)``, the adversarial sweep's evaluation tolerance
     (``_eval_tolerance`` in ``tools/adversarial_sweep/_probes_bspline.py``) at conditioning 1: two
     evaluations of one map by de Boor's recurrence. Before the fix the error was about 3e3 eps in
-    ``float64`` and 5e3 eps in ``float32``. The grid above holds the same case to a tighter bound;
-    this one keeps the reproduction as the issue states it, end to end through evaluation.
+    ``float64`` and 5e3 eps in ``float32``. The grid above holds uniform knots at this degree to a
+    tighter bound; this one keeps the reproduction as the issue states it, end to end through
+    evaluation.
 
     Args:
         dtype (type[np.floating]): The storage type.
