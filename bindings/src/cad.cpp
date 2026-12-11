@@ -155,8 +155,8 @@ std::size_t interior_classes(const bspline::BsplineSpace1D<T>& s) {
 ///    interior knots it lacks (`refinement_ops`). The outputs share their interior classes and
 ///    their multiplicities there, and insertion and elevation only add knots, so every output
 ///    holds at least the most interior knots any input holds after its elevation, `I + t (N - 1)`
-///    for one with `I` interior knots, `N` intervals and increment `t` (A5.9 adds `t` copies of
-///    every distinct interior value). An input at the largest degree is not elevated, so it
+///    for one with `I` interior knots, `N` intervals and increment `t` (elevation adds `t` copies
+///    of every distinct interior value). An input at the largest degree is not elevated, so it
 ///    receives at least the difference;
 ///  - along each selected axis, the merge of the interior classes (`merge_breakpoints`): each
 ///    class of each input is searched for in the union of every input's classes by

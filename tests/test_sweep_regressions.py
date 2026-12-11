@@ -111,13 +111,13 @@ def test_degree_elevation_outputs_are_mutually_consistent() -> None:
     # What it was: the elevation kernel returns (control_points, knots), usable
     # together only when `control_points.shape[0] == knots.size - new_degree - 1`. Those
     # come from counters `cind` and `kind` maintained independently through the
-    # Piegl-Tiller A5.9 walk, and they diverged by the number of interior knots at
-    # multiplicity degree + 1 (1, 2 and 3 such knots gave deficit 1, 2, 3, and raising the
-    # increment did not change it).
+    # Piegl-Tiller segment walk (the elevation kernel before #163), and they diverged by
+    # the number of interior knots at multiplicity degree + 1 (1, 2 and 3 such knots gave
+    # deficit 1, 2, 3, and raising the increment did not change it).
     #
     # The mechanism the original note recorded as *inferred* is now traced and confirmed,
     # for degree >= 1: `lbz` is the index of the first elevated Bezier coefficient a
-    # segment contributes, and it started at 1 because A5.9 assumes the previous segment
+    # segment contributes, and it started at 1 because the walk assumed the previous segment
     # already wrote the shared junction coefficient. At multiplicity degree + 1 the two
     # segments share nothing, so coefficient 0 was dropped -- one control point per jump,
     # while the knot writer emitted the correct `mul + t` knots.

@@ -127,7 +127,7 @@ def test_degree_elevation_invalid_inputs() -> None:
 
 
 def test_degree_elevation_kernel_refuses_a_knot_repeated_beyond_degree_plus_one() -> None:
-    """The A5.9 walk cannot follow a knot of multiplicity ``degree + 2``.
+    """Elevation refuses a knot of multiplicity ``degree + 2``.
 
     A space refuses such a vector at construction, so the kernel is called on the raw arrays. The
     previous kernel wrote below its working arrays there and returned a control net of the wrong
@@ -143,7 +143,7 @@ def test_degree_elevation_kernel_refuses_a_knot_repeated_beyond_degree_plus_one(
 def test_degree_elevation_unclamped_raises() -> None:
     """Test that an unclamped, non-periodic direction is refused.
 
-    Elevation is Piegl and Tiller A5.9 and it assumes a clamped knot vector.  This is
+    Elevation needs a clamped knot vector (``check_clamped_knots``).  This is
     the second surface of the reproduction pinned by
     ``TestNonRationalNonOpen1D.test_the_unclamped_degree_preserving_derivative_is_refused``
     in ``tests/test_bspline_derivative.py``: the same walk, reached by asking for the
@@ -216,7 +216,7 @@ def test_degree_elevation_refuses_only_the_direction_that_is_unclamped() -> None
 def test_degree_elevation_of_an_unclamped_rational_direction_raises() -> None:
     """Test that a rational field is refused on the same precondition.
 
-    The weights ride in the control net and A5.9 never sees them separately, so a
+    The weights ride in the control net and the kernel never sees them separately, so a
     rational field reaches the same kernel with the same knot vector and inherits the
     same refusal.  It earns its own case because the rational *derivative* routes through
     degree elevation for **both** values of ``keep_degree``, which
@@ -385,7 +385,7 @@ class TestElevateDegreeDiscontinuous:
     A breakpoint of multiplicity ``m`` carries smoothness ``C^{p-m}``, and the
     elevated spline is the same function, so its multiplicity must become
     ``m + t``.  At ``m = p + 1`` the two Bézier segments meeting there share no
-    control point, which is what Piegl & Tiller A5.9's bookkeeping assumed away;
+    control point, which the Piegl and Tiller walk elevation used before #163 assumed away;
     at degree 0 *every* interior breakpoint is of that kind.
     """
 

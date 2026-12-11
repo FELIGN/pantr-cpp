@@ -654,8 +654,9 @@ class Bspline:
             ValueError: If the call re-elevates and the differentiated direction's
                 knot vector is not clamped, meaning a run of ``degree + 1`` equal
                 knots at each end. Re-elevating is ``keep_degree=True`` and any
-                rational field; it runs Piegl and Tiller A5.9, which assumes those
-                runs and without them returns a different function. Two things stay
+                rational field; elevation raises every knot's multiplicity, the end
+                knots included, and needs those runs for every new control point to
+                have a piece of the domain under it. Two things stay
                 available on an unclamped direction: a non-rational
                 ``keep_degree=False``, which asks nothing of the ends, and a
                 direction of degree 1, whose hodograph is degree 0 and so has no
@@ -663,7 +664,7 @@ class Bspline:
             ValueError: If the call re-elevates and the differentiated direction has
                 an interior knot of multiplicity ``degree + 1`` (a ``C^-1`` knot): the
                 hodograph then repeats that knot more than its own degree allows, and
-                A5.9 cannot walk it.
+                the elevation refuses it.
             ValueError: If the B-spline is rational and the differentiated direction
                 is periodic with a seam that is not C^1 (seam multiplicity at least
                 the degree). The derivative is discontinuous at the seam, so it has
@@ -707,6 +708,19 @@ class Bspline:
         by increasing the degree in each parametric direction and adjusting the
         control points and knot vectors accordingly.
 
+        Every knot keeps its value bit for bit, its multiplicity raised by the
+        increment. Accuracy (derived): along a direction of degree ``p`` elevated
+        by ``t``, each coordinate of each new control point is within
+        ``gamma_K * M`` of the exact elevation of the stored control points, with
+        ``M`` the largest magnitude of that coordinate among them,
+        ``gamma_K = K u / (1 - K u)``, ``u = 2**-53`` and
+        ``K = 6 p t + 3 t**2 - t`` (about ``3 p + 1`` machine epsilons of ``M`` for
+        ``t = 1``), on every knot vector accepted; a ``float32`` result adds half
+        an ulp of ``M``. Each new control point is an average of blossom values of
+        one polynomial piece, formed by knot insertions whose weights lie in
+        ``[0, 1]``, so no knot spacing amplifies rounding. A periodic direction is
+        elevated through its open form, whose conversions are outside this bound.
+
         Args:
             degree_increments (int | Sequence[int]): Number of degrees to
                 increase. If an integer, the same increment is applied to all
@@ -724,10 +738,10 @@ class Bspline:
                 of the binomial-coefficient kernel (``bincoeff_max_n``, 61).
             ValueError: If a direction to be elevated is not periodic and its knot
                 vector is not clamped, meaning a run of ``degree + 1`` equal knots
-                at each end. Elevation is Piegl and Tiller A5.9, which assumes those
-                runs: without the closing one its segment walk reads past the
-                control points, and without the opening one it returns a different
-                function. A periodic direction is converted to its open form first,
+                at each end. Elevation raises the multiplicity of every knot, the end
+                knots included, and computes each new control point from a piece of
+                the domain under it, which the first and last ones have only with
+                those runs. A periodic direction is converted to its open form first,
                 which refuses what :meth:`to_open_bspline` refuses, and is not held
                 to clamped runs.
             ValueError: If a direction to be elevated is periodic of degree 0. Its
@@ -735,8 +749,8 @@ class Bspline:
                 degree, a discontinuous seam that no periodic space holds, so closing
                 it again refuses it; elevate :meth:`to_open_bspline` instead.
             ValueError: If a knot of a direction to be elevated repeats more than
-                ``degree + 1`` times (a space of degree 0 accepts one; A5.9 cannot
-                walk it).
+                ``degree + 1`` times (a space of degree 0 accepts one; its elevated
+                form would repeat it more than the new degree allows).
             ValueError: If a periodic direction to be elevated has a knot vector that is
                 not periodic (its seam repeated a different number of times at the
                 two ends, or knots past the domain that are not the images of its

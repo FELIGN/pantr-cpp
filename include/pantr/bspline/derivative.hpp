@@ -272,8 +272,8 @@ template <StorageFloat T>
 ///     value_error: `direction` is out of range; the degree there is 0; `b` is rational; the
 ///         degree exceeds the exactness envelope of the binomial kernel (`bincoeff_max_n`); or the
 ///         hodograph's own knot vector, `knots[1:-1]` at degree `p - 1`, is not clamped or repeats
-///         a knot more than `p` times, since re-elevating it runs A5.9 and A5.9 assumes it is
-///         clamped and cannot walk such a run. A direction clamped at both ends yields a clamped
+///         a knot more than `p` times, since re-elevating it needs a clamped vector and cannot
+///         raise such a run above its new degree. A direction clamped at both ends yields a clamped
 ///         hodograph, and so does **any** direction of degree 1, whose hodograph is degree 0 and
 ///         has no end runs to lack; every other unclamped direction is refused. Clamped is not
 ///         enough, though: an interior knot of multiplicity `p + 1` (a `C^-1` knot) becomes a run
@@ -286,9 +286,10 @@ template <StorageFloat T>
                                                             long long direction) {
   detail::check_derivative_request(b, direction, "derivative_keep_degree_nonrational");
   const auto dir = static_cast<std::size_t>(direction);
-  // Re-elevating from `p - 1` back to `p` builds the Bézier table from `C(p, i)`. This is the only
-  // degree-elevating path a caller can reach without asking for elevation: every derivative of a
-  // *rational* B-spline routes here, `keep_degree` or not.
+  // The degree limit of elevation (`bincoeff_max_n`, once the limit of the Bézier table the
+  // previous elevation kernel built), applied to the re-elevation from `p - 1` back to `p`. This is
+  // the only degree-elevating path a caller can reach without asking for elevation: every
+  // derivative of a *rational* B-spline routes here, `keep_degree` or not.
   const int p0 = b.space().spaces()[dir].degree();
   check_bincoeff_envelope(
       p0, "Degree-preserving derivative of a degree-" + std::to_string(p0) + " B-spline");
@@ -309,11 +310,11 @@ template <StorageFloat T>
         // Derivative (degree p to p - 1) and degree elevation (p - 1 to p), on arrays.
         const NdArray<T> deriv = derivative_ctrl_1d<T>(knots, p, pts);
         const std::span<const T> deriv_knots = knots.subspan(1, knots.size() - 2);
-        // A5.9's precondition, checked on the vector that actually reaches it rather than on the
-        // space: an original clamped at both ends implies `knots[1:-1]` is too, and the converse
-        // does not hold, so testing the original would refuse a direction this path serves
+        // The elevation's precondition, checked on the vector that actually reaches it rather than
+        // on the space: an original clamped at both ends implies `knots[1:-1]` is too, and the
+        // converse does not hold, so testing the original would refuse a direction this path serves
         // correctly. `p == 1` is that case and it is not a loophole: the hodograph is degree 0,
-        // whose domain is its whole knot vector, so A5.9 asks nothing of its ends and
+        // whose domain is its whole knot vector, so elevation asks nothing of its ends and
         // re-elevating it is right whatever the original's ends were. The difference quotient
         // above assumes nothing about the ends either, which is why the plain derivative stays
         // available on an unclamped non-rational direction.

@@ -9,8 +9,9 @@
 // construction guarantees are checked (the end values, the multiplicities, the interpolation of
 // the breakpoints in the Bezier form), not a value. Tolerances are the conservative tier of
 // `pantr::tolerance` times the control-point scale (a long accumulation, or a condition number up
-// to about 1e3): A5.9 ends with inverse knot insertions whose weights leave [0, 1], and the knot
-// spans of the cases below keep that amplification far under a thousand.
+// to about 1e3). Elevation forms every new control point by convex knot insertions, within a bound
+// linear in the degree (`detail::degree_elevate_kernel`; tests/test_degree_elevation_accuracy.py
+// holds it to that bound against an exact elevation), so for elevation the tier is generous.
 #include <doctest/doctest.h>
 
 #include "bspline_test_support.hpp"
@@ -234,8 +235,8 @@ TEST_CASE("degree elevation: refusals and their messages") {
         "<no exception>");
   const std::string got =
       message_of([&] { static_cast<void>(elevate<double>(unclamped, {0, 1})); });
-  CHECK(got.find("Degree elevation in direction 1 needs a clamped knot vector: A5.9 takes the "
-                 "first 3 coefficients as the first Bézier segment") == 0);
+  CHECK(got.find("Degree elevation in direction 1 needs a clamped knot vector: elevation raises "
+                 "the multiplicity of every knot, the end knots included") == 0);
   CHECK(got.find("this vector does not open or close with one.") != std::string::npos);
   const std::vector<Dir> half = {{{0, 0, 0, 0.5, 1, 2, 3}, 2}};
   const bs::Bspline<double> half_open = make_spline<double>(half, 1, false, 1U);

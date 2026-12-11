@@ -243,11 +243,12 @@ double refinement_ops(const B& b, std::size_t d, double inserted) {
 }
 
 /// Work of elevating direction `d` of `b` by `increment`, for the GIL decision only: the elevated
-/// direction has `shape[d] + increment * S` rows, `S` the Bezier segments of the knot vector (Piegl
-/// and Tiller A5.9, `bspline::detail::degree_elevate_kernel`), and each row stores its
-/// `b.size() / shape[d]` values. `S` is at least the space's `num_intervals`, since the kernel
-/// splits at every distinct knot value and the space groups them into classes. A lower bound: it
-/// leaves out the Bezier extraction and the blends that form each row.
+/// direction has `shape[d] + increment * S` rows, `S` the distinct knot values less one
+/// (`bspline::detail::degree_elevate_kernel` adds `increment` copies of each), and each row stores
+/// its `b.size() / shape[d]` values. `S` is at least the space's `num_intervals`, since the kernel
+/// tells knot values apart by bits and the space groups them into classes. A lower bound: it leaves
+/// out the knot insertions that form each row, none where every row is a copy (every interior knot
+/// of multiplicity at least the degree).
 template <class B>
 double elevation_ops(const B& b, std::size_t d, double increment) {
   const std::size_t n = b.shape()[d];

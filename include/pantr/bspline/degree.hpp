@@ -1,10 +1,12 @@
 /// @file degree.hpp
-/// @brief Degree elevation (Piegl and Tiller A5.9) and degree reduction of a B-spline.
+/// @brief Degree elevation (blossom form) and degree reduction of a B-spline.
 ///
-/// Elevation follows *The NURBS Book* (Piegl and Tiller, Algorithm A5.9) and the MATLAB NURBS
-/// Toolbox layer. Reduction decomposes the spline into Bézier segments and applies a precomputed
-/// reduction operator (`bezier::cached_reduction_operator`) to each. A periodic direction is
-/// converted to open form, processed and converted back, so that periodicity is preserved.
+/// Elevation computes each new control point as an average of blossom values of one polynomial
+/// piece, each obtained by convex knot insertions (`detail::degree_elevate_kernel`), so its error
+/// stays within a bound linear in the degree on every knot vector. Reduction decomposes the spline
+/// into Bézier segments and applies a precomputed reduction operator
+/// (`bezier::cached_reduction_operator`) to each. A periodic direction is converted to open form,
+/// processed and converted back, so that periodicity is preserved.
 ///
 /// The kernels compare knots with `==`, where the rest of the library compares them within the
 /// space's tolerance. The two agree on every knot vector a `BsplineSpace1D` holds: the space snaps
@@ -43,14 +45,13 @@ namespace pantr::bspline {
 
 /// Report which ends of a knot vector carry a run of `degree + 1` equal knots.
 ///
-/// Bit-identity rather than a tolerance, because a run is what `detail::degree_elevate_kernel`
-/// finds by comparing knots with `==`: a run that ties only to within a tolerance is no run to the
-/// algorithm, whatever it is to a reader.
+/// Bit-identity rather than a tolerance, because a run is what the degree kernels find by
+/// comparing knots with `==`: a run that ties only to within a tolerance is no run to the
+/// algorithms, whatever it is to a reader.
 ///
 /// At `degree == 0` both runs are one knot long and the answer is `(true, true)` for any vector.
-/// That is right rather than vacuous: a degree-0 curve's domain is the whole knot vector, so the
-/// kernel's opening assumption holds by construction and its segment walk terminates on the
-/// amended `b <= m` bound rather than on a closing run.
+/// That is right rather than vacuous: a degree-0 curve's domain is the whole knot vector, so every
+/// control point already has a piece of the domain under it.
 ///
 /// Args:
 ///     knots (std::span<const T>): A knot vector of `num_coefficients + degree + 1` entries. The
@@ -77,29 +78,30 @@ template <StorageFloat T>
 /// Refuse a knot vector the degree kernels cannot walk: one that is not clamped, or that repeats a
 /// knot more than `degree + 1` times.
 ///
-/// A5.9 needs a run of `degree + 1` equal knots at **each** end, and the kernels check for neither:
+/// Both kernels need a run of `degree + 1` equal knots at **each** end, and check for neither:
 ///
-///   * the **closing** run is what ends the segment walk. Without it the walk steps past the
-///     coefficient array.
-///   * the **opening** run is what makes the first `degree + 1` control points the Bézier form of
-///     the first segment, which the kernel assumes when it seeds `bpts`. Without it the walk stays
-///     in bounds and nothing is raised: the kernel opens its output with `degree + increment + 1`
-///     copies of `knots[0]`, so the result is a different function, over a domain starting at the
-///     vector's first knot rather than at the original domain's own start.
+///   * elevation raises the multiplicity of every knot, the end knots included, and computes each
+///     new control point from a polynomial piece of the domain under it. With a shorter run at an
+///     end, the first or last new control points have no piece of the domain under them, and the
+///     kernel reads its window of knots past the start or the end of the vector;
+///   * reduction walks Bézier segments: the **opening** run is what makes the first `degree + 1`
+///     control points the Bézier form of the first segment, and the **closing** run is what ends
+///     the walk, which without it steps past the coefficient array.
 ///
-/// And no knot may repeat more than `degree + 1` times. The walk takes `degree - multiplicity` as
-/// the number of Bézier segments' worth of control points to carry over, so a run of
-/// `degree + 2` or more (a raw vector, or a space of degree 0: a space of positive degree refuses
-/// one) makes that number less than -1, and the source then wrote below its working arrays. A
-/// derivative whose original has a `C^-1` knot (multiplicity `degree + 1`) hands the kernel such a
-/// run, at degree `degree - 1`.
+/// And no knot may repeat more than `degree + 1` times. Elevation would repeat it more than
+/// `degree + increment + 1` times, which no space of the elevated degree holds; and the reduction
+/// walk takes `degree - multiplicity` as the number of Bézier segments' worth of control points to
+/// carry over, so a run of `degree + 2` or more (a raw vector, or a space of degree 0: a space of
+/// positive degree refuses one) makes that number less than -1, and the source then wrote below its
+/// working arrays. A derivative whose original has a `C^-1` knot (multiplicity `degree + 1`) hands
+/// the elevation such a run, at degree `degree - 1`.
 ///
 /// Args:
 ///     knots (std::span<const T>): The knot vector about to be handed to a kernel.
 ///     degree (int): The degree that vector carries.
 ///     what (std::string_view): Description of the requested operation, for the message.
-///     elevating (bool): Whether the operation is an elevation (the message names A5.9 and the
-///         elevation) or a reduction.
+///     elevating (bool): Whether the operation is an elevation (the message gives the elevation's
+///         reason) or a reduction.
 ///
 /// Raises:
 ///     value_error: Either end run is not bit-identical; or a knot repeats more than
@@ -119,9 +121,10 @@ void check_clamped_knots(std::span<const T> knots, int degree, std::string_view 
     const std::string run = std::to_string(degree + 1);
     if (elevating) {
       throw value_error(
-          std::string(what) + " needs a clamped knot vector: A5.9 takes the first " + run +
-          " coefficients as the first Bézier segment and walks segments until a run of equal "
-          "knots reaches the last knot, so it needs a run of " +
+          std::string(what) +
+          " needs a clamped knot vector: elevation raises the multiplicity of every knot, the end "
+          "knots included, and computes each new control point from a piece of the domain under "
+          "it, which the first and last new control points have only with a run of " +
           run + " equal knots at each end, and this vector does not " + ends +
           " with one. Elevating an unclamped direction is not supported; "
           "`Bspline.to_open_bspline` converts one to a clamped form that can be elevated.");
@@ -155,268 +158,332 @@ void check_clamped_knots(std::span<const T> knots, int degree, std::string_view 
 
 namespace detail {
 
-/// Degree elevate a B-spline curve by `increment` (A5.9, in the robust form of the source).
+/// Grow every run of equal knots by `increment` copies of its value.
 ///
-/// Implements a robust version of Piegl and Tiller Algorithm A5.9 (degree elevate a B-spline
-/// curve). Elevation preserves smoothness: a breakpoint where the spline is `C^s` stays `C^s`, so
-/// its multiplicity goes from `m` to `m + t`, which is what the knot-writing step emits. That
-/// includes `m = degree + 1`, a `C^-1` breakpoint: the two adjacent Bézier segments share no
-/// control point there, so the segment after it starts contributing at its own coefficient 0
-/// rather than at 1. How many of its coefficients that pass writes still depends on the
-/// breakpoint that *closes* the segment, through `rbz`, exactly as in the published algorithm.
+/// The copies are of the stored value, so the result holds the original knots bit for bit, each
+/// multiplicity raised by `increment`: the knot vector of the elevated space.
 ///
-/// Arithmetic, as the kernel this replaces: the Bézier coefficient table `bezalfs` and the blending
-/// weights `alfs` are `double`; the knots, control points and the working rows are of the storage
-/// type; the knot ratios are formed in it; a blend is formed in `double` where one factor is a
-/// `double` and rounded to the storage type on every store.
+/// Args:
+///     knots (std::span<const T>): A non-decreasing knot vector.
+///     increment (int): The copies to add per run, at least 0.
+///
+/// Returns:
+///     std::vector<T>: The grown knot vector.
+template <StorageFloat T>
+[[nodiscard]] std::vector<T> grow_multiplicities(std::span<const T> knots, int increment) {
+  std::vector<T> out;
+  out.reserve(knots.size() * (static_cast<std::size_t>(increment) + 1));
+  for (std::size_t i = 0; i < knots.size(); ++i) {
+    out.push_back(knots[i]);
+    if (i + 1 == knots.size() || !(knots[i + 1] == knots[i])) {
+      out.insert(out.end(), static_cast<std::size_t>(increment), knots[i]);
+    }
+  }
+  return out;
+}
+
+/// The control points of one polynomial piece of a spline over a window of knots, refined by knot
+/// insertion.
+///
+/// The piece is the span `[knots[l], knots[l + 1]]` of a vector of degree `p`. The window holds
+/// `2 p` knots `w` and `p + 1` control points `c`, `c[q]` being the blossom of the piece at
+/// `w[q], ..., w[q + p - 1]`; it starts as `knots[l - p + 1 .. l + p]` and the control points
+/// `l - p .. l`, so `w[p - 1]` and `w[p]` are the ends of the piece. Inserting a knot by Boehm's
+/// rule keeps that identity: a knot at or below the piece's left end enters the lower half and the
+/// first knot and control point leave the window; one at or above its right end enters the upper
+/// half and the last ones leave. Each new control point is `beta c[q - 1] + alpha c[q]` with
+/// `alpha`, `beta` in `[0, 1]` and summing to 1, formed separately from knot differences, so an
+/// insertion never amplifies an error already present. Values are held in `double` for both storage
+/// types.
+///
+/// An insertion mutates the window: it is working storage for `elevate_once`, which copies it to
+/// branch.
+template <StorageFloat T>
+class PieceWindow {
+ public:
+  /// Take the window of the piece `[knots[piece], knots[piece + 1]]`.
+  ///
+  /// Args:
+  ///     knots (std::span<const T>): The knot vector, `piece - degree + 1 >= 0` and
+  ///         `piece + degree < knots.size()`.
+  ///     ctrl (std::span<const double>): The control points, row-major `(n, rank)`.
+  ///     rank (std::size_t): The coordinates per control point.
+  ///     piece (std::size_t): The span index `l`, at least `degree`.
+  ///     degree (std::size_t): The degree `p`, at least 1.
+  PieceWindow(std::span<const T> knots, std::span<const double> ctrl, std::size_t rank,
+              std::size_t piece, std::size_t degree)
+      : knots_(knots.begin() + static_cast<std::ptrdiff_t>(piece + 1 - degree),
+               knots.begin() + static_cast<std::ptrdiff_t>(piece + degree + 1)),
+        ctrl_(ctrl.begin() + static_cast<std::ptrdiff_t>((piece - degree) * rank),
+              ctrl.begin() + static_cast<std::ptrdiff_t>((piece + 1) * rank)),
+        rank_(rank),
+        p_(degree) {}
+
+  /// Insert a knot at or below the piece's left end, at or above the window's first knot.
+  ///
+  /// Args:
+  ///     x (T): The knot, in `[w[0], w[p - 1]]`.
+  void insert_below(T x) {
+    // `s` is the first window knot above `x`, in `[1, p]` by the precondition. New control point
+    // `q` (`1 .. p + 1`, stored at `q - 1`) is a blend while `x` is among its knots (`q <= s`; its
+    // knots cannot all precede `x`, since `q + p > p >= s`) and `c[q - 1]`, already in place,
+    // after. Ascending order reads `c[q]` before it is overwritten.
+    const auto s = static_cast<std::size_t>(std::upper_bound(knots_.begin(), knots_.end(), x) -
+                                            knots_.begin());
+    for (std::size_t q = 1; q <= s; ++q) {
+      blend(q, q - 1, x);
+    }
+    knots_.erase(knots_.begin());
+    knots_.insert(knots_.begin() + static_cast<std::ptrdiff_t>(s - 1), x);
+  }
+
+  /// Insert a knot at or above the piece's right end.
+  ///
+  /// Args:
+  ///     x (T): The knot, at least `w[p]`.
+  void insert_above(T x) {
+    // `s` is the first window knot above `x`, at least `p + 1` by the precondition, so control
+    // point `q <= p` is `c[q]` when `q + p <= s` and a blend otherwise. Descending order reads
+    // `c[q - 1]` before it is overwritten.
+    const auto s = static_cast<std::size_t>(std::upper_bound(knots_.begin(), knots_.end(), x) -
+                                            knots_.begin());
+    for (std::size_t k = 0; k < p_; ++k) {
+      const std::size_t q = p_ - k;
+      if (q + p_ <= s) {
+        break;
+      }
+      blend(q, q, x);
+    }
+    knots_.insert(knots_.begin() + static_cast<std::ptrdiff_t>(s), x);
+    knots_.pop_back();
+  }
+
+  /// Get coordinate `c` of local control point `q`.
+  ///
+  /// Args:
+  ///     q (std::size_t): The local index, in `[0, p]`.
+  ///     c (std::size_t): The coordinate.
+  ///
+  /// Returns:
+  ///     double: The blossom of the piece at `w[q], ..., w[q + p - 1]`, coordinate `c`.
+  [[nodiscard]] double value(std::size_t q, std::size_t c) const { return ctrl_[q * rank_ + c]; }
+
+ private:
+  /// Store `beta c[q - 1] + alpha c[q]` at `dst`, the Boehm combination for the knot `x`.
+  ///
+  /// The callers' ranges give `w[q - 1] <= x < w[q + p - 1]`, so the denominator is positive and
+  /// both weights are in `[0, 1]`.
+  void blend(std::size_t q, std::size_t dst, T x) {
+    const auto lo = static_cast<double>(knots_[q - 1]);
+    const auto hi = static_cast<double>(knots_[q + p_ - 1]);
+    const auto xd = static_cast<double>(x);
+    const double den = hi - lo;
+    const double alpha = (xd - lo) / den;
+    const double beta = (hi - xd) / den;
+    for (std::size_t c = 0; c < rank_; ++c) {
+      ctrl_[dst * rank_ + c] = beta * ctrl_[(q - 1) * rank_ + c] + alpha * ctrl_[q * rank_ + c];
+    }
+  }
+
+  std::vector<T> knots_;
+  std::vector<double> ctrl_;
+  std::size_t rank_;
+  std::size_t p_;
+};
+
+/// Elevate the degree of a clamped B-spline by one, in `double`.
+///
+/// New control point `i` is the blossom of the elevated spline at the `p + 1` knots
+/// `R = e[i + 1 .. i + p + 1]` of the elevated vector `e`, which for a polynomial piece is the
+/// average of its degree-`p` blossom over the `p + 1` ways of leaving one of `R` out. With every
+/// value of `R` the same, that blossom is an original control point, copied. Otherwise the piece
+/// whose left end is the smallest value of `R` lies inside the support, and the blossom at `R`
+/// minus one knot is a control point of that piece's window (`PieceWindow`) once the knots of `R`
+/// the window lacks are inserted: the window then holds `R` as consecutive knots, every value
+/// strictly inside `R` carrying one more copy than the original vector. Leaving out the first or
+/// the last knot reads two neighbouring control points of one refinement; leaving out a value
+/// strictly inside `R` takes its own refinement with that value's extra copy not inserted. Leaving
+/// out copies of one value gives one blossom, weighted by the copies.
+///
+/// Cost: at most `p` such refinements per control point, each of at most `p - 1` insertions of
+/// `O(p * rank)`, so `O(p^3 * rank)` per control point.
+///
+/// Args:
+///     degree (int): The degree `p`.
+///     knots (std::span<const T>): The clamped knot vector.
+///     elevated (std::span<const T>): `grow_multiplicities(knots, 1)`.
+///     ctrl (std::span<const double>): The control points, row-major `(n, rank)`.
+///     rank (std::size_t): The coordinates per control point.
+///
+/// Returns:
+///     std::vector<double>: The elevated control points, row-major `(elevated.size() - p - 2,
+///     rank)`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::vector<double> elevate_once(int degree, std::span<const T> knots,
+                                               std::span<const T> elevated,
+                                               std::span<const double> ctrl, std::size_t rank) {
+  const auto p = static_cast<std::size_t>(degree);
+  const std::size_t n_new = elevated.size() - p - 2;
+  std::vector<double> out(n_new * rank);
+  // The distinct values of `R` above its smallest: the value, its copies in `R`, and how many of
+  // them the window lacks.
+  struct Knot {
+    T value{};
+    std::size_t in_run{};
+    std::size_t missing{};
+  };
+  std::vector<Knot> upper;
+  std::vector<double> acc(rank);
+  const auto index_of = [&knots](typename std::span<const T>::iterator it) {
+    return static_cast<std::size_t>(it - knots.begin());
+  };
+  for (std::size_t i = 0; i < n_new; ++i) {
+    const std::span<const T> run = elevated.subspan(i + 1, p + 1);
+    const T lo = run.front();
+    const T hi = run.back();
+    if (lo == hi) {
+      // The support's piece left of `lo` where it has one, else the piece right of it. Its blossom
+      // at `p` copies of `lo` is the control point whose interior knots are those copies.
+      const std::size_t src =
+          elevated[i] < lo ? index_of(std::lower_bound(knots.begin(), knots.end(), lo)) - 1
+                           : index_of(std::upper_bound(knots.begin(), knots.end(), lo)) - 1 - p;
+      std::copy_n(ctrl.begin() + static_cast<std::ptrdiff_t>(src * rank), rank,
+                  out.begin() + static_cast<std::ptrdiff_t>(i * rank));
+      continue;
+    }
+    // The piece `[knots[l], knots[l + 1]]`, `knots[l]` the last copy of `lo`.
+    const std::size_t l = index_of(std::upper_bound(knots.begin(), knots.end(), lo)) - 1;
+    const std::span<const T> lower_half = knots.subspan(l + 1 - p, p);
+    const std::span<const T> upper_half = knots.subspan(l + 1, p);
+    const auto count = [](std::span<const T> s, T v) {
+      const auto [a, b] = std::equal_range(s.begin(), s.end(), v);
+      return static_cast<std::size_t>(b - a);
+    };
+    const std::size_t lo_in_run = count(run, lo);
+    const std::size_t lo_in_window = count(lower_half, lo);
+    upper.clear();
+    for (std::size_t j = lo_in_run; j < run.size();) {
+      const std::size_t copies = count(run.subspan(j), run[j]);
+      const std::size_t present = count(upper_half, run[j]);
+      upper.push_back(
+          {.value = run[j], .in_run = copies, .missing = copies > present ? copies - present : 0});
+      j += copies;
+    }
+
+    PieceWindow<T> base(knots, ctrl, rank, l, p);
+    for (std::size_t k = lo_in_window; k < lo_in_run; ++k) {
+      base.insert_below(lo);
+    }
+    // The refinement leaving one copy of `upper[skip]` out, or none for `skip == upper.size()`.
+    const auto refine = [&upper, &base](std::size_t skip) {
+      PieceWindow<T> w = base;
+      for (std::size_t v = 0; v < upper.size(); ++v) {
+        const std::size_t inserts = upper[v].missing - (v == skip ? 1 : 0);
+        for (std::size_t k = 0; k < inserts; ++k) {
+          w.insert_above(upper[v].value);
+        }
+      }
+      return w;
+    };
+    // `R` starts at window knot `p - lo_in_run`: leaving out its last knot reads that control
+    // point, leaving out its first reads the next, and a blossom leaving out an inner value, of
+    // which the window then holds one copy fewer above the piece, reads the same index as the
+    // first.
+    const std::size_t q0 = p - lo_in_run;
+    const PieceWindow<T> full = refine(upper.size());
+    const auto lo_weight = static_cast<double>(lo_in_run);
+    const auto hi_weight = static_cast<double>(upper.back().in_run);
+    for (std::size_t c = 0; c < rank; ++c) {
+      acc[c] = lo_weight * full.value(q0 + 1, c) + hi_weight * full.value(q0, c);
+    }
+    for (std::size_t v = 0; v + 1 < upper.size(); ++v) {
+      const PieceWindow<T> w = refine(v);
+      const auto weight = static_cast<double>(upper[v].in_run);
+      for (std::size_t c = 0; c < rank; ++c) {
+        acc[c] += weight * w.value(q0, c);
+      }
+    }
+    const auto divisor = static_cast<double>(p + 1);
+    for (std::size_t c = 0; c < rank; ++c) {
+      out[i * rank + c] = acc[c] / divisor;
+    }
+  }
+  return out;
+}
+
+/// Degree elevate a B-spline curve by `increment`.
+///
+/// Elevation preserves smoothness: a breakpoint where the spline is `C^s` stays `C^s`, so its
+/// multiplicity goes from `m` to `m + increment` (`grow_multiplicities`), `m = degree + 1` (a
+/// `C^-1` breakpoint) included. The control points are computed one degree at a time
+/// (`elevate_once`): each is an average, with integer weights, of blossom values of one polynomial
+/// piece, every one of them formed from the piece's control points by Boehm knot insertions, whose
+/// weights lie in `[0, 1]`. So the exact map from old to new control points is nonnegative with
+/// unit row sums, and no step of its evaluation amplifies rounding.
+///
+/// Accuracy (derived). With `u = 2^-53` and `gamma_k = k u / (1 - k u)`, every coordinate of every
+/// new control point is within `gamma_K M` of the exact elevation of the stored control points,
+/// `M` the largest magnitude of that coordinate among them and `K = 6 p t + 3 t^2 - t` for degree
+/// `p` and increment `t` (`6 p + 2` for `t = 1`); a `float` result is rounded once more, adding
+/// half an ulp of `M`. The argument: a Boehm combination of computed weights is within `gamma_5
+/// max(|a|, |b|)` of the exact combination of its inputs, and its exact weights are convex, so at
+/// most `p` insertions leave a blossom value within `gamma_{5p} M`; the weighted sum and the
+/// division by `p + 1` add `p + 2` roundings per term; a later degree step passes earlier errors
+/// through unamplified, so the steps' exponents add. `tests/test_degree_elevation_accuracy.py`
+/// carries the argument in full and holds the kernel to the bound against an exact elevation.
+///
+/// Arithmetic: knots are compared in the storage type, by `==` on bits; knot differences, weights
+/// and control points are `double` for both storage types, and the result is rounded to the storage
+/// type once, at the end.
+///
+/// Cost: `O(p^3 * rank)` per new control point and degree step (`elevate_once`). The cheaper
+/// Bézier route (decompose, elevate each segment, remove the knots again) is not used: knot
+/// removal has weights outside `[0, 1]` and amplifies rounding without bound on graded or nearly
+/// coincident knots (#163).
 ///
 /// Args:
 ///     degree (int): Original degree.
 ///     ctrl (mdview<const T, 2>): Control points, extents `(n_pts, rank)`.
 ///     knots (std::span<const T>): Knot vector, **clamped**: a run of `degree + 1` bit-identical
-///         knots at each end. The closing run is what ends the segment walk and the opening one is
-///         what makes the first `degree + 1` control points a Bézier segment; `check_clamped_knots`
-///         is the check that establishes both.
+///         knots at each end, so that every new control point has a piece of the domain under it,
+///         and no knot repeated more than `degree + 1` times; `check_clamped_knots` is the check
+///         that establishes both.
 ///     increment (int): How much to increase the degree, at least 1.
 ///
 /// Returns:
 ///     KnotsAndCtrl<T>: The new knot vector and the new control points `(n_new, rank)`.
 ///
 /// Note:
-///     Inputs are assumed to be correct (no validation performed): a clamped knot vector, a net
-///     matching it, and `degree + increment <= bincoeff_max_n`. For general use, call
-///     `elevate_degree_1d`.
+///     Inputs are assumed to be correct (no validation performed): a clamped knot vector and a net
+///     matching it. For general use, call `elevate_degree_1d`.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> degree_elevate_kernel(int degree, mdview<const T, 2> ctrl,
                                                     std::span<const T> knots, int increment) {
-  using Index = std::ptrdiff_t;
   const std::size_t n_pts = ctrl.extent(0);
   const std::size_t rank = ctrl.extent(1);
-  const Index d = degree;
-  const Index t = increment;
-
-  const auto n = static_cast<Index>(n_pts) - 1;
-  const Index ph = d + t;
-  const Index ph2 = ph / 2;
-
-  const auto sz = [](Index v) { return static_cast<std::size_t>(v); };
-  std::vector<double> bezalfs(sz((d + 1) * (ph + 1)), 0.0);
-  std::vector<T> bpts(sz(d + 1) * rank, T{0});
-  std::vector<T> ebpts(sz(ph + 1) * rank, T{0});
-  std::vector<T> nextbpts(sz(d + 1) * rank, T{0});
-  std::vector<double> alfs(sz(d), 0.0);
-  const auto bz = [&](Index j, Index i) -> double& { return bezalfs[sz(j * (ph + 1) + i)]; };
-  const auto row = [rank](std::vector<T>& v, Index r, std::size_t c) -> T& {
-    return v[static_cast<std::size_t>(r) * rank + c];
-  };
-
-  const Index m = n + d + 1;
-
-  // Compute the Bézier degree elevation coefficients.
-  bz(0, 0) = 1.0;
-  bz(d, ph) = 1.0;
-  for (Index i = 1; i <= ph2; ++i) {
-    const double inv = 1.0 / bincoeff(ph, i);
-    const Index mpi = (std::min)(d, i);
-    for (Index j = (std::max)(Index{0}, i - t); j <= mpi; ++j) {
-      bz(j, i) = inv * bincoeff(d, j) * bincoeff(t, i - j);
+  std::vector<double> values(n_pts * rank);
+  for (std::size_t i = 0; i < n_pts; ++i) {
+    for (std::size_t c = 0; c < rank; ++c) {
+      values[i * rank + c] = static_cast<double>(ctrl(i, c));
     }
   }
-  for (Index i = ph2 + 1; i < ph; ++i) {
-    const Index mpi = (std::min)(d, i);
-    for (Index j = (std::max)(Index{0}, i - t); j <= mpi; ++j) {
-      bz(j, i) = bz(d - j, ph - i);
-    }
+  std::vector<T> current(knots.begin(), knots.end());
+  for (int step = 0; step < increment; ++step) {
+    std::vector<T> next = grow_multiplicities<T>(std::span<const T>(current), 1);
+    values = elevate_once<T>(degree + step, std::span<const T>(current), std::span<const T>(next),
+                             std::span<const double>(values), rank);
+    current = std::move(next);
   }
-
-  Index kind = ph + 1;
-  Index r = -1;
-  Index a = d;
-  Index b = d + 1;
-  Index cind = 1;
-  T ua = knots[0];
-
-  // More than enough space for the new arrays. Both outputs follow their own input's storage type.
-  const std::size_t max_new_knots = knots.size() + static_cast<std::size_t>(t) * knots.size();
-  const std::size_t max_new_rows = n_pts + static_cast<std::size_t>(t) * knots.size();
-  std::vector<T> ik(max_new_knots, T{0});
-  std::vector<T> ic(max_new_rows * rank, T{0});
-
-  for (std::size_t ii = 0; ii < rank; ++ii) {
-    ic[ii] = ctrl(0, ii);
+  const std::size_t n_new = values.size() / rank;
+  NdArray<T> out_ctrl({n_new, rank}, for_overwrite);
+  T* dst = out_ctrl.data();
+  for (std::size_t k = 0; k < values.size(); ++k) {
+    dst[k] = static_cast<T>(values[k]);
   }
-  for (Index i = 0; i <= ph; ++i) {
-    ik[sz(i)] = ua;
-  }
-  for (Index i = 0; i <= d; ++i) {
-    for (std::size_t ii = 0; ii < rank; ++ii) {
-      row(bpts, i, ii) = ctrl(sz(i), ii);
-    }
-  }
-
-  // `b <= m` rather than A5.9's `b < m`: the loop body runs once per segment, indexed by the last
-  // knot of the run that closes it, so the final segment needs `b == m`. For `d >= 1` the closing
-  // block holds `d + 1` equal knots and the inner run scan reaches `m` on its own, which is why
-  // A5.9 gets away with the strict bound; at `d == 0` that block is a single knot, the scan cannot
-  // advance, and the strict bound drops the last segment together with the closing knots, leaving
-  // a knot vector whose tail is still zero and a domain collapsed to a point. The `break` below is
-  // what the strict bound used to provide.
-  while (b <= m) {
-    Index i = b;
-    while (b < m && knots[sz(b)] == knots[sz(b + 1)]) {
-      ++b;
-    }
-
-    const Index mul = b - i + 1;
-    const T ub = knots[sz(b)];
-    const Index oldr = r;
-    r = d - mul;
-
-    // The first elevated Bézier coefficient this segment contributes. A5.9 assumes interior knots
-    // of multiplicity at most d, where consecutive segments meet C^0 and the junction coefficient
-    // has already been written, so it starts at 1. A knot of multiplicity d + 1 leaves oldr = -1:
-    // the spline is C^-1 there, the segments share nothing, and skipping index 0 would drop a
-    // control point. The first pass through the loop also has oldr = -1 but a == d, and its index 0
-    // really was written, before the loop.
-    Index lbz = 1;
-    if (oldr > 0) {
-      lbz = (oldr + 2) / 2;
-    } else if (oldr < 0 && a != d) {
-      lbz = 0;
-    }
-
-    const Index rbz = r > 0 ? ph - (r + 1) / 2 : ph;
-
-    if (r > 0) {
-      const T numer = static_cast<T>(ub - ua);
-      for (Index q = d; q > mul; --q) {
-        alfs[sz(q - mul - 1)] = static_cast<double>(numer / static_cast<T>(knots[sz(a + q)] - ua));
-      }
-
-      for (Index j = 1; j <= r; ++j) {
-        const Index save = r - j;
-        const Index s = mul + j;
-
-        for (Index q = d; q >= s; --q) {
-          for (std::size_t ii = 0; ii < rank; ++ii) {
-            const double tmp1 = alfs[sz(q - s)] * static_cast<double>(row(bpts, q, ii));
-            const double tmp2 = (1.0 - alfs[sz(q - s)]) * static_cast<double>(row(bpts, q - 1, ii));
-            row(bpts, q, ii) = static_cast<T>(tmp1 + tmp2);
-          }
-        }
-
-        for (std::size_t ii = 0; ii < rank; ++ii) {
-          row(nextbpts, save, ii) = row(bpts, d, ii);
-        }
-      }
-    }
-
-    for (Index k = lbz; k <= ph; ++k) {
-      for (std::size_t ii = 0; ii < rank; ++ii) {
-        row(ebpts, k, ii) = T{0};
-      }
-
-      const Index mpi = (std::min)(d, k);
-      for (Index j = (std::max)(Index{0}, k - t); j <= mpi; ++j) {
-        for (std::size_t ii = 0; ii < rank; ++ii) {
-          const double tmp2 = bz(j, k) * static_cast<double>(row(bpts, j, ii));
-          row(ebpts, k, ii) = static_cast<T>(static_cast<double>(row(ebpts, k, ii)) + tmp2);
-        }
-      }
-    }
-
-    if (oldr > 1) {
-      Index first = kind - 2;
-      Index last = kind;
-      const T den = static_cast<T>(ub - ua);
-      const T bet = static_cast<T>(ub - ik[sz(kind - 1)]) / den;
-
-      for (Index tr = 1; tr < oldr; ++tr) {
-        Index ii_i = first;
-        Index jj = last;
-        Index kj = jj - kind + 1;
-        while (jj - ii_i > tr) {
-          if (ii_i < cind) {
-            const T alf = static_cast<T>(ub - ik[sz(ii_i)]) / static_cast<T>(ua - ik[sz(ii_i)]);
-            for (std::size_t ii = 0; ii < rank; ++ii) {
-              const T tmp1 = static_cast<T>(alf * ic[sz(ii_i) * rank + ii]);
-              const double tmp2 = (1.0 - static_cast<double>(alf)) *
-                                  static_cast<double>(ic[sz(ii_i - 1) * rank + ii]);
-              ic[sz(ii_i) * rank + ii] = static_cast<T>(static_cast<double>(tmp1) + tmp2);
-            }
-          }
-
-          if (jj >= lbz) {
-            if (jj - tr <= kind - ph + oldr) {
-              const T gam = static_cast<T>(ub - ik[sz(jj - tr)]) / den;
-              for (std::size_t ii = 0; ii < rank; ++ii) {
-                const T tmp1 = static_cast<T>(gam * row(ebpts, kj, ii));
-                const double tmp2 =
-                    (1.0 - static_cast<double>(gam)) * static_cast<double>(row(ebpts, kj + 1, ii));
-                row(ebpts, kj, ii) = static_cast<T>(static_cast<double>(tmp1) + tmp2);
-              }
-            } else {
-              for (std::size_t ii = 0; ii < rank; ++ii) {
-                const T tmp1 = static_cast<T>(bet * row(ebpts, kj, ii));
-                const double tmp2 =
-                    (1.0 - static_cast<double>(bet)) * static_cast<double>(row(ebpts, kj + 1, ii));
-                row(ebpts, kj, ii) = static_cast<T>(static_cast<double>(tmp1) + tmp2);
-              }
-            }
-          }
-
-          ++ii_i;
-          --jj;
-          --kj;
-        }
-
-        --first;
-        ++last;
-      }
-    }
-
-    if (a != d) {
-      for (Index k = 0; k < ph - oldr; ++k) {
-        ik[sz(kind)] = ua;
-        ++kind;
-      }
-    }
-
-    for (Index j = lbz; j <= rbz; ++j) {
-      for (std::size_t ii = 0; ii < rank; ++ii) {
-        ic[sz(cind) * rank + ii] = row(ebpts, j, ii);
-      }
-      ++cind;
-    }
-
-    if (b < m) {
-      for (Index j = 0; j < r; ++j) {
-        for (std::size_t ii = 0; ii < rank; ++ii) {
-          row(bpts, j, ii) = row(nextbpts, j, ii);
-        }
-      }
-      // `r = -1` (a knot of multiplicity `d + 1`) starts the source's loop at index -1, which wraps
-      // to the last row of `bpts` and is overwritten by the last pass of the loop: it starts at 0.
-      for (Index j = (std::max)(r, Index{0}); j <= d; ++j) {
-        for (std::size_t ii = 0; ii < rank; ++ii) {
-          row(bpts, j, ii) = ctrl(sz(b - d + j), ii);
-        }
-      }
-      a = b;
-      ++b;
-      ua = ub;
-    } else {
-      for (Index k = 0; k <= ph; ++k) {
-        ik[sz(kind + k)] = ub;
-      }
-      break;
-    }
-  }
-
-  NdArray<T> out_ctrl({sz(cind), rank}, for_overwrite);
-  std::copy(ic.begin(), ic.begin() + static_cast<std::ptrdiff_t>(sz(cind) * rank), out_ctrl.data());
-  std::vector<T> out_knots(ik.begin(), ik.begin() + static_cast<std::ptrdiff_t>(sz(kind + ph + 1)));
-  return KnotsAndCtrl<T>{std::move(out_knots), std::move(out_ctrl)};
+  return KnotsAndCtrl<T>{std::move(current), std::move(out_ctrl)};
 }
 
 /// Count the Bézier segments a reduction sweep will produce, and the jumps among them.
@@ -635,6 +702,11 @@ template <StorageFloat T>
 
 /// Degree elevate a 1D B-spline by `increment`.
 ///
+/// Accuracy (derived, `detail::degree_elevate_kernel`): each coordinate of each new control point
+/// is within `gamma_K M` of the exact elevation, `M` the largest magnitude of that coordinate among
+/// the control points, `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` for degree
+/// `p` and increment `t`; a `float` result adds half an ulp of `M`. On every knot vector accepted.
+///
 /// Args:
 ///     degree (int): Original degree, `>= 0`.
 ///     ctrl (mdview<const T, 2>): Control points, extents `(n + 1, rank)`.
@@ -760,6 +832,15 @@ namespace detail {
 ///     increments (std::span<const long long>): The degrees to add per direction, `dim` values, at
 ///         least one positive.
 ///
+/// Accuracy (derived, `detail::degree_elevate_kernel`): along a direction of degree `p` elevated by
+/// `t`, each coordinate of each new control point is within `gamma_K M` of the exact elevation of
+/// the stored control points, `M` the largest magnitude of that coordinate among them,
+/// `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` (about `(3 p + 1)` machine
+/// epsilons of `M` for `t = 1`), on every knot vector accepted; a `float` result adds half an ulp
+/// of `M`. Elevating several directions composes those bounds, each step's exact map being
+/// nonnegative with unit row sums. A periodic direction is elevated through its open form, whose
+/// conversions back and forth are not covered by this bound.
+///
 /// Returns:
 ///     Bspline<T>: The B-spline of the same mapping at the elevated degrees.
 ///
@@ -793,8 +874,9 @@ template <StorageFloat T>
     throw value_error("At least one degree increment must be positive.");
   }
 
-  // The Bézier coefficient table is built from `C(degree + inc, i)`, so the elevated degree is what
-  // has to stay in range.
+  // The envelope was the limit of the Bézier coefficient table `C(degree + inc, i)` that the
+  // previous kernel built. The blossom kernel builds none, so the check is now only the documented
+  // degree limit of elevation, kept as it was (its messages and tests unchanged).
   const BsplineSpace<T> whole = b.space();
   const std::vector<BsplineSpace1D<T>>& spaces = whole.spaces();
   for (std::size_t d = 0; d < spaces.size(); ++d) {
