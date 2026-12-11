@@ -639,6 +639,16 @@ class TestPeriodicInsertKnotsFlag:
         assert isinstance(want, str)
         assert got == want
 
+    def test_degree_0_refusal_matches_the_spline_route(self) -> None:
+        """A periodic space of degree 0 cannot be closed again, and both routes say so alike."""
+        space = BsplineSpace1D(np.arange(0.0, 9.0), 0, periodic=True)
+
+        got = _space_route_outcome(space, [2.5])
+        want = _bspline_route_outcome(space, [2.5])
+
+        assert isinstance(want, str)
+        assert got == want
+
 
 # ---------------------------------------------------------------------------
 # Periodic Bspline: insert_knots and subdivide preserve periodicity

@@ -342,6 +342,17 @@ void def_functions(nb::module_& m, const std::string& suffix) {
         },
         nb::arg("knots").noconvert(), nb::arg("degree"), nb::arg("new_knots").noconvert(),
         nb::arg("tol"), "Validate new knots and merge them into a knot vector.");
+  m.def(("insert_knots_space" + suffix).c_str(),
+        [](const bspline::BsplineSpace1D<T>& space, const In1D<T>& new_knots) {
+          // The merge writes the `n + m` knots and the multiplicity check reads them again (a
+          // periodic space classes them once more to close them); zero for no new knot.
+          const std::size_t n = space.knots().size();
+          const std::size_t added = new_knots.shape(0);
+          const ReleaseIfLong release(added == 0 ? 0.0 : 2.0 * static_cast<double>(n + added));
+          return bspline::insert_knots_space<T>(space, as_span(new_knots));
+        },
+        nb::arg("space"), nb::arg("new_knots").noconvert(),
+        "Insert knots into a space, keeping a periodic one periodic.");
   m.def(("compute_uniform_subdivision_knots" + suffix).c_str(),
         [](const In1D<T>& knots, long long degree, double tol, long long n_subdivisions,
            std::optional<long long> regularity) {

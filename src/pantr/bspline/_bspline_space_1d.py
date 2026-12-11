@@ -1030,6 +1030,11 @@ class BsplineSpace1D:
     def insert_knots(self, new_knots: npt.ArrayLike) -> BsplineSpace1D:
         """Return a new BsplineSpace1D with additional knots inserted.
 
+        A periodic space stays periodic: the result is the space that
+        :meth:`pantr.bspline.Bspline.insert_knots` gives a spline over this one. A value within
+        ``degree`` spans of the seam is also inserted as its periodic copy across the seam, and
+        a value at the seam raises the multiplicity of the seam knot.
+
         Args:
             new_knots (npt.ArrayLike): 1D array-like of knot values to insert.
                 Must be non-empty.  Values must lie in
@@ -1055,6 +1060,10 @@ class BsplineSpace1D:
                 of each other would move one of them by more than the tolerance.
             ValueError: If the space, built with ``snap_knots=False``, already holds
                 such a run of knots: every insertion into it is refused.
+            ValueError: If the space is periodic of positive degree and the values at
+                the seam would repeat the seam knot more than ``degree`` times.
+            ValueError: If the space is periodic of degree 0: its knot vector has no
+                ghost knots to close again.
         """
         arr = np.asarray(new_knots, dtype=self.dtype)
         if arr.size == 0:
@@ -1062,10 +1071,10 @@ class BsplineSpace1D:
         if arr.ndim != 1:
             raise ValueError(f"new_knots must be a 1D array-like, got shape {arr.shape}")
         f32 = self._knots.dtype == np.float32
-        merged = (
-            _cpp.compute_inserted_knot_vector_f32 if f32 else _cpp.compute_inserted_knot_vector
-        )(self._knots, self._degree, np.ascontiguousarray(arr), self._tol)
-        return BsplineSpace1D(merged, self._degree)
+        handle = (_cpp.insert_knots_space_f32 if f32 else _cpp.insert_knots_space)(
+            self._h, np.ascontiguousarray(arr)
+        )
+        return BsplineSpace1D._from_handle(handle)
 
     def subdivide(self, n_subdivisions: int, regularity: int | None = None) -> BsplineSpace1D:
         """Return a new BsplineSpace1D with each knot span split into equal sub-spans.
@@ -1074,6 +1083,10 @@ class BsplineSpace1D:
         ``n_subdivisions - 1`` uniformly spaced knot values.  Each value is
         repeated ``degree - regularity`` times so that the resulting B-spline
         has ``C^regularity`` continuity at every inserted knot.
+
+        The values are inserted by :meth:`insert_knots`, so a periodic space stays
+        periodic, and a value within ``degree`` spans of the seam is also inserted as its
+        periodic copy across the seam.
 
         Args:
             n_subdivisions (int): Number of equal sub-spans per existing knot

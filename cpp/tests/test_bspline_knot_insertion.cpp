@@ -1062,6 +1062,70 @@ TEST_CASE_TEMPLATE("insert_knots: a periodic direction stays periodic and keeps 
   }
 }
 
+TEST_CASE_TEMPLATE("insert_knots_space: the space insert_knots gives a spline over it", T, double,
+                   float) {
+  // Oracle: `insert_knots` on a spline over the space, whose space is the definition; and, near
+  // the seam, the knots written out (the copy of a value `x` across the seam is `x` shifted by the
+  // period, 6).
+  const std::vector<T> kt =
+      bs::uniform_periodic_knots<T>(6, 2, 1, static_cast<T>(0), static_cast<T>(6));
+  const std::vector<double> knots(kt.begin(), kt.end());
+  const bs::BsplineSpace1D<T> ps(sp(kt), 2, true);
+  const auto n_stored = static_cast<std::size_t>(ps.num_basis());
+  const bs::Bspline<T> per = curve<T>(knots, 2, values(n_stored, 5), true);
+  for (const std::vector<double>& add_d :
+       {std::vector<double>{2.5}, std::vector<double>{0.5}, std::vector<double>{5.5, 0.25},
+        std::vector<double>{0.0}}) {
+    CAPTURE(add_d.front());
+    const std::vector<T> add = cast_all<T>(add_d);
+    const bs::BsplineSpace1D<T> got = bs::insert_knots_space<T>(ps, std::span<const T>(add));
+    const bs::Bspline<T> refined =
+        bs::insert_knots<T>(per, std::vector<std::span<const T>>{std::span<const T>(add)});
+    const auto want = refined.space().spaces()[0];
+    REQUIRE(got.periodic());
+    CHECK(got.degree() == want.degree());
+    CHECK(got.tolerance() == want.tolerance());
+    CHECK(std::vector<T>(got.knots().begin(), got.knots().end()) ==
+          std::vector<T>(want.knots().begin(), want.knots().end()));
+  }
+  const std::vector<T> near_seam = cast_all<T>({0.5});
+  const bs::BsplineSpace1D<T> seam = bs::insert_knots_space<T>(ps, std::span<const T>(near_seam));
+  CHECK(std::vector<T>(seam.knots().begin(), seam.knots().end()) ==
+        cast_all<T>({-2, -1, 0, 0.5, 1, 2, 3, 4, 5, 6, 6.5, 7}));
+  CHECK(seam.num_basis() == ps.num_basis() + 1);
+
+  // A non-periodic space takes the merged knot vector.
+  const std::vector<T> open_kt = cast_all<T>({0, 0, 0, 1, 2, 2, 2});
+  const bs::BsplineSpace1D<T> os(sp(open_kt), 2);
+  const std::vector<T> one = cast_all<T>({0.5});
+  const bs::BsplineSpace1D<T> oref = bs::insert_knots_space<T>(os, std::span<const T>(one));
+  CHECK_FALSE(oref.periodic());
+  CHECK(std::vector<T>(oref.knots().begin(), oref.knots().end()) ==
+        cast_all<T>({0, 0, 0, 0.5, 1, 2, 2, 2}));
+}
+
+TEST_CASE("insert_knots_space: refusals match insert_knots") {
+  const std::vector<double> kt = bs::uniform_periodic_knots<double>(6, 2, 1, 0.0, 6.0);
+  const bs::BsplineSpace1D<double> ps(sp(kt), 2, true);
+  const bs::Bspline<double> per =
+      curve<double>(kt, 2, values(static_cast<std::size_t>(ps.num_basis()), 5), true);
+  for (const std::vector<double>& add : {std::vector<double>{0.0, 6.0}, std::vector<double>{7.0},
+                                         std::vector<double>{3.0, 3.0, 3.0, 3.0}}) {
+    CAPTURE(add.front());
+    std::string want;
+    try {
+      static_cast<void>(bs::insert_knots<double>(
+          per, std::vector<std::span<const double>>{std::span<const double>(add)}));
+    } catch (const pantr::value_error& e) {
+      want = e.what();
+    }
+    REQUIRE_FALSE(want.empty());
+    CHECK_THROWS_WITH_AS(
+        static_cast<void>(bs::insert_knots_space<double>(ps, std::span<const double>(add))),
+        want.c_str(), pantr::value_error);
+  }
+}
+
 TEST_CASE("insert_knots and elevate_degree: a periodic spline far from the origin is not refused") {
   // 11 intervals of the length below, whose knots are not dyadic: at an offset the stored knots
   // are periodic only up to the rounding of their coordinates, so the spline over them has two

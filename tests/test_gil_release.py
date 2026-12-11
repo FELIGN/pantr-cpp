@@ -708,6 +708,21 @@ def _inserted_knot_vector(intervals: int, inserted: int, *, shuffled: bool) -> _
     return setup
 
 
+def _inserted_space(intervals: int, inserted: int, *, periodic: bool) -> _Setup:
+    """Insert ``inserted`` sorted knots into a uniform degree-1 space, open or periodic.
+
+    The binding is called, not the wrapper: it builds the refined space inside the call.
+    """
+
+    def setup() -> Callable[[], object]:
+        space = create_uniform_space(1, intervals, periodic=periodic).spaces[0]
+        h = space._h
+        new = np.linspace(0.0, 1.0, inserted + 2)[1:-1]
+        return lambda: ext.bspline.insert_knots_space(h, new)
+
+    return setup
+
+
 def _subdivision_knots(intervals: int, count: int = 2) -> _Setup:
     """The knots that split every interval of a degree-1 knot vector in ``count`` (the binding)."""
 
@@ -890,6 +905,12 @@ SETUPS: dict[str, _Sized] = {
     # 2 (n + m), n = 1.5e6 + 3 knots and m = 1e6 new ones, which the call also sorts.
     "compute_inserted_knot_vector": lambda s: _inserted_knot_vector(
         1_500_000 * s, 1_000_000 * s, shuffled=True
+    ),
+    # 2 (n + m), as compute_inserted_knot_vector, n = 1.5e6 + 3 knots and m = 1e6 new ones; the
+    # periodic space also opens and closes them, which the estimate leaves out.
+    "insert_knots_space": lambda s: _inserted_space(1_500_000 * s, 1_000_000 * s, periodic=False),
+    "insert_knots_space periodic": lambda s: _inserted_space(
+        1_500_000 * s, 1_000_000 * s, periodic=True
     ),
     # The 4.5e6 + 3 knots, each read for the classes.
     "compute_uniform_subdivision_knots": lambda s: _subdivision_knots(4_500_000 * s),
@@ -1596,6 +1617,9 @@ SHORT_CALLS: dict[str, _Setup] = {
     "Bspline.restrict": _on_spline(3, [300, 300], 3, lambda b: b.restrict([(0.2, 0.7), None])),
     "Bspline.split": _on_spline(3, [200, 200], 3, lambda b: b.split(0, 0.3)),
     "compute_inserted_knot_vector": _inserted_knot_vector(100_000, 50_000, shuffled=False),
+    # Smaller than compute_inserted_knot_vector's: building the space, which the estimate leaves
+    # out (no space construction releases the GIL), costs several times the merge.
+    "insert_knots_space": _inserted_space(20_000, 10_000, periodic=True),
     "compute_uniform_subdivision_knots": _subdivision_knots(100_000),
     "elevate_degree": _on_spline(3, [197, 197], 3, lambda b: b.elevate_degree([1, 0])),
     "Bspline.reduce_degree": _on_spline(3, [40, 40], 3, lambda b: b.reduce_degree([1, 0])),
@@ -1648,6 +1672,10 @@ SHORT_CALLS: dict[str, _Setup] = {
     # at scale 1, are not.
     "compute_inserted_knot_vector refused": _refused(
         _inserted_knot_vector(2_200_000, 0, shuffled=False), "must not be empty"
+    ),
+    # No new knot: zero, for a space whose 2.2e6 + 3 knots alone put the estimate above it.
+    "insert_knots_space refused": _refused(
+        _inserted_space(2_200_000, 0, periodic=True), "must not be empty"
     ),
     "compute_uniform_subdivision_knots refused": _refused(
         _subdivision_knots(4_500_000, count=1), "must be >= 2"
