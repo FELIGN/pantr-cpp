@@ -247,8 +247,7 @@ double refinement_ops(const B& b, std::size_t d, double inserted) {
 /// (`bspline::detail::degree_elevate_kernel` adds `increment` copies of each), and each row stores
 /// its `b.size() / shape[d]` values. `S` is at least the space's `num_intervals`, since the kernel
 /// tells knot values apart by bits and the space groups them into classes. A lower bound: it leaves
-/// out the knot insertions that form each row, none where every row is a copy (every interior knot
-/// of multiplicity at least the degree).
+/// out the knot insertions that form each row, which grow with the cube of the degree.
 template <class B>
 double elevation_ops(const B& b, std::size_t d, double increment) {
   const std::size_t n = b.shape()[d];

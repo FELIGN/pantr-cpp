@@ -708,18 +708,19 @@ class Bspline:
         by increasing the degree in each parametric direction and adjusting the
         control points and knot vectors accordingly.
 
-        Every knot keeps its value bit for bit, its multiplicity raised by the
-        increment. Accuracy (derived): along a direction of degree ``p`` elevated
-        by ``t``, each coordinate of each new control point is within
-        ``gamma_K * M`` of the exact elevation of the stored control points, with
-        ``M`` the largest magnitude of that coordinate among them,
-        ``gamma_K = K u / (1 - K u)``, ``u = 2**-53`` and
-        ``K = 6 p t + 3 t**2 - t`` (about ``3 p + 1`` machine epsilons of ``M`` for
-        ``t = 1``), on every knot vector accepted; a ``float32`` result adds half
-        an ulp of ``M``. Each new control point is an average of blossom values of
-        one polynomial piece, formed by knot insertions whose weights lie in
-        ``[0, 1]``, so no knot spacing amplifies rounding. A periodic direction is
-        elevated through its open form, whose conversions are outside this bound.
+        Along a non-periodic direction every knot keeps its value bit for bit, its
+        multiplicity raised by the increment. Accuracy (derived): along a direction of
+        degree ``p`` elevated by ``t``, each coordinate of each new control point is within
+        ``gamma_K * M`` of the exact elevation of the stored control points, with ``M`` the
+        largest magnitude of that coordinate among them, ``gamma_K = K u / (1 - K u)``,
+        ``u = 2**-53`` and ``K = 6 p t + 3 t**2 - t`` (about ``3 p + 1`` binary64 machine
+        epsilons of ``M`` for ``t = 1``), on every knot vector accepted, for finite data
+        where no intermediate overflows (control points above about ``DBL_MAX / (p + 1)``,
+        or a knot span past the ``float64`` range, are outside it); a ``float32`` result
+        adds half an ulp of ``M``. Each new control point is an average of blossom values of
+        one polynomial piece, formed by knot insertions whose weights lie in ``[0, 1]``, so
+        no knot spacing amplifies rounding. A periodic direction is elevated through its
+        open form, whose conversions are outside this bound.
 
         Args:
             degree_increments (int | Sequence[int]): Number of degrees to

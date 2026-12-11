@@ -192,8 +192,9 @@ template <StorageFloat T>
 /// rule keeps that identity: a knot at or below the piece's left end enters the lower half and the
 /// first knot and control point leave the window; one at or above its right end enters the upper
 /// half and the last ones leave. Each new control point is `beta c[q - 1] + alpha c[q]` with
-/// `alpha`, `beta` in `[0, 1]` and summing to 1, formed separately from knot differences, so an
-/// insertion never amplifies an error already present. Values are held in `double` for both storage
+/// `alpha`, `beta` in `[0, 1]`, formed separately from knot differences (their computed sum is 1
+/// within three roundings), so an insertion passes an error already present on within a factor
+/// `1 + gamma_5` and adds no amplification of its own. Values are held in `double` for both storage
 /// types.
 ///
 /// An insertion mutates the window: it is working storage for `elevate_once`, which copies it to
@@ -477,7 +478,7 @@ template <StorageFloat T>
                              std::span<const double>(values), rank);
     current = std::move(next);
   }
-  const std::size_t n_new = values.size() / rank;
+  const std::size_t n_new = current.size() - static_cast<std::size_t>(degree + increment) - 1;
   NdArray<T> out_ctrl({n_new, rank}, for_overwrite);
   T* dst = out_ctrl.data();
   for (std::size_t k = 0; k < values.size(); ++k) {
@@ -526,7 +527,7 @@ template <StorageFloat T>
 /// Degree reduce a B-spline curve by `decrement`.
 ///
 /// Decomposes the B-spline into Bézier segments by iterating through knot spans (the same
-/// alpha-blending as the elevation kernel), applies the reduction operator to each segment, and
+/// alpha-blending as knot insertion), applies the reduction operator to each segment, and
 /// stitches the results into a B-spline in Bézier form.
 ///
 /// Because the operator interpolates the segment endpoints, the last control point of one reduced
@@ -705,7 +706,11 @@ template <StorageFloat T>
 /// Accuracy (derived, `detail::degree_elevate_kernel`): each coordinate of each new control point
 /// is within `gamma_K M` of the exact elevation, `M` the largest magnitude of that coordinate among
 /// the control points, `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` for degree
-/// `p` and increment `t`; a `float` result adds half an ulp of `M`. On every knot vector accepted.
+/// `p` and increment `t`; a `float` result adds half an ulp of `M`. On every knot vector accepted,
+/// for finite data where no intermediate overflows: a knot span past the `double` range, or
+/// control points above about `DBL_MAX / (p + 1)`, are outside the bound, and a NaN control point
+/// can reach every new control point of the pieces it touches. The bound holds with or without
+/// `fma` contraction, which only removes roundings.
 ///
 /// Args:
 ///     degree (int): Original degree, `>= 0`.
@@ -719,8 +724,9 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: The degree or the net does not match the knots; `increment < 1`;
-///         `degree + increment` exceeds `bincoeff_max_n`; the knot vector is not clamped; or it
-///         repeats a knot more than `degree + 1` times.
+///         `degree + increment` exceeds `bincoeff_max_n`; the knots are not non-decreasing (a NaN
+///         knot included); the knot vector is not clamped; or it repeats a knot more than
+///         `degree + 1` times.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> elevate_degree_1d(int degree, mdview<const T, 2> ctrl,
                                                 std::span<const T> knots, int increment) {
@@ -730,6 +736,12 @@ template <StorageFloat T>
   }
   const long long elevated = static_cast<long long>(degree) + increment;
   check_bincoeff_envelope(elevated, "Degree elevation to degree " + std::to_string(elevated));
+  // The kernel locates pieces by binary search; a space's knots are sorted, raw ones need not be.
+  for (std::size_t i = 1; i < knots.size(); ++i) {
+    if (!(knots[i] >= knots[i - 1])) {
+      throw value_error("knots must be non-decreasing");
+    }
+  }
   check_clamped_knots<T>(knots, degree, "Degree elevation");
   return detail::degree_elevate_kernel<T>(degree, ctrl, knots, increment);
 }
@@ -835,9 +847,10 @@ namespace detail {
 /// Accuracy (derived, `detail::degree_elevate_kernel`): along a direction of degree `p` elevated by
 /// `t`, each coordinate of each new control point is within `gamma_K M` of the exact elevation of
 /// the stored control points, `M` the largest magnitude of that coordinate among them,
-/// `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` (about `(3 p + 1)` machine
-/// epsilons of `M` for `t = 1`), on every knot vector accepted; a `float` result adds half an ulp
-/// of `M`. Elevating several directions composes those bounds, each step's exact map being
+/// `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` (about `(3 p + 1)` binary64
+/// machine epsilons, `2^-52`, of `M` for `t = 1`), on every knot vector accepted, for finite data
+/// where no intermediate overflows (see `elevate_degree_1d`); a `float` result adds half an ulp of
+/// `M`. Elevating several directions composes those bounds, each step's exact map being
 /// nonnegative with unit row sums. A periodic direction is elevated through its open form, whose
 /// conversions back and forth are not covered by this bound.
 ///
