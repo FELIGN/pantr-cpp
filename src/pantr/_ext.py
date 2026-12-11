@@ -117,10 +117,19 @@ def stale_sources(module_file: str | Path, root: Path) -> list[Path]:
     Returns:
         list[pathlib.Path]: Files under :data:`SOURCE_DIRS` and :data:`PROVIDER_INCLUDE_GLOB`,
         and :data:`SOURCE_FILES`, whose modification time is later than the module's, sorted.
+        Bytecode under a ``__pycache__`` directory is left out: the interpreter writes it when a
+        Python file there is imported (the pantr-mpi version provider in ``bindings/mpi``), so it
+        is never a build input.
     """
     built = Path(module_file).stat().st_mtime_ns
     dirs = [root / d for d in SOURCE_DIRS] + sorted(root.glob(PROVIDER_INCLUDE_GLOB))
-    files = [path for d in dirs if d.is_dir() for path in d.rglob("*") if path.is_file()]
+    files = [
+        path
+        for d in dirs
+        if d.is_dir()
+        for path in d.rglob("*")
+        if path.is_file() and "__pycache__" not in path.relative_to(d).parts
+    ]
     files += [root / f for f in SOURCE_FILES if (root / f).is_file()]
     return sorted(path for path in files if path.stat().st_mtime_ns > built)
 
