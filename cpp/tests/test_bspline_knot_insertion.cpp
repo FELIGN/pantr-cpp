@@ -1104,6 +1104,26 @@ TEST_CASE_TEMPLATE("insert_knots_space: the space insert_knots gives a spline ov
         cast_all<T>({0, 0, 0, 0.5, 1, 2, 2, 2}));
 }
 
+TEST_CASE_TEMPLATE("open_knot_vector: the knots to_open_1d gives", T, double, float) {
+  // Oracle: `to_open_1d`, which builds the open knots by inserting the end copies and trimming,
+  // where `open_knot_vector` pads the kept span directly. A C^0 periodic vector has two copies of
+  // each end (`m_left = m_right = 2`), a C^1 one a single copy.
+  for (const int continuity : {0, 1}) {
+    CAPTURE(continuity);
+    const std::vector<T> kt =
+        bs::uniform_periodic_knots<T>(5, 2, continuity, static_cast<T>(0), static_cast<T>(5));
+    const bs::BsplineSpace1D<T> ps(sp(kt), 2, true);
+    const auto n = static_cast<std::size_t>(ps.num_basis());
+    const std::vector<T> cp = cast_all<T>(values(n, 3));
+    const double tol = ps.tolerance();
+    const bs::KnotsAndCtrl<T> open =
+        bs::to_open_1d<T>(sp(kt), 2, mdview<const T, 2>(cp.data(), n, 1), true, tol);
+    const std::vector<T> got =
+        bs::detail::open_knot_vector<T>(sp(kt), 2, bs::detail::open_ends<T>(sp(kt), 2, true, tol));
+    CHECK(got == std::vector<T>(open.knots.begin(), open.knots.end()));
+  }
+}
+
 TEST_CASE("insert_knots_space: refusals match insert_knots") {
   const std::vector<double> kt = bs::uniform_periodic_knots<double>(6, 2, 1, 0.0, 6.0);
   const bs::BsplineSpace1D<double> ps(sp(kt), 2, true);
