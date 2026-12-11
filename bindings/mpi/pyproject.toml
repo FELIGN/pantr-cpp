@@ -23,33 +23,26 @@ dynamic = ["version"]
 # of the family the wheel was built for. pantr.mpi checks it before loading the extension.
 dependencies = ["mpi4py>=4.0,<5"]
 
+# One version for pantr and pantr-mpi. An in-project provider, since the version is read from
+# pantr's source tree in a tree build and from PKG-INFO in a build from this package's sdist, and
+# scikit-build-core's overrides do not reach [[tool.dynamic-metadata]] (pantr_mpi_version.py).
+[[tool.dynamic-metadata]]
+provider = { path = ".", module = "pantr_mpi_version" }
+field = "version"
+
 [tool.scikit-build]
 minimum-version = "build-system.requires"
-# One version for pantr and pantr-mpi: read from pantr's __init__ in this source tree. Kept in the
-# deprecated tool.scikit-build.metadata table (pantr's pyproject uses [[tool.dynamic-metadata]]),
-# since the override below must read another file when building from the sdist: scikit-build-core
-# 1.1.1 applies overrides to tool.scikit-build alone, reading [[tool.dynamic-metadata]] as written,
-# and refuses the two tables together. So every build of pantr-mpi prints the deprecation warning.
-# An in-project provider, `provider = { path = "...", module = "..." }` under
-# [[tool.dynamic-metadata]] (scikit-build-core's builder/_load_provider.py), reading the tree's
-# __init__ and falling back to PKG-INFO, could replace this table; not done.
-metadata.version.provider = "scikit_build_core.metadata.regex"
-metadata.version.input = "../../src/pantr/__init__.py"
-metadata.version.regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
 wheel.py-api = "cp312"
 wheel.packages = []
 install.components = ["mpi"]
 install.strip = false
 build-dir = "../../build/skbuild-mpi/{wheel_tag}"
 
-# An sdist holds bindings/mpi alone, with no pantr tree two levels up: read the version the sdist
-# recorded in its PKG-INFO, build in a temporary directory, and take pantr's headers from the
-# installed pantr (an empty PANTR_INCLUDE_DIR makes CMakeLists.txt use find_package).
+# An sdist holds bindings/mpi alone, with no pantr tree two levels up: build in a temporary
+# directory, and take pantr's headers from the installed pantr (an empty PANTR_INCLUDE_DIR makes
+# CMakeLists.txt use find_package).
 [[tool.scikit-build.overrides]]
 if.from-sdist = true
-metadata.version.provider = "scikit_build_core.metadata.regex"
-metadata.version.input = "PKG-INFO"
-metadata.version.regex = '^Version:\s*(?P<value>\S+)'
 build-dir = ""
 cmake.define.PANTR_INCLUDE_DIR = ""
 

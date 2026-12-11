@@ -242,10 +242,9 @@ def test_mpi_extra_pins_pantr_mpi_at_this_version() -> None:
     assert f"pantr-mpi=={pantr.__version__}" in extras["mpi"]
     mpi_project = tomllib.loads((root / "bindings/mpi/pyproject.toml").read_text())
     assert f"pantr=={pantr.__version__}" in mpi_project["build-system"]["requires"]
-    version_input = mpi_project["tool"]["scikit-build"]["metadata"]["version"]["input"]
-    assert (root / "bindings/mpi" / version_input).resolve() == (
-        root / "src/pantr/__init__.py"
-    ).resolve()
+    assert mpi_project["tool"]["dynamic-metadata"] == [
+        {"provider": {"path": ".", "module": "pantr_mpi_version"}, "field": "version"}
+    ]
 
 
 def _dev_reaches_pantr_mpi(extras: dict[str, list[str]]) -> list[str]:
