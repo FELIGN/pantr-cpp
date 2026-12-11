@@ -86,9 +86,12 @@ docs = [
   "trame-vuetify>=2,<4",
   "nest-asyncio2>=1,<2",
 ]
-# `dev` pulls in every optional feature extra so that `make install` (these requirements, then
-# `make ext`; there is no editable install) yields a complete contributor environment and CI runs
-# the full suite (no silently skipped viz/MPI/METIS tests).
+# `dev` pulls in every optional feature so that `make install` (these requirements, then `make ext`;
+# there is no editable install) yields a complete contributor environment and CI runs the full suite
+# (no silently skipped viz/MPI/METIS tests). The MPI extra's mpi4py is listed directly rather than as
+# `pantr[mpi]`, whose pantr-mpi pin no index holds before a release is published (`make ext` builds
+# the module in the tree), so that `pip install ".[dev]"` resolves at any commit;
+# tests/test_mpi.py keeps the two lists in agreement.
 dev = [
   "pytest>=7.4,<9",
   "pytest-cov>=4,<6",
@@ -100,7 +103,7 @@ dev = [
   "clang-format==18.1.8",
   "pre-commit>=3.6,<4",
   "import-linter>=2.0,<3",
-  "pantr[mpi]",
+  "mpi4py>=4.0,<5",
   "pantr[metis]",
   "pantr[viz]",
   "pantr[docs]",
@@ -114,11 +117,6 @@ Issues = "https://github.com/FELIGN/pantr/issues"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
-# The version's single source is `__version__` in the package __init__ (CMakeLists.txt checks
-# that include/pantr/version.hpp agrees).
-metadata.version.provider = "scikit_build_core.metadata.regex"
-metadata.version.input = "src/pantr/__init__.py"
-metadata.version.regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
 # One cp312-abi3 wheel per platform serves every CPython >= 3.12 (nanobind STABLE_ABI; the CMake
 # side asks for Python's SABIModule component when PANTR_STABLE_ABI is ON).
 wheel.py-api = "cp312"
@@ -153,6 +151,14 @@ PANTR_BUILD_MPI_MODULE = "OFF"
 # pantrMpiTargets in the wheel's package, so the wheel's contents would depend on the host.
 CMAKE_DISABLE_FIND_PACKAGE_MPI = "ON"
 
+# The version's single source is `__version__` in the package __init__ (CMakeLists.txt checks
+# that include/pantr/version.hpp agrees).
+[[tool.dynamic-metadata]]
+provider = "scikit_build_core.metadata.regex"
+field = "version"
+input = "src/pantr/__init__.py"
+regex = '^__version__[^=]*=\s*"(?P<value>[^"]+)"'
+
 [tool.cibuildwheel]
 # One cp312-abi3 wheel per platform (R8: Linux x86_64 and aarch64, macOS arm64, Windows amd64),
 # built by CI leg 11. No musllinux, no 32-bit Windows (the x86-64 rungs have no 32-bit target).
@@ -178,6 +184,12 @@ before-build = "test \"$(gcc -dumpversion | cut -d. -f1)\" -ge 14"
 # carries no minor version: a 13.4 target is tagged macosx_13_0, which pip would install on 13.0-13.3,
 # where the binary cannot load. 14.0 is the lowest target whose tag says what the binary needs.
 environment = { MACOSX_DEPLOYMENT_TARGET = "14.0" }
+
+[tool.cibuildwheel.windows]
+# delvewheel takes each DLL from the first directory on PATH holding it, which on the runner put a
+# JDK's msvcp140.dll in the wheel. The repair puts the compiling toolset's runtime directory first,
+# then fails when a bundled msvcp140*.dll is older than the toolset's (tools/msvc_runtime.py).
+repair-wheel-command = "python {project}/tools/msvc_runtime.py repair -w {dest_dir} {wheel}"
 
 [tool.importlinter]
 root_package = "pantr"

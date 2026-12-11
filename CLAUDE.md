@@ -53,7 +53,9 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 
 > `tests/mpi/` holds real-MPI smoke tests; they are **skipped** unless `PANTR_RUN_MPI` is set
 > (and run under `mpiexec`). The default `pytest` run collects and skips them. CI runs them in a
-> dedicated `mpi` job (installs OpenMPI, builds `mpi4py` from source, `mpiexec -n {2,3}`).
+> dedicated `mpi` job (installs OpenMPI, builds `mpi4py` from source, `mpiexec -n {2,3}`), and the
+> Linux `pantr-mpi` wheel jobs run them under the MPICH wheel's `mpiexec -n 2` against the installed
+> wheels, failing on any skip (`tools/wheel_test.py --mpiexec`).
 > The level MPI provides is fixed when `mpi4py.MPI` is first imported, so a test cannot choose
 > it: `MPI4PY_RC_THREAD_LEVEL=serialized` in the launching environment gives `SERIALIZED`, where
 > the table's collectives take their nonblocking path (the CI job runs `tests/mpi/` both ways).
@@ -174,6 +176,10 @@ The local suite passing is necessary but not sufficient. Known traps:
   breaks `-Werror`, say) is still on disk from the last good build, so running it tests the old
   code. Run tests only after the build has exited 0, and check that exit status before reading a
   mutation result.
+- **Nothing local lints a workflow's meaning.** pre-commit's `check-yaml` only parses the YAML; no
+  local check reads the expressions, job keys or `run:` scripts under `.github/workflows/`. Lint a
+  change there with actionlint: `pip install actionlint-py shellcheck-py` into a scratch venv and
+  run it with that venv's `bin` first on `PATH`, so each `run:` script goes through shellcheck too.
 - **CI is the finish line, not the push.** After creating a PR, watch it (`gh pr checks <n> --watch`)
   and do not report the work as done until every required check passes. Avoid pushing twice in quick
   succession: `ci.yaml` sets `cancel-in-progress: true`, so a second push cancels the first run's
@@ -260,7 +266,7 @@ own CI cannot see breakage there.
 
 - **The serial core never imports `pantr.mpi`.** This is enforced by an import-linter contract (`make import-lint`, run in CI) and a grimp-based test. New core modules are covered automatically by the test.
 - **MPI imports are lazy.** `import pantr.mpi` succeeds even without `mpi4py`; only `pantr.mpi.require_mpi()` imports it (raising a clear error if absent).
-- **`mpi4py` is an opt-in dependency**, declared in the `mpi` extra. A plain `pip install pantr` is serial-only and MPI-free; `pip install "pantr[mpi]"` adds `mpi4py` (and needs an MPI library). The `dev` extra includes `pantr[mpi]`, so contributor installs always get it.
+- **`mpi4py` is an opt-in dependency**, declared in the `mpi` extra. A plain `pip install pantr` is serial-only and MPI-free; `pip install "pantr[mpi]"` adds `mpi4py` (and needs an MPI library). The `dev` extra lists `mpi4py` itself rather than `pantr[mpi]` (whose `pantr-mpi` pin is on no index before a release; `make ext` builds the module in the tree), so contributor installs always get it and `pip install ".[dev]"` resolves.
 
 Other private modules: `_ext.py` (loads the extension's ISA rung and refuses one built for another interface version), `_parallel.py` (thread control), `_basis_utils.py` (`out` validators), `_testing.py` (test helpers).
 

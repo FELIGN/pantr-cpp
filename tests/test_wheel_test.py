@@ -14,6 +14,7 @@ import ast
 import importlib.util
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 from types import ModuleType
@@ -285,3 +286,174 @@ def test_both_runs_name_each_skipped_failed_and_errored_test(
     assert re.search(_skip_line(module, "planted serial skip"), out), out
     assert "FAILED tests/test_other.py::test_failed" in out
     assert "ERROR tests/test_other.py::test_errored" in out
+
+
+def test_contents_only_checks_the_contents_and_runs_no_suite(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--contents-only`` returns after a clean contents check, and fails on a problem."""
+
+    def no_suite(*args: Any) -> int:
+        raise AssertionError("the suite ran")
+
+    monkeypatch.setattr(wheel_test, "run_suites", no_suite)
+    monkeypatch.setattr(wheel_test, "installed_modules", lambda: {"_pantr"})
+    monkeypatch.setattr(sys, "argv", ["wheel_test.py", str(_ROOT), "--contents-only"])
+    monkeypatch.setattr(wheel_test, "content_problems", lambda root: [])
+    assert wheel_test.main() == 0
+    assert "== wheel contents: modules ['_pantr']" in capsys.readouterr().out
+    monkeypatch.setattr(wheel_test, "content_problems", lambda root: ["planted problem"])
+    assert wheel_test.main() == 1
+    assert "wheel contents: planted problem" in capsys.readouterr().err
+
+
+_FAKE_MPIEXEC = """\
+import os
+import subprocess
+import sys
+
+if sys.argv[1:] == ["--version"]:
+    print("fake mpiexec 1.0")
+    sys.exit(0)
+ranks = int(sys.argv[2])
+codes = [
+    subprocess.run(sys.argv[3:], env=dict(os.environ, FAKE_RANK=str(rank))).returncode
+    for rank in range(ranks)
+]
+sys.exit(max(codes))
+"""
+"""A stand-in for ``mpiexec -n N``: runs the command N times in turn, each with its rank."""
+
+_PLANTED_MPI = """\
+import os
+import pathlib
+import sys
+
+import pytest
+
+
+def test_logs(request):
+    root = pathlib.Path(__file__).resolve().parents[2]
+    rank = os.environ["FAKE_RANK"]
+    row = [
+        os.environ.get("PANTR_RUN_MPI"),
+        os.environ.get("PANTR_TEST_INSTALLED"),
+        os.environ.get("PYTHONUNBUFFERED"),
+        pathlib.Path.cwd().resolve() == root,
+        str(root / "src") in sys.path,
+    ]
+    (root / "ran" / rank).write_text(" ".join(map(str, row)))
+
+
+def test_planted():
+    rank = int(os.environ["FAKE_RANK"])
+    if os.environ.get("PLANTED_SKIP_RANK") == str(rank):
+        pytest.skip("planted skip on one rank")
+    assert os.environ.get("PLANTED_FAIL_RANK") != str(rank)
+"""
+"""A planted ``tests/mpi`` module: one test logs how each rank ran, the other skips or fails on the
+rank the environment names."""
+
+
+def _plant_mpi(root: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plant ``tests/mpi`` and a ``pytest.ini`` that puts ``src`` on the path under ``root``.
+
+    Args:
+        root (pathlib.Path): The planted checkout.
+        monkeypatch (pytest.MonkeyPatch): Replaces the tool's launcher with the fake one.
+    """
+    (root / "src").mkdir()
+    (root / "ran").mkdir()
+    (root / "tests" / "mpi").mkdir(parents=True)
+    (root / "pytest.ini").write_text("[pytest]\npythonpath = src\n")
+    (root / "tests" / "mpi" / "test_planted_mpi.py").write_text(_PLANTED_MPI)
+    launcher = root / "fake_mpiexec.py"
+    launcher.write_text(_FAKE_MPIEXEC)
+    monkeypatch.setattr(wheel_test, "MPIEXEC", (sys.executable, str(launcher)))
+    monkeypatch.setenv("PY_COLORS", "0")
+
+
+def test_run_mpi_tests_runs_every_rank_as_the_wheel_job_needs(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A real run over a planted ``tests/mpi``: each rank in installed mode, MPI tests enabled.
+
+    The log names the launcher and its version before the run.
+    """
+    root = tmp_path.resolve()
+    _plant_mpi(root, monkeypatch)
+    assert wheel_test.run_mpi_tests(root, 2) == 0
+    out = capfd.readouterr().out
+    assert f"== MPI launcher: {shutil.which(sys.executable)}" in out
+    assert "fake mpiexec 1.0" in out
+    rows = {path.name: path.read_text().split() for path in (root / "ran").iterdir()}
+    assert rows == {"0": ["1", "1", "1", "True", "False"], "1": ["1", "1", "1", "True", "False"]}
+
+
+def test_a_skip_on_one_rank_fails_the_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A rank's skip fails the run, though pytest exits 0 there: its ``-rs`` summary names it."""
+    root = tmp_path.resolve()
+    _plant_mpi(root, monkeypatch)
+    monkeypatch.setenv("PLANTED_SKIP_RANK", "1")
+    assert wheel_test.run_mpi_tests(root, 2) == 1
+    out = capfd.readouterr().out
+    assert re.search(
+        _skip_line("tests/mpi/test_planted_mpi.py", "planted skip on one rank"), out
+    ), out
+    assert "1 skip lines across the ranks" in out
+
+
+def test_a_failure_on_one_rank_fails_the_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rank's failing test makes the launcher's nonzero code the run's status."""
+    root = tmp_path.resolve()
+    _plant_mpi(root, monkeypatch)
+    monkeypatch.setenv("PLANTED_FAIL_RANK", "0")
+    assert wheel_test.run_mpi_tests(root, 2) == int(pytest.ExitCode.TESTS_FAILED)
+
+
+def test_mpiexec_needs_the_mpi_wheel_mode() -> None:
+    """``--mpiexec`` alone is refused before any check runs."""
+    result = subprocess.run(
+        [sys.executable, str(_TOOL), str(_ROOT), "--mpiexec", "2"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "--mpiexec needs --mpi-wheel" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        pytest.param(["--contents-only", "--mpi-wheel"], "not allowed with", id="two-modes"),
+        pytest.param(["--mpi-wheel", "--mpiexec", "1"], "at least 2 ranks", id="one-rank"),
+    ],
+)
+def test_conflicting_or_useless_modes_are_refused(arguments: list[str], message: str) -> None:
+    """The modes exclude each other, and a single rank would skip the multi-rank tests."""
+    result = subprocess.run(
+        [sys.executable, str(_TOOL), str(_ROOT), *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert message in result.stderr
+
+
+@pytest.mark.parametrize("variable", ["PY_COLORS", "FORCE_COLOR"])
+def test_a_skip_still_fails_the_run_when_colour_is_forced(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    """Forced colour would wrap ``SKIPPED`` in escape codes and hide it from the count."""
+    root = tmp_path.resolve()
+    _plant_mpi(root, monkeypatch)
+    monkeypatch.delenv("PY_COLORS")
+    monkeypatch.setenv(variable, "1")
+    monkeypatch.setenv("PLANTED_SKIP_RANK", "1")
+    assert wheel_test.run_mpi_tests(root, 2) == 1

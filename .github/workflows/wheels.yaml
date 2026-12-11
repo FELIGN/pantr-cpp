@@ -6,9 +6,10 @@ name: Wheels
 #
 # Artifacts:
 #   wheel-<label>            the pantr cp312-abi3 wheel of one platform, tested against the suite
-#   sdist-pantr              the pantr sdist
+#   sdist-pantr              the pantr sdist, built into a wheel whose contents are checked
 #   wheel-mpi-<label>        the pantr-mpi wheel of one platform (MPICH ABI on Linux, Open MPI on
-#                            macOS; no Windows wheel), built against that platform's pantr wheel
+#                            macOS; no Windows wheel), built against that platform's pantr wheel;
+#                            the Linux ones also run tests/mpi under MPICH's mpiexec
 #   sdist-pantr-mpi          the pantr-mpi sdist, built into a wheel against the pantr wheel
 
 on:
@@ -60,6 +61,15 @@ jobs:
           CXX: ${{ matrix.cxx || 'g++-14' }}
           PANTR_EIGEN_SOURCE_DIR: ${{ github.workspace }}/build/ci-deps/eigen
           CIBW_ENVIRONMENT_LINUX: PANTR_EIGEN_SOURCE_DIR=/project/build/ci-deps/eigen
+      # The repair command checks the bundled C++ runtime already (tools/msvc_runtime.py); this
+      # step checks the wheel that is uploaded, so a CIBW_REPAIR_WHEEL_COMMAND in the environment,
+      # which replaces pyproject's repair command, cannot drop the check. pefile as delvewheel
+      # requires it.
+      - name: The wheel's msvcp140*.dll is no older than the toolset's
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install "pefile>=2024.8.26"
+          python tools/msvc_runtime.py check wheelhouse
       - name: The wheel carries no BeRF-FR file
         shell: bash
         run: |
@@ -93,17 +103,41 @@ jobs:
   pantr-sdist:
     name: "pantr sdist"
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Heuristic: a full source build of the extension, every ISA rung, on a small hosted runner,
+    # with room to spare; the wheel jobs, which also run the suite, get twice as long.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - uses: actions/cache@v5
+        with:
+          path: build/ci-deps/eigen
+          key: eigen-${{ hashFiles('cmake/PantrDependencies.cmake') }}
+      - name: Eigen from the cache, else from GitLab with retries
+        shell: bash
+        run: tools/ci_fetch_eigen.sh build/ci-deps/eigen
       - name: Build and check the sdist
         run: |
           python -m pip install build twine
           python -m build --sdist --outdir dist .
           python -m twine check --strict dist/*
+      # The route of a user with no matching wheel: a file the build needs that sdist.exclude or the
+      # sdist rules drop fails here rather than on their machine. GCC 14, as the manylinux build
+      # asserts ([tool.cibuildwheel.linux]).
+      - name: Build a wheel from the sdist, install it and check its contents
+        env:
+          CC: gcc-14
+          CXX: g++-14
+          PANTR_EIGEN_SOURCE_DIR: ${{ github.workspace }}/build/ci-deps/eigen
+        run: |
+          sudo apt-get install -y ninja-build
+          python -m pip wheel --no-deps -w built dist/pantr-*.tar.gz
+          python -m venv sdist-env
+          sdist-env/bin/pip install built/pantr-*.whl
+          sdist-env/bin/python -c "import pantr; from pantr._ext import ext; print(pantr.__file__, ext.isa)"
+          sdist-env/bin/python tools/wheel_test.py . --contents-only
       - uses: actions/upload-artifact@v7
         with:
           name: sdist-pantr
@@ -114,9 +148,9 @@ jobs:
   # (whose libmpi.so.12 is the MPICH ABI that MPICH, Intel MPI and MVAPICH share) and the macOS
   # wheel against Open MPI; neither library is bundled (the repair step excludes it, and the module
   # links the MPI C API alone, so no libmpicxx is vendored either: the test step fails on any
-  # vendored library or missing licence file). The family is
-  # set explicitly rather than read from mpi.h, so a runner image that changes its MPI fails the
-  # build instead of shipping a wheel of another family.
+  # vendored library or missing licence file). The family is set explicitly, and CMake records it
+  # as given without checking it against mpi.h (bindings/mpi/CMakeLists.txt), so it is this
+  # matrix, not the build, that says which MPI each runner's wheel is built against.
   pantr-mpi:
     name: "pantr-mpi wheel (${{ matrix.label }})"
     needs: [pantr]
@@ -131,11 +165,13 @@ jobs:
             archs: x86_64
             family: mpich
             runtime: mpich
+            mpi-tests: --mpiexec 2
           - os: ubuntu-24.04-arm
             label: linux-aarch64
             archs: aarch64
             family: mpich
             runtime: mpich
+            mpi-tests: --mpiexec 2
           - os: macos-15
             label: macos-arm64
             archs: arm64
@@ -173,11 +209,13 @@ jobs:
             auditwheel repair --exclude libmpi.so.12 -w {dest_dir} {wheel}
           CIBW_REPAIR_WHEEL_COMMAND_MACOS: >-
             delocate-wheel --require-archs {delocate_archs} --exclude libmpi -w {dest_dir} -v {wheel}
-          CIBW_TEST_REQUIRES: ${{ matrix.runtime }}
+          # On Linux the real-MPI tests then run under the mpiexec of the MPICH wheel installed here,
+          # against the installed wheels, and fail on any skip (tools/wheel_test.py --mpiexec).
+          CIBW_TEST_REQUIRES: ${{ matrix.runtime }} pytest>=7.4,<9
           CIBW_TEST_COMMAND: >-
             pip install {project}/wheelhouse-pantr/*.whl &&
             python -c "import pantr.mpi as m; m.require_mpi(); import pantr_mpi; print(pantr_mpi.__file__)" &&
-            python {project}/tools/wheel_test.py {project} --mpi-wheel
+            python {project}/tools/wheel_test.py {project} --mpi-wheel ${{ matrix.mpi-tests }}
       - uses: actions/upload-artifact@v7
         with:
           name: wheel-mpi-${{ matrix.label }}

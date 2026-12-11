@@ -11,6 +11,8 @@ import types
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 import pantr
 import pantr.mpi
@@ -244,6 +246,89 @@ def test_mpi_extra_pins_pantr_mpi_at_this_version() -> None:
     assert (root / "bindings/mpi" / version_input).resolve() == (
         root / "src/pantr/__init__.py"
     ).resolve()
+
+
+def _dev_reaches_pantr_mpi(extras: dict[str, list[str]]) -> list[str]:
+    """Return each route by which the ``dev`` extra reaches pantr-mpi or the ``mpi`` extra.
+
+    Follows every ``pantr[...]`` reference, each extra once, matching requirement names as pip
+    does (normalized, with any version or marker).
+
+    Args:
+        extras (dict[str, list[str]]): The optional dependencies, by extra.
+
+    Returns:
+        list[str]: One route per hit, such as ``dev -> pantr[docs] -> pantr[mpi]``.
+
+    Raises:
+        KeyError: When a ``pantr[...]`` reference names an extra ``extras`` does not define.
+    """
+    routes: list[str] = []
+    seen = {"dev"}
+    pending = [("dev", "dev")]
+    while pending:
+        name, route = pending.pop()
+        for text in extras[name]:
+            req = Requirement(text)
+            project = canonicalize_name(req.name)
+            if project == "pantr-mpi":
+                routes.append(f"{route} -> {text}")
+            elif project == "pantr":
+                for extra in sorted(req.extras):
+                    via = f"{route} -> pantr[{extra}]"
+                    if extra == "mpi":
+                        routes.append(via)
+                    if extra not in seen:
+                        seen.add(extra)
+                        pending.append((extra, via))
+    return routes
+
+
+@pytest.mark.parametrize(
+    ("extras", "routes"),
+    [
+        pytest.param({"dev": ["pantr[mpi]"], "mpi": []}, ["dev -> pantr[mpi]"], id="direct"),
+        pytest.param(
+            {"dev": ["pantr[docs]"], "docs": ["pantr[mpi]"], "mpi": []},
+            ["dev -> pantr[docs] -> pantr[mpi]"],
+            id="through-docs",
+        ),
+        pytest.param(
+            {"dev": ["pantr[viz,mpi]>=0.7; python_version>'3'"], "viz": [], "mpi": []},
+            ["dev -> pantr[mpi]"],
+            id="with-version-and-marker",
+        ),
+        pytest.param({"dev": ["Pantr_MPI==0.7.0"]}, ["dev -> Pantr_MPI==0.7.0"], id="spelled"),
+        pytest.param(
+            {"dev": ["pantr[a]"], "a": ["pantr[b]"], "b": ["pantr[a]", "pantr[dev]", "numpy"]},
+            [],
+            id="cycle",
+        ),
+    ],
+)
+def test_the_dev_check_follows_every_route(extras: dict[str, list[str]], routes: list[str]) -> None:
+    """Every route to pantr-mpi is found, however spelled, and a cycle of extras ends."""
+    assert _dev_reaches_pantr_mpi(extras) == routes
+
+
+def test_dev_extra_carries_the_mpi_extra_but_pantr_mpi() -> None:
+    """``dev`` lists every requirement of the ``mpi`` extra itself, all but pantr-mpi.
+
+    ``dev`` cannot reach ``pantr[mpi]``, directly or through another ``pantr[...]`` extra it names:
+    its pantr-mpi pin is on no index before a release is published, so ``pip install ".[dev]"``
+    would not resolve. The copy must keep up with the extra.
+    """
+    root = Path(__file__).resolve().parents[1]
+    if not (root / "pyproject.toml").exists():
+        pytest.skip("not run from a source tree")
+    extras = tomllib.loads((root / "pyproject.toml").read_text())["project"][
+        "optional-dependencies"
+    ]
+    dev = extras["dev"]
+    assert _dev_reaches_pantr_mpi(extras) == []
+    wanted = [req for req in extras["mpi"] if not req.startswith("pantr-mpi")]
+    assert wanted, extras["mpi"]
+    assert [req for req in wanted if req not in dev] == []
 
 
 def test_mpi_below_funneled_is_refused() -> None:

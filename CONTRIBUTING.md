@@ -23,7 +23,14 @@ Ninja. Run `make ext` again after changing anything under `include/`,
 sources.
 
 The `dev` extra pulls in every optional feature (`mpi`, `metis`, `viz`, `docs`)
-so the full test suite runs with nothing silently skipped.
+so the full test suite runs with nothing silently skipped. For `mpi` it lists
+`mpi4py` itself: the `pantr-mpi` distribution of `pantr[mpi]` is built by
+`make ext` in the tree, and no index holds it before a release is published.
+
+`make install` is the supported route. A direct `pip install ".[dev]"` resolves
+too, but it also compiles and installs a copy of pantr, which the tests do not
+import (`pythonpath = src` puts the tree first) and which no later `make ext`
+updates.
 
 ## Running the checks
 
