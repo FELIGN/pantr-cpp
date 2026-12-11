@@ -130,8 +130,8 @@ The local suite passing is necessary but not sufficient. Known traps:
   (`src/pantr/viz/_scene.py:292`) — they force a render and segfault without a display. Build the
   scene with `Scene.to_plotter()` (`src/pantr/viz/_scene.py:187`) instead. One segfault takes
   down the whole run, coverage included.
-- **The `msvc` job compiles the C++ tests against the Windows SDK headers**, where `near` and `far`
-  are empty macros: a variable of that name compiles locally and fails there (PR #36). `min` and
+- **The `msvc-cpp` job compiles the C++ tests against the Windows SDK headers**, where `near` and
+  `far` are empty macros: a variable of that name compiles locally and fails there (PR #36). `min` and
   `max` are macros too unless `NOMINMAX` is defined; pantr's own `windows.h` include
   (`include/pantr/parallel/affinity.hpp`) defines it only around itself, and a consumer may include
   `windows.h` first without it, so spell `(std::max)(a, b)` in headers. `make msvc-macro-check`
