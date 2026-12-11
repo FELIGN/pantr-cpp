@@ -140,6 +140,33 @@ def test_degree_elevation_kernel_refuses_a_knot_repeated_beyond_degree_plus_one(
         degree_elevate_1d(2, ctrl, knots, 1)
 
 
+def test_degree_elevation_kernel_refuses_a_decreasing_knot_vector() -> None:
+    """The raw entry refuses knots out of order, which the kernel's searches assume sorted.
+
+    The kernel locates each new control point's piece by binary search, so on a vector out of
+    order it would read past the control points (here a fifth row of four).
+    """
+    knots = np.array([0.0, 0.0, 5.0, 3.0, 1.0, 1.0])
+    ctrl = np.arange(4, dtype=np.float64).reshape(-1, 1)
+
+    with pytest.raises(ValueError, match="knots must be non-decreasing"):
+        degree_elevate_1d(1, ctrl, knots, 1)
+
+
+def test_degree_elevation_kernel_accepts_a_net_with_no_columns() -> None:
+    """A control net of shape ``(n, 0)`` elevates to one of shape ``(n_new, 0)``.
+
+    The row count comes from the knots, not from the values (of which there are none).
+    """
+    knots = np.array([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0])
+    ctrl = np.zeros((4, 0))
+
+    new_ctrl, new_knots = degree_elevate_1d(2, ctrl, knots, 1)
+
+    assert new_knots.shape == (10,)
+    assert new_ctrl.shape == (6, 0)
+
+
 def test_degree_elevation_unclamped_raises() -> None:
     """Test that an unclamped, non-periodic direction is refused.
 
