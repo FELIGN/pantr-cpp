@@ -1031,9 +1031,12 @@ class BsplineSpace1D:
         """Return a new BsplineSpace1D with additional knots inserted.
 
         A periodic space stays periodic: the result is the space that
-        :meth:`pantr.bspline.Bspline.insert_knots` gives a spline over this one. A value within
-        ``degree`` spans of the seam is also inserted as its periodic copy across the seam, and
-        a value at the seam raises the multiplicity of the seam knot.
+        :meth:`~pantr.bspline.Bspline.insert_knots` gives a spline over this one. A value among
+        the ghost knots, the first ``degree + 1 - m`` knots past either seam end (``m`` the
+        seam multiplicity), is also inserted as its periodic copy across the seam, and a value
+        at the seam raises the multiplicity of the seam knot. That method can still refuse a
+        spline over this space where this one succeeds, by a refusal that reads its control
+        points (a seam the refined control points do not close).
 
         Args:
             new_knots (npt.ArrayLike): 1D array-like of knot values to insert.
@@ -1085,8 +1088,8 @@ class BsplineSpace1D:
         has ``C^regularity`` continuity at every inserted knot.
 
         The values are inserted by :meth:`insert_knots`, so a periodic space stays
-        periodic, and a value within ``degree`` spans of the seam is also inserted as its
-        periodic copy across the seam.
+        periodic, and a value among the ghost knots past either seam end is also inserted as
+        its periodic copy across the seam.
 
         Args:
             n_subdivisions (int): Number of equal sub-spans per existing knot

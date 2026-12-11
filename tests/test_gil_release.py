@@ -693,8 +693,8 @@ def _linear_space(intervals: int) -> BsplineSpace1D:
 def _inserted_knot_vector(intervals: int, inserted: int, *, shuffled: bool) -> _Setup:
     """Merge ``inserted`` knots, shuffled or sorted, into a uniform degree-1 knot vector.
 
-    The binding is called, not the wrapper, which then builds a space of the result with the GIL
-    held.
+    The binding is called directly: no wrapper calls it, `BsplineSpace1D.insert_knots` going
+    through ``insert_knots_space``.
     """
 
     def setup() -> Callable[[], object]:
