@@ -519,47 +519,125 @@ class TestBsplineSubdivideMultiDim:
 # ---------------------------------------------------------------------------
 
 
-class TestPeriodicInsertKnotsFlag:
-    """Document and verify the periodic-flag semantics of insert_knots and subdivide.
+def _space_route_outcome(space: BsplineSpace1D, new_knots: list[float]) -> BsplineSpace1D | str:
+    """Insert into the space alone: the space, or the message of the refusal."""
+    try:
+        return space.insert_knots(new_knots)
+    except ValueError as err:
+        return str(err)
 
-    insert_knots and subdivide return a new BsplineSpace1D that is always
-    non-periodic (periodic=False).  This is intentional: once interior knots
-    are inserted the underlying space is no longer a genuine periodic B-spline
-    — the ghost-knot structure that enforces periodicity is broken.
+
+def _bspline_route_outcome(space: BsplineSpace1D, new_knots: list[float]) -> BsplineSpace1D | str:
+    """Insert through a spline over the space: its space, or the message of the refusal."""
+    rng = np.random.default_rng(0)
+    ctrl = rng.standard_normal((space.num_basis, 1)).astype(space.dtype)
+    bsp = Bspline(BsplineSpace([space]), ctrl)
+    try:
+        return bsp.insert_knots(np.asarray(new_knots, dtype=space.dtype)).space.spaces[0]
+    except ValueError as err:
+        return str(err)
+
+
+def _assert_same_space(got: BsplineSpace1D, want: BsplineSpace1D) -> None:
+    """Assert two spaces equal: the knots exactly, being copies of inputs, and the rest."""
+    np.testing.assert_array_equal(got.knots, want.knots, strict=True)
+    assert got.degree == want.degree
+    assert got.periodic == want.periodic
+    assert got.num_basis == want.num_basis
+    assert got.tolerance == want.tolerance
+
+
+def _uniform_periodic_space(
+    degree: int, shift: float = 0.0, dtype: Any = np.float64
+) -> BsplineSpace1D:
+    """The uniform periodic space of 8 basis functions over ``[shift, shift + 8]``."""
+    knots = np.arange(-degree, 8 + degree + 1, dtype=np.float64) + shift
+    return BsplineSpace1D(knots.astype(dtype), degree, periodic=True)
+
+
+class TestPeriodicInsertKnotsFlag:
+    """A periodic space stays periodic through insert_knots and subdivide.
+
+    The oracle is the route through a spline, `Bspline.insert_knots`, which refines a periodic
+    direction in open form and closes it again: the space alone must give the space that route
+    gives, for any control net. The knot vectors near the seam are also checked against literals
+    derived by hand (the seam copy of a value ``x`` is ``x`` shifted by the period, 8).
     """
 
-    def test_insert_knots_periodic_loses_periodicity(self) -> None:
-        """insert_knots on a periodic space returns a non-periodic space."""
-        degree = 2
-        knots = create_uniform_periodic_knots(num_intervals=4, degree=degree)
-        space = BsplineSpace1D(knots, degree, periodic=True)
-        assert space.periodic
+    @pytest.mark.parametrize(
+        "x,expected",
+        [
+            (2.5, [-2, -1, 0, 1, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10]),
+            (0.5, [-2, -1, 0, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 8.5, 9]),
+            (7.5, [-1, -0.5, 0, 1, 2, 3, 4, 5, 6, 7, 7.5, 8, 9, 10]),
+        ],
+    )
+    def test_insert_knots_keeps_periodicity(self, x: float, expected: list[float]) -> None:
+        """insert_knots on a periodic space gives the periodic space the spline route gives."""
+        space = _uniform_periodic_space(2)
 
-        new_space = space.insert_knots([0.125])
+        got = space.insert_knots([x])
 
-        assert not new_space.periodic
+        assert got.periodic is True
+        assert got.num_basis == 9
+        np.testing.assert_array_equal(got.knots, np.asarray(expected, dtype=np.float64))
+        want = _bspline_route_outcome(space, [x])
+        assert isinstance(want, BsplineSpace1D)
+        _assert_same_space(got, want)
 
-    def test_insert_knots_C0_periodic_loses_periodicity(self) -> None:
-        """insert_knots on a C^0 periodic space returns a non-periodic space."""
+    @pytest.mark.parametrize("degree", [1, 2, 3])
+    @pytest.mark.parametrize("n", [2, 3])
+    def test_subdivide_keeps_periodicity(self, degree: int, n: int) -> None:
+        """Subdivide on a periodic space gives the periodic space the spline route gives."""
+        space = _uniform_periodic_space(degree)
+        rng = np.random.default_rng(1)
+        bsp = Bspline(BsplineSpace([space]), rng.standard_normal((space.num_basis, 1)))
+
+        got = space.subdivide(n)
+
+        # Splitting each of the 8 spans into n at maximum continuity gives 8 * n periodic basis
+        # functions.
+        assert got.periodic is True
+        assert got.num_basis == 8 * n
+        _assert_same_space(got, bsp.subdivide(n).space.spaces[0])
+
+    def test_insert_knots_C0_periodic_keeps_periodicity(self) -> None:
+        """insert_knots on a C^0 periodic space returns a periodic space."""
         degree = 2
         knots = create_uniform_periodic_knots(num_intervals=4, degree=degree, continuity=0)
         space = BsplineSpace1D(knots, degree, periodic=True)
-        assert space.periodic
 
-        new_space = space.insert_knots([0.125])
+        got = space.insert_knots([0.125])
 
-        assert not new_space.periodic
+        assert got.periodic is True
+        want = _bspline_route_outcome(space, [0.125])
+        assert isinstance(want, BsplineSpace1D)
+        _assert_same_space(got, want)
 
-    def test_subdivide_periodic_loses_periodicity(self) -> None:
-        """Subdivide on a periodic space returns a non-periodic space."""
-        degree = 2
-        knots = create_uniform_periodic_knots(num_intervals=4, degree=degree)
-        space = BsplineSpace1D(knots, degree, periodic=True)
-        assert space.periodic
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize("x", [1002.5, 1000.5, 1007.5, 1000.0, 1008.0])
+    def test_far_from_origin_routes_agree(self, dtype: Any, x: float) -> None:
+        """Far from the origin both routes give the same space, or the same refusal."""
+        space = _uniform_periodic_space(2, shift=1000.0, dtype=dtype)
 
-        new_space = space.subdivide(2)
+        got = _space_route_outcome(space, [x])
+        want = _bspline_route_outcome(space, [x])
 
-        assert not new_space.periodic
+        if isinstance(want, str):
+            assert got == want
+        else:
+            assert isinstance(got, BsplineSpace1D), got
+            _assert_same_space(got, want)
+
+    def test_seam_refusal_matches_the_spline_route(self) -> None:
+        """A seam raised above the degree is refused as the spline route refuses it."""
+        space = _uniform_periodic_space(2)
+
+        got = _space_route_outcome(space, [0.0, 8.0])
+        want = _bspline_route_outcome(space, [0.0, 8.0])
+
+        assert isinstance(want, str)
+        assert got == want
 
 
 # ---------------------------------------------------------------------------
