@@ -151,8 +151,8 @@ clang-format-check:
 	fi
 	git ls-files -- $(CLANG_FORMAT_PATTERNS) | xargs $(CLANG_FORMAT) --dry-run --Werror
 
-# Only CI's msvc job compiles with the Windows SDK headers, whose macros `near`, `far`, `min` and
-# `max` break code GCC and Clang accept; this finds them before the push
+# Only CI's MSVC jobs (msvc-cpp, msvc-ext) compile with the Windows SDK headers, whose macros
+# `near`, `far`, `min` and `max` break code GCC and Clang accept; this finds them before the push
 # (tools/check_msvc_macros.py, over the files of CLANG_FORMAT_PATTERNS).
 msvc-macro-check:
 	python tools/check_msvc_macros.py $(CLANG_FORMAT_PATTERNS)
