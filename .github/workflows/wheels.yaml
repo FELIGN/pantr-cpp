@@ -164,19 +164,19 @@ jobs:
             label: linux-x86_64
             archs: x86_64
             family: mpich
-            runtime: mpich
+            runtime: mpich>=5,<6
             mpi-tests: --mpiexec 2
           - os: ubuntu-24.04-arm
             label: linux-aarch64
             archs: aarch64
             family: mpich
-            runtime: mpich
+            runtime: mpich>=5,<6
             mpi-tests: --mpiexec 2
           - os: macos-15
             label: macos-arm64
             archs: arm64
             family: openmpi
-            runtime: openmpi
+            runtime: openmpi>=5,<6
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -211,6 +211,8 @@ jobs:
             delocate-wheel --require-archs {delocate_archs} --exclude libmpi -w {dest_dir} -v {wheel}
           # On Linux the real-MPI tests then run under the mpiexec of the MPICH wheel installed here,
           # against the installed wheels, and fail on any skip (tools/wheel_test.py --mpiexec).
+          # The MPI runtime wheel is held to one major version (matrix.runtime), so a new major
+          # reaches this test by a deliberate bump rather than on whichever run first resolves it.
           CIBW_TEST_REQUIRES: ${{ matrix.runtime }} pytest>=7.4,<9
           CIBW_TEST_COMMAND: >-
             pip install {project}/wheelhouse-pantr/*.whl &&
