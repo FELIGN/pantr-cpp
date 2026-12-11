@@ -539,7 +539,11 @@ def _bspline_route_outcome(space: BsplineSpace1D, new_knots: list[float]) -> Bsp
 
 
 def _assert_same_space(got: BsplineSpace1D, want: BsplineSpace1D) -> None:
-    """Assert two spaces equal: the knots exactly, being copies of inputs, and the rest."""
+    """Assert two spaces equal: the knots exactly, and the rest.
+
+    Exact, since both routes build the knots by the same steps (the ghost knots by one
+    ``build_periodic_knot_vector``), so equal inputs give equal bits.
+    """
     np.testing.assert_array_equal(got.knots, want.knots, strict=True)
     assert got.degree == want.degree
     assert got.periodic == want.periodic
@@ -614,20 +618,44 @@ class TestPeriodicInsertKnotsFlag:
         assert isinstance(want, BsplineSpace1D)
         _assert_same_space(got, want)
 
-    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-    @pytest.mark.parametrize("x", [1002.5, 1000.5, 1007.5, 1000.0, 1008.0])
-    def test_far_from_origin_routes_agree(self, dtype: Any, x: float) -> None:
-        """Far from the origin both routes give the same space, or the same refusal."""
-        space = _uniform_periodic_space(2, shift=1000.0, dtype=dtype)
+    # float32 at 1e5 resolves no knot spacing of this mesh, which the space refuses to build.
+    @pytest.mark.parametrize(
+        ("dtype", "start"),
+        [(np.float64, 1e3), (np.float64, 99999.98545362042), (np.float32, 1e3)],
+    )
+    @pytest.mark.parametrize("frac", [0.3, 0.02, 0.98, 0.0, 1.0])
+    def test_far_from_origin_routes_agree(self, dtype: Any, start: float, frac: float) -> None:
+        """Far from the origin, on knots periodic only to rounding, both routes give one space.
+
+        The intervals are not dyadic, so at an offset the stored knots (computed in float64, then
+        rounded to ``dtype``) are periodic only up to the rounding of their coordinates (the case
+        of the C++ test "insert_knots and elevate_degree: a periodic spline far from the origin is
+        not refused"). ``frac`` places the value inside the first or last span, or at either seam
+        end.
+        """
+        length = 0.015914817195152864
+        knots = create_uniform_periodic_knots(11, 2, continuity=1, domain=(start, start + length))
+        space = BsplineSpace1D(knots.astype(dtype), 2, periodic=True)
+        lo, hi = space.domain
+        x = float(lo) + frac * (float(hi) - float(lo))
 
         got = _space_route_outcome(space, [x])
         want = _bspline_route_outcome(space, [x])
 
-        if isinstance(want, str):
-            assert got == want
-        else:
-            assert isinstance(got, BsplineSpace1D), got
-            _assert_same_space(got, want)
+        assert isinstance(want, BsplineSpace1D), want
+        assert isinstance(got, BsplineSpace1D), got
+        _assert_same_space(got, want)
+
+    @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+    def test_non_finite_value_refused_as_the_spline_route(self, value: float) -> None:
+        """A NaN or infinite value is refused, with the spline route's message."""
+        space = _uniform_periodic_space(2)
+
+        got = _space_route_outcome(space, [value])
+        want = _bspline_route_outcome(space, [value])
+
+        assert isinstance(want, str)
+        assert got == want
 
     def test_seam_refusal_matches_the_spline_route(self) -> None:
         """A seam raised above the degree is refused as the spline route refuses it."""
