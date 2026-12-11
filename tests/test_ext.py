@@ -459,6 +459,29 @@ def test_sources_older_than_the_module_are_not_stale(tmp_path: Path) -> None:
     assert stale_sources(module, tmp_path) == []
 
 
+def test_bytecode_written_under_a_source_dir_is_not_stale(tmp_path: Path) -> None:
+    """Bytecode the interpreter writes under a source directory is not a source; the .py still is.
+
+    Bug caught: importing ``bindings/mpi/pantr_mpi_version.py`` in one pytest run wrote
+    ``bindings/mpi/__pycache__/pantr_mpi_version.cpython-312.pyc`` after the build, and the next run
+    (``make test`` runs pytest twice) refused the freshly built module as stale.
+    """
+    module = _fake_tree(tmp_path)
+    now = time.time()
+    _set_mtime(module, now - 100)
+    script = tmp_path / "bindings" / "mpi" / "provider.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("")
+    _set_mtime(script, now - 200)
+    cache = script.parent / "__pycache__" / "provider.cpython-312.pyc"
+    cache.parent.mkdir()
+    cache.write_bytes(b"")
+    _set_mtime(cache, now)
+    assert stale_sources(module, tmp_path) == []
+    _set_mtime(script, now)
+    assert stale_sources(module, tmp_path) == [script]
+
+
 def test_a_source_with_the_modules_own_timestamp_is_not_stale(tmp_path: Path) -> None:
     """Equal modification times are a fresh build: only a strictly later source is stale.
 
