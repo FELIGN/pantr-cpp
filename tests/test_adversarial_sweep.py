@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 # Imported by name, so that the type check of `tests` does not follow into `tools/`, which it
 # does not cover.
 _probes_basis: Any = import_module("tools.adversarial_sweep._probes_basis")
+_probes_bspline: Any = import_module("tools.adversarial_sweep._probes_bspline")
 _sweep_core: Any = import_module("tools.adversarial_sweep._core")
 Profile: Any = import_module("tools.adversarial_sweep._axes").Profile
 Verdict: Any = _sweep_core.Verdict
@@ -265,10 +266,9 @@ def test_full_cardinal_extraction_cases_find_nothing() -> None:
     # `tabulate_cardinal_extraction_operators` inherits the cardinal-to-Bernstein matrix's
     # degree domain, so the bspline group grades a degree past it as built to be refused, the
     # domain read from the same limit object the basis group reads.
-    probes_bspline: Any = import_module("tools.adversarial_sweep._probes_bspline")
     cases = [
         case
-        for case in probes_bspline._space_operation_cases(Profile.FULL)
+        for case in _probes_bspline._space_operation_cases(Profile.FULL)
         if case.label.startswith("cardinal_extraction_")
     ]
     outcomes = [run_case(i, case) for i, case in enumerate(cases)]

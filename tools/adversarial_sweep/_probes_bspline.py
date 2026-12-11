@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 import numpy as np
 
+from pantr._testing import _CARDINAL_TO_BERNSTEIN_MAX_DEGREE
 from pantr.bezier import Bezier
 from pantr.bspline import (
     Bspline,
@@ -72,6 +73,7 @@ from ._axes import (
     rng,
 )
 from ._core import Case, custom, expected_shape
+from ._probes_basis import _supports
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1339,13 +1341,18 @@ def _space_operation_cases(profile: Profile) -> Iterator[Case]:
             invariants=(expected_shape((space.num_intervals, degree + 1, degree + 1)),),
             must_succeed=legal,
         )
+        # The cardinal operators are refused past the cardinal-to-Bernstein matrix's degree
+        # domain, read from the library's own limit as the basis group reads it. The degree is
+        # checked before anything that reads the knots, so a periodic space is refused too.
+        cardinal_supported = _supports(_CARDINAL_TO_BERNSTEIN_MAX_DEGREE, degree, fixture.dtype)
         yield Case(
             GROUP,
             f"cardinal_extraction_{fixture.label}",
             BsplineSpace1D.tabulate_cardinal_extraction_operators,
             space.tabulate_cardinal_extraction_operators,
             dict(fixture.params),
-            must_succeed=legal,
+            must_succeed=legal and cardinal_supported,
+            must_reject=not cardinal_supported,
         )
         yield Case(
             GROUP,
