@@ -1036,7 +1036,9 @@ class BsplineSpace1D:
                 ``[knots[degree], knots[-degree-1]]``.  Inserting a value
                 already present increases its multiplicity; multiplicity cannot
                 exceed ``degree + 1``.  Repeated values in ``new_knots`` insert
-                that knot multiple times in one call.
+                that knot multiple times in one call.  A value within the
+                tolerance of an existing knot is that knot: its multiplicity is
+                raised and its value kept.
 
         Returns:
             BsplineSpace1D: New space with the inserted knots.

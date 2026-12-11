@@ -185,6 +185,64 @@ template <StorageFloat T>
   return std::nullopt;
 }
 
+/// Move each inserted knot onto the existing knot of its class, in place.
+///
+/// Groups `merged` exactly as `classify_knots` does (a class ends where the step to the next knot,
+/// formed in `T`, exceeds `tol`) and writes over each inserted member of a class the first member
+/// that `knots` held, or, in a class of inserted knots only, its first member. The members `knots`
+/// held are never written, so the result contains `knots` and the Oslo recurrence over it is an
+/// exact refinement. A space at `tol` stores each class as one value, so refinement computes its
+/// control points for that value: on the knots as merged, an inserted knot the space then moves
+/// would leave the spline moved by up to `tol` times its slope. Where `knots` already holds one
+/// value per class, as a space built with snapping does, every class of the result holds one value.
+///
+/// Args:
+///     merged (std::vector<T>&): `knots` with the inserted knots merged in by `std::merge` (an
+///         existing knot before an equal inserted one), overwritten.
+///     knots (std::span<const T>): The knot vector before insertion, a sub-multiset of `merged`.
+///     tol (double): Absolute parametric tolerance.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+void snap_inserted_knots(std::vector<T>& merged, std::span<const T> knots, double tol) {
+  // Mark the members `knots` held: both are sorted, so one walk matches them value by value.
+  std::vector<bool> held(merged.size(), false);
+  std::size_t j = 0;
+  for (std::size_t i = 0; i < merged.size() && j < knots.size(); ++i) {
+    if (merged[i] == knots[j]) {
+      held[i] = true;
+      ++j;
+    }
+  }
+  // A class is written once its end is found, so `merged[i]` is still as merged when read, and
+  // `prev` keeps the previous knot as merged.
+  std::size_t start = 0;
+  T prev = merged[0];
+  for (std::size_t i = 1; i <= merged.size(); ++i) {
+    bool ends = i == merged.size();
+    if (!ends) {
+      ends = static_cast<double>(static_cast<T>(merged[i] - prev)) > tol;
+      prev = merged[i];
+    }
+    if (ends) {
+      T value = merged[start];
+      for (std::size_t k = start; k < i; ++k) {
+        if (held[k]) {
+          value = merged[k];
+          break;
+        }
+      }
+      for (std::size_t k = start; k < i; ++k) {
+        if (!held[k]) {
+          merged[k] = value;
+        }
+      }
+      start = i;
+    }
+  }
+}
+
 /// Get the largest multiplicity of a knot vector, without building the classes.
 ///
 /// Groups knots exactly as `classify_knots` does (a class ends where the step to the next knot,

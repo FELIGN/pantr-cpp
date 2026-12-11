@@ -425,15 +425,30 @@ TEST_CASE_TEMPLATE("knot insertion: the first class wider than the tolerance is 
 TEST_CASE_TEMPLATE("knot insertion: a knot joining two knots into one is refused", T, double,
                    float) {
   // With the tolerance 16 ulp at 0.5 (see above): two new knots 8 and 16 ulp past an interior knot
-  // make one class of width 16 ulp, merged as given; at 8 and 17 ulp the class is wider than the
-  // tolerance and the insertion is refused, naming the knots that made it.
+  // make one class of width 16 ulp, accepted and stored as the existing knot, its multiplicity
+  // raised to 3; at 8 and 17 ulp the class is wider than the tolerance and the insertion is
+  // refused, naming the knots that made it.
   const double tol = bs::knot_tolerance<T>(sp(cast_all<T>(std::vector<double>{0.0, 1.0})));
   const double u = static_cast<double>(std::numeric_limits<T>::epsilon()) / 2.0;
   REQUIRE(tol == 16.0 * u);
   const std::vector<T> k = cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 1, 1, 1});
   const std::vector<T> tie = cast_all<T>(std::vector<double>{0.5 + 8 * u, 0.5 + 16 * u});
   CHECK(bs::compute_inserted_knot_vector<T>(sp(k), 2, sp(tie), tol) ==
-        cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 0.5 + 8 * u, 0.5 + 16 * u, 1, 1, 1}));
+        cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1}));
+  // A new knot below the existing one is the first of the class, and the existing value is kept.
+  const std::vector<T> below = cast_all<T>(std::vector<double>{0.5 - 8 * u});
+  CHECK(bs::compute_inserted_knot_vector<T>(sp(k), 2, sp(below), tol) ==
+        cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 0.5, 1, 1, 1}));
+  // New knots alone in a class are stored as its first.
+  const std::vector<T> fresh = cast_all<T>(std::vector<double>{0.25, 0.25 + 4 * u});
+  CHECK(bs::compute_inserted_knot_vector<T>(sp(k), 2, sp(fresh), tol) ==
+        cast_all<T>(std::vector<double>{0, 0, 0, 0.25, 0.25, 0.5, 1, 1, 1}));
+  // Existing knots stored apart within the tolerance (a space built without snapping) keep their
+  // values, so the result still contains the input vector; a new knot joins the first of them.
+  const std::vector<T> apart = cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 0.5 + 4 * u, 1, 1, 1});
+  const std::vector<T> beside_apart = cast_all<T>(std::vector<double>{0.25, 0.5 + 2 * u});
+  CHECK(bs::compute_inserted_knot_vector<T>(sp(apart), 2, sp(beside_apart), tol) ==
+        cast_all<T>(std::vector<double>{0, 0, 0, 0.25, 0.5, 0.5, 0.5 + 4 * u, 1, 1, 1}));
   const std::vector<T> wide = cast_all<T>(std::vector<double>{0.5 + 8 * u, 0.5 + 17 * u});
   CHECK_THROWS_WITH_AS(
       static_cast<void>(bs::compute_inserted_knot_vector<T>(sp(k), 2, sp(wide), tol)),
