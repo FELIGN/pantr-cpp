@@ -53,7 +53,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the linters
-        run: python -m pip install $(python tools/requirements.py dev | grep -E '^(ruff|clang-format)[<>=]')
+        run: |
+          python tools/requirements.py dev | grep -E '^(ruff|clang-format)[<>=]' > requirements.txt
+          python -m pip install -r requirements.txt
       - name: Ruff lint
         run: ruff check .
       - name: Ruff formatting check
@@ -442,7 +444,9 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
-          export LD_PRELOAD="$(g++-14 -print-file-name=libasan.so):$(g++-14 -print-file-name=libubsan.so)"
+          asan="$(g++-14 -print-file-name=libasan.so)"
+          ubsan="$(g++-14 -print-file-name=libubsan.so)"
+          export LD_PRELOAD="$asan:$ubsan"
           python -m pytest tests/test_adversarial_sweep.py -v -p no:cacheprovider
           python -m pytest -m slow -n 4 -p no:cacheprovider
 
