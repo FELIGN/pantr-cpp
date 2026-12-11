@@ -30,8 +30,13 @@ both in ``[0, 1]`` and summing to 1 in exact arithmetic:
 So ``c(p) eps = gamma_{6p+2}`` with ``eps = 2 u``: ``c(p) = (3p + 1) / (1 - (6p + 2) u)``, linear in
 ``p`` up to a factor within ``1e-13`` of 1. An increment ``t`` is ``t`` passes, the exact operator
 of each nonnegative with unit row sums, so the errors add up to ``gamma_K``,
-``K = sum_{k<t} (6 (p + k) + 2) = 6 p t + 3 t**2 - t``. ``float32`` storage rounds the result once
-more, adding ``u32 (1 + gamma_K) M`` with ``u32 = 2**-24``.
+``K = sum_{k<t} (6 (p + k) + 2) = 6 p t + 3 t**2 - t``. ``float32`` storage rounds the result
+``c`` once more, to nearest with ``u32 = 2**-24``: ``|fl(c) - w| <= u32 |c| + |c - w|`` and
+``|c| <= |w| + gamma_K M``, so a coefficient of exact value ``w`` is within
+``gamma_K M (1 + u32) + u32 |w|``.
+
+``M`` is per coordinate, so the nets of rank 3 here scale their columns apart. Scaling the knots
+by a power of 2 changes no weight, so the bound holds at every such scale, as it must.
 """
 
 from __future__ import annotations
@@ -72,19 +77,23 @@ def _gamma(k: int) -> Fraction:
     return k * U64 / (1 - k * U64)
 
 
-def _bound(degree: int, increment: int, dtype: type[np.floating]) -> Fraction:
-    """Get the derived bound on ``|computed - exact| / M`` for one coordinate (module docstring).
+def _allowed(
+    degree: int, increment: int, dtype: type[np.floating], scale: Fraction, want: Fraction
+) -> Fraction:
+    """Get the derived bound on ``|computed - exact|`` for one coefficient (module docstring).
 
     Args:
         degree (int): The original degree ``p``.
         increment (int): The increment ``t``.
         dtype (type[np.floating]): The storage type.
+        scale (Fraction): ``M``, the largest magnitude of the coordinate among the control points.
+        want (Fraction): The exact coefficient ``w``.
 
     Returns:
-        Fraction: ``gamma_K``, plus ``u32 (1 + gamma_K)`` for ``float32``.
+        Fraction: ``gamma_K M``, or ``gamma_K M (1 + u32) + u32 |w|`` for ``float32``.
     """
     g = _gamma(6 * degree * increment + 3 * increment**2 - increment)
-    return g + U32 * (1 + g) if dtype is np.float32 else g
+    return g * scale * (1 + U32) + U32 * abs(want) if dtype is np.float32 else g * scale
 
 
 def _family(name: str, degree: int, dtype: type[np.floating]) -> npt.NDArray[np.float64]:
@@ -99,24 +108,26 @@ def _family(name: str, degree: int, dtype: type[np.floating]) -> npt.NDArray[np.
         npt.NDArray[np.float64]: The knot vector.
     """
     p = degree
-    ends = ([0.0] * (p + 1), [1.0] * (p + 1))
     if name == "uniform":
-        breaks = list(np.linspace(0.0, 1.0, 5))
-        return np.array([0.0] * p + breaks + [1.0] * p)
-    if name in {"graded_2", "graded_half"}:
+        interior = list(np.linspace(0.0, 1.0, 5)[1:-1])
+    elif name in {"graded_2", "graded_half"}:
         ratio = 2.0 if name == "graded_2" else 0.5
         cumulative = np.cumsum([0.0] + [ratio**k for k in range(8)])
-        return np.array([0.0] * p + list(cumulative / cumulative[-1]) + [1.0] * p)
-    if name == "simple_knot":
-        return np.array([*ends[0], 0.5, *ends[1]])
-    if name == "half_multiplicity":
+        interior = list(cumulative[1:-1] / cumulative[-1])
+    elif name == "simple_knot":
+        interior = [0.5]
+    elif name == "half_multiplicity":
         # One knot of multiplicity floor(p / 2), and at least 1 so that degree 1 has a knot.
-        return np.array([*ends[0], *[0.5] * max(1, p // 2), *ends[1]])
-    if name == "random":
-        interior = np.sort(np.random.default_rng(SEED).uniform(0.0, 1.0, 11))
-        return np.array([*ends[0], *interior, *ends[1]])
-    assert name == "tiny"
-    return np.array([*ends[0], 0.5, 0.5 + TINY[dtype], *ends[1]])
+        interior = [0.5] * max(1, p // 2)
+    elif name in {"c0", "jump"}:
+        # One knot of multiplicity p (continuous) or p + 1 (discontinuous), beside a simple one.
+        interior = [0.25] + [0.5] * (p if name == "c0" else p + 1)
+    elif name == "random":
+        interior = list(np.sort(np.random.default_rng(SEED).uniform(0.0, 1.0, 11)))
+    else:
+        assert name == "tiny"
+        interior = [0.5, 0.5 + TINY[dtype]]
+    return np.array([0.0] * (p + 1) + interior + [1.0] * (p + 1))
 
 
 FAMILIES: Final = (
@@ -127,24 +138,36 @@ FAMILIES: Final = (
     "half_multiplicity",
     "random",
     "tiny",
+    "c0",
+    "jump",
 )
-"""The knot families issue #163 lists, by name (see :func:`_family`)."""
+"""The knot families issue #163 lists, and two at multiplicity ``p`` and ``p + 1``, by name."""
 
 
-def _curve(degree: int, knots: npt.NDArray[np.float64], dtype: type[np.floating]) -> Bspline:
-    """Build a curve of random control points in ``[-1, 1]`` on the given knots.
+def _curve(
+    degree: int,
+    knots: npt.NDArray[np.float64],
+    dtype: type[np.floating],
+    columns: tuple[float, ...] = (1.0,),
+) -> Bspline:
+    """Build a curve of random control points on the given knots, column ``j`` in ``[-s_j, s_j]``.
 
     Args:
         degree (int): The degree.
         knots (npt.NDArray[np.float64]): The knot vector.
         dtype (type[np.floating]): The storage type.
+        columns (tuple[float, ...]): The scale ``s_j`` of each coordinate. Defaults to one of 1.
 
     Returns:
-        Bspline: The curve, one coordinate per control point.
+        Bspline: The curve.
     """
-    space = BsplineSpace([BsplineSpace1D(knots.astype(dtype), degree)])
+    stored = knots.astype(dtype)
+    space = BsplineSpace([BsplineSpace1D(stored, degree)])
+    # A merged knot would turn a family into another one with nothing failing.
+    assert np.array_equal(np.asarray(space.spaces[0].knots), stored)
     n = space.spaces[0].num_basis
-    ctrl = np.random.default_rng(SEED).uniform(-1.0, 1.0, (n, 1)).astype(dtype)
+    rng = np.random.default_rng(SEED)
+    ctrl = (rng.uniform(-1.0, 1.0, (n, len(columns))) * np.array(columns)).astype(dtype)
     return Bspline(space, ctrl)
 
 
@@ -169,17 +192,15 @@ def _check_against_exact(curve: Bspline, increment: int, dtype: type[np.floating
     assert got_ctrl.dtype == dtype
     assert got_ctrl.shape == (len(want), ctrl.shape[1])
 
-    scale = max(abs(exact(v)) for v in ctrl.ravel().tolist())
-    allowed = _bound(degree, increment, dtype) * scale
-    err = max(
-        abs(exact(g) - w)
-        for g_row, w_row in zip(got_ctrl.tolist(), want, strict=True)
-        for g, w in zip(g_row, w_row, strict=True)
-    )
-    assert err <= allowed, (
-        f"degree {degree} +{increment}: error {float(err / scale):.3e} M exceeds the derived "
-        f"{float(allowed / scale):.3e} M"
-    )
+    for j in range(ctrl.shape[1]):
+        scale = max(abs(exact(v)) for v in ctrl[:, j].tolist())
+        for i, (g_row, w_row) in enumerate(zip(got_ctrl.tolist(), want, strict=True)):
+            err = abs(exact(g_row[j]) - w_row[j])
+            allowed = _allowed(degree, increment, dtype, scale, w_row[j])
+            assert err <= allowed, (
+                f"degree {degree} +{increment}, coefficient {i} of column {j}: error "
+                f"{float(err / scale):.3e} M exceeds the derived {float(allowed / scale):.3e} M"
+            )
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -209,7 +230,30 @@ def test_elevation_by_more_than_one_stays_within_the_summed_bound(
     _check_against_exact(curve, increment, dtype)
 
 
-@pytest.mark.parametrize("family", ["graded_half", "half_multiplicity", "tiny"])
+@pytest.mark.parametrize("family", ["uniform", "random", "c0", "jump"])
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("knot_scale", [2.0**-40, 2.0**40])
+@pytest.mark.parametrize("degree", [3, 9, 15])
+def test_the_bound_holds_at_any_knot_scale_and_per_coordinate(
+    family: str, dtype: type[np.floating], knot_scale: float, degree: int
+) -> None:
+    """Knots scaled by a power of 2 and coordinates of unequal magnitude keep the bound.
+
+    A kernel comparing knots with an absolute tolerance, or mixing coordinates, fails here and not
+    on ``[0, 1]`` with one coordinate.
+
+    Args:
+        family (str): The knot family.
+        dtype (type[np.floating]): The storage type.
+        knot_scale (float): The power of 2 the knots are scaled by.
+        degree (int): The degree.
+    """
+    knots = _family(family, degree, dtype) * knot_scale
+    curve = _curve(degree, knots, dtype, columns=(1.0, 2.0**-20, 2.0**20))
+    _check_against_exact(curve, 1, dtype)
+
+
+@pytest.mark.parametrize("family", ["graded_half", "half_multiplicity", "tiny", "c0", "jump"])
 @pytest.mark.parametrize("degree", [1, 3, 5])
 def test_the_exact_oracle_is_the_elevation(family: str, degree: int) -> None:
     """The oracle's elevated curve equals the original, both evaluated exactly off the knots."""
@@ -232,25 +276,31 @@ def test_the_exact_oracle_is_the_elevation(family: str, degree: int) -> None:
         assert got_value == want_value[0]
 
 
-def test_degree_15_reproduction_of_issue_163() -> None:
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_degree_15_reproduction_of_issue_163(dtype: type[np.floating]) -> None:
     """The degree-15 curve of #163 elevates to within the sweep's pointwise bound.
 
     The bound is ``8 (p + 1) eps max(max|ctrl|, 1)``, the adversarial sweep's evaluation tolerance
     (``_eval_tolerance`` in ``tools/adversarial_sweep/_probes_bspline.py``) at conditioning 1: two
     evaluations of one map by de Boor's recurrence. Before the fix the error was about 3e3 eps in
-    ``float64`` and 5e3 eps in ``float32``.
+    ``float64`` and 5e3 eps in ``float32``. The grid above holds the same case to a tighter bound;
+    this one keeps the reproduction as the issue states it, end to end through evaluation.
+
+    Args:
+        dtype (type[np.floating]): The storage type.
     """
     p = 15
     pts = np.array([0, 0.13, 0.37, 0.5, 0.61, 0.87, 1.0]) * 5.0
-    for dtype in (np.float64, np.float32):
-        knots = np.concatenate([[0.0] * p, np.linspace(0.0, 5.0, 5), [5.0] * p]).astype(dtype)
-        space = BsplineSpace([BsplineSpace1D(knots, p)])
-        rng = np.random.default_rng(20260814)
-        ctrl = rng.uniform(-1, 1, (space.spaces[0].num_basis, 2)).astype(dtype)
-        b = Bspline(space, ctrl)
-        e = b.elevate_degree(1)
-        x = pts.astype(dtype)
-        err = float(np.abs(e.evaluate(x) - b.evaluate(x)).max())
-        eps = float(np.finfo(dtype).eps)
-        allowed = 8 * (p + 1) * eps * max(float(np.abs(ctrl).max()), 1.0)
-        assert err <= allowed, f"{np.dtype(dtype).name}: {err:.3e} > {allowed:.3e}"
+    knots = np.concatenate([[0.0] * p, np.linspace(0.0, 5.0, 5), [5.0] * p]).astype(dtype)
+    space = BsplineSpace([BsplineSpace1D(knots, p)])
+    rng = np.random.default_rng(20260814)
+    ctrl = rng.uniform(-1, 1, (space.spaces[0].num_basis, 2)).astype(dtype)
+    b = Bspline(space, ctrl)
+    e = b.elevate_degree(1)
+    assert e.degree == (p + 1,)
+    assert np.asarray(e.control_points).shape == (len(ctrl) + 4, 2)  # 4 intervals, 1 copy each
+    x = pts.astype(dtype)
+    err = float(np.abs(e.evaluate(x) - b.evaluate(x)).max())
+    eps = float(np.finfo(dtype).eps)
+    allowed = 8 * (p + 1) * eps * max(float(np.abs(ctrl).max()), 1.0)
+    assert err <= allowed, f"{np.dtype(dtype).name}: {err:.3e} > {allowed:.3e}"

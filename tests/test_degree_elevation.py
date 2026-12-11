@@ -199,14 +199,14 @@ def test_degree_elevation_unclamped_at_a_single_end_raises(
 ) -> None:
     """Test that a direction clamped at only one end is refused as well.
 
-    The two ends fail differently and only one of them is loud.  Without the **closing**
-    run the segment walk never terminates on a run of equal knots and reads past the
-    control array.  Without the **opening** run it stays in bounds: the first
-    ``degree + 1`` control points are not the first Bézier segment, so the elevated curve
-    is a different function over a domain widened to the whole knot vector, with nothing
-    raised anywhere.  That silent half is why the precondition covers both ends and not
-    only the one the out-of-bounds walk needs, and it is the case a check written against
-    the out-of-bounds symptom alone would miss.
+    The two ends failed differently under the segment walk elevation used before #163, and only
+    one of them was loud.  Without the **closing** run that walk never terminated on a run of
+    equal knots and read past the control array.  Without the **opening** run it stayed in
+    bounds: the first ``degree + 1`` control points are not the first Bézier segment, so the
+    elevated curve was a different function over a domain widened to the whole knot vector, with
+    nothing raised anywhere.  That silent half is why the precondition covers both ends and not
+    only the one the out-of-bounds walk needed, and it is the case a check written against the
+    out-of-bounds symptom alone would miss.
 
     Args:
         knots (npt.NDArray[np.float64]): A degree-2 vector clamped at one end only.

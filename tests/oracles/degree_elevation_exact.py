@@ -13,6 +13,11 @@ Two amendments, both needed for vectors the library accepts: the segment walk ru
 still yields its last segment; and a segment after an interior knot of multiplicity
 ``degree + 1`` contributes from its own first coefficient, since the two segments share no control
 point there.
+
+Not exact on every vector: at degree 10, interior knots of multiplicities 1 and 3 (``0^11, 0.25,
+0.5^3, 1^11``) give an elevated curve that differs from the original in exact arithmetic, by about
+1e-2. The cause is not traced. The accuracy tests use it only on families where it agrees with the
+kernel within the derived bound, so a fault in it shows as a failure there, never as a pass.
 """
 
 from __future__ import annotations
