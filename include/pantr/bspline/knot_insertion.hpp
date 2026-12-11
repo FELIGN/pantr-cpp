@@ -237,46 +237,157 @@ void check_piece_end(std::span<const T> piece, T end, std::string_view what, dou
   }
 }
 
-/// The knots to insert into a periodic direction, split into those at its seam and the rest.
+/// The knots to insert into a periodic direction, split at its seam.
 ///
 /// Attributes:
-///     seam (std::int64_t): How many of the values lie at the seam, at either end of the domain.
-///     rest (std::vector<T>): The other values, in their order.
+///     m_bdy (std::int64_t): The seam multiplicity of the refined direction: the space's own, plus
+///         one for each value at the seam.
+///     rest (std::vector<T>): The values not at the seam, in their order.
 template <StorageFloat T>
-struct SeamSplit {
-  std::int64_t seam{};
+struct SeamPlan {
+  std::int64_t m_bdy{};
   std::vector<T> rest;
 };
 
-/// Split the values to insert into a periodic direction into those at its seam and the rest.
+/// Split the values to insert into a periodic space at its seam, refusing a seam above the degree.
 ///
-/// A value is at the seam when it is within `tol` of the domain start `a` or of the domain end `b`,
-/// as the multiplicity count of `compute_inserted_knot_vector` reads it: the two ends are one knot
-/// of a periodic space, and each value there is one more copy of it. The open form, through which
-/// a periodic direction is refined, already holds `degree + 1` copies of each end and takes no
-/// more, so the seam values are not inserted there: they raise the seam multiplicity of the
-/// periodic result, which the open form does not change.
+/// A value is at the seam when it is within the space's tolerance of the domain start `a` or of
+/// the domain end `b`, as the multiplicity count of `compute_inserted_knot_vector` reads it: the
+/// two ends are one knot of a periodic space, and each value there is one more copy of it. The
+/// open form, through which a periodic direction is refined, already holds `degree + 1` copies of
+/// each end and takes no more, so the seam values are not inserted there: they raise the seam
+/// multiplicity of the periodic result, which the open form does not change. Both `insert_knots`
+/// and `insert_knots_space` start a periodic direction here, so the two refuse alike.
 ///
 /// Args:
+///     space (const BsplineSpace1D<T>&): The periodic space.
 ///     new_knots (std::span<const T>): The values to insert.
-///     a (T): The domain start.
-///     b (T): The domain end.
-///     tol (double): Absolute parametric tolerance.
 ///
 /// Returns:
-///     SeamSplit<T>: The seam values counted, and the others.
+///     SeamPlan<T>: The refined seam multiplicity, and the values to insert into the open form.
+///
+/// Raises:
+///     value_error: At positive degree, the seam values raise the seam multiplicity above the
+///         degree (`refuse_seam_above_degree`). Degree 0 has no seam rule
+///         (`check_periodic_seam`): `check_boundary_multiplicity` refuses it when the direction is
+///         closed again, with its own message.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): `space` is periodic.
 template <StorageFloat T>
-[[nodiscard]] SeamSplit<T> split_seam_knots(std::span<const T> new_knots, T a, T b, double tol) {
-  SeamSplit<T> out;
+[[nodiscard]] SeamPlan<T> seam_plan(const BsplineSpace1D<T>& space, std::span<const T> new_knots) {
+  const auto [a, b] = space.domain();
+  const double tol = space.tolerance();
+  SeamPlan<T> out;
+  std::int64_t seam = 0;
   for (const T v : new_knots) {
     const bool at_a = static_cast<double>(std::abs(static_cast<T>(v - a))) <= tol;
     const bool at_b = static_cast<double>(std::abs(static_cast<T>(v - b))) <= tol;
     if (at_a || at_b) {
-      ++out.seam;
+      ++seam;
     } else {
       out.rest.push_back(v);
     }
   }
+  out.m_bdy = space.unique_knots_and_multiplicity(true).second[0] + seam;
+  const int p = space.degree();
+  if (p > 0 && out.m_bdy > p) {
+    refuse_seam_above_degree<T>(a, out.m_bdy, p, "insert_knots: with the inserted seam knots, ");
+  }
+  return out;
+}
+
+/// Where the copies of a direction's domain ends lie, as `to_open_1d` counts them.
+///
+/// Attributes:
+///     first_a (std::size_t): The index of the first copy of the domain start `a`.
+///     past_b (std::size_t): One past the index of the last copy of the domain end `b`.
+///     m_left (std::size_t): How many copies of `a` the vector holds.
+///     m_right (std::size_t): How many copies of `b` the vector holds.
+struct OpenEnds {
+  std::size_t first_a{};
+  std::size_t past_b{};
+  std::size_t m_left{};
+  std::size_t m_right{};
+};
+
+/// Count the copies of a direction's domain ends, and refuse a vector `to_open_1d` cannot open.
+///
+/// Args:
+///     knots (std::span<const T>): The knot vector (ghost knots included if `periodic`), with at
+///         least `2 * degree + 2` knots.
+///     degree (int): Degree, `>= 0`.
+///     periodic (bool): Whether the direction is periodic.
+///     tol (double): Absolute parametric tolerance.
+///
+/// Returns:
+///     OpenEnds: The copies of each end.
+///
+/// Raises:
+///     value_error: The knot vector already has multiplicity `degree + 1` at both ends and is not
+///         periodic; a domain end has more than `degree + 1` copies; or a knot distinct from a
+///         domain end (the seam, for a periodic direction) is within `tol` of it inside the domain.
+///
+/// Note:
+///     The degree and the knot count are assumed to be checked (`check_domain_indexable`).
+template <StorageFloat T>
+[[nodiscard]] OpenEnds open_ends(std::span<const T> knots, int degree, bool periodic, double tol) {
+  const auto p = static_cast<std::size_t>(degree);
+  // Every copy of a domain end, wherever it lies; the knots before the first copy of `a` and after
+  // the last copy of `b` are the ones trimmed.
+  const T a = knots[p];
+  const T b = knots[knots.size() - p - 1];
+  const auto [first_a, past_a] = equal_knots<T>(knots, a);
+  const auto [first_b, past_b] = equal_knots<T>(knots, b);
+  if (first_a == 0 && past_b == knots.size() && !periodic) {
+    throw value_error(
+        "B-spline is already open (both boundary knots have multiplicity degree + 1).");
+  }
+  // A raw knot vector can hold more copies of an end than its degree allows (a space refuses them
+  // at positive degree), and `degree + 1 - m` below would wrap.
+  const std::size_t m_left = past_a - first_a;
+  const std::size_t m_right = past_b - first_b;
+  for (const auto& [m, value] : {std::pair{m_left, a}, std::pair{m_right, b}}) {
+    if (m > p + 1) {
+      throw value_error("to_open: the domain end " + py_repr(static_cast<double>(value)) + " has " +
+                        std::to_string(m) +
+                        " copies, more than degree + 1 = " + std::to_string(p + 1) + ".");
+    }
+  }
+  const std::span<const T> kept = knots.subspan(first_a, past_b - first_a);
+  const std::string_view what = periodic ? "seam" : "domain end";
+  check_piece_end<T>(kept, a, what, static_cast<double>(a), tol);
+  check_piece_end<T>(kept, b, what, static_cast<double>(b), tol);
+  return OpenEnds{.first_a = first_a, .past_b = past_b, .m_left = m_left, .m_right = m_right};
+}
+
+/// The open knot vector `to_open_1d` returns, built from the knots alone.
+///
+/// The knots from the first copy of the domain start to the last copy of the domain end, with
+/// copies of each end added up to `degree + 1`: the knots `to_open_1d` gets by inserting those
+/// copies and trimming the ghost (or external) knots, which the insertion leaves where they were.
+///
+/// Args:
+///     knots (std::span<const T>): The knot vector.
+///     degree (int): Degree.
+///     ends (const OpenEnds&): The copies of each end, from `open_ends`.
+///
+/// Returns:
+///     std::vector<T>: The open knot vector.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+///     For general use, call `to_open_1d` instead.
+template <StorageFloat T>
+[[nodiscard]] std::vector<T> open_knot_vector(std::span<const T> knots, int degree,
+                                              const OpenEnds& ends) {
+  const auto p = static_cast<std::size_t>(degree);
+  const std::span<const T> kept = knots.subspan(ends.first_a, ends.past_b - ends.first_a);
+  std::vector<T> out;
+  out.reserve(kept.size() + 2 * (p + 1) - ends.m_left - ends.m_right);
+  out.insert(out.end(), p + 1 - ends.m_left, kept.front());
+  out.insert(out.end(), kept.begin(), kept.end());
+  out.insert(out.end(), p + 1 - ends.m_right, kept.back());
   return out;
 }
 
@@ -333,31 +444,13 @@ template <StorageFloat T>
     detail::check_net_matches("to_open", n_stored, knots.size(), degree);
   }
 
-  // Every copy of a domain end, wherever it lies; the knots before the first copy of `a` and after
-  // the last copy of `b` are the ones trimmed.
   const T a = knots[p];
   const T b = knots[knots.size() - p - 1];
-  const auto [first_a, past_a] = detail::equal_knots<T>(knots, a);
-  const auto [first_b, past_b] = detail::equal_knots<T>(knots, b);
-  if (first_a == 0 && past_b == knots.size() && !periodic) {
-    throw value_error(
-        "B-spline is already open (both boundary knots have multiplicity degree + 1).");
-  }
-  // A raw knot vector can hold more copies of an end than its degree allows (a space refuses them
-  // at positive degree), and `degree + 1 - m` below would wrap.
-  const std::size_t m_left = past_a - first_a;
-  const std::size_t m_right = past_b - first_b;
-  for (const auto& [m, value] : {std::pair{m_left, a}, std::pair{m_right, b}}) {
-    if (m > p + 1) {
-      throw value_error("to_open: the domain end " + py_repr(static_cast<double>(value)) + " has " +
-                        std::to_string(m) +
-                        " copies, more than degree + 1 = " + std::to_string(p + 1) + ".");
-    }
-  }
-  const std::span<const T> kept = knots.subspan(first_a, past_b - first_a);
-  const std::string_view what = periodic ? "seam" : "domain end";
-  detail::check_piece_end<T>(kept, a, what, static_cast<double>(a), tol);
-  detail::check_piece_end<T>(kept, b, what, static_cast<double>(b), tol);
+  const detail::OpenEnds ends = detail::open_ends<T>(knots, degree, periodic, tol);
+  const std::size_t first_a = ends.first_a;
+  const std::size_t past_b = ends.past_b;
+  const std::size_t m_left = ends.m_left;
+  const std::size_t m_right = ends.m_right;
 
   // The full control points of the non-periodic form.
   NdArray<T> wrapped = detail::empty_net<T>();
@@ -470,6 +563,61 @@ template <StorageFloat T>
   return out;
 }
 
+/// Insert knots into a 1D space, with no control points.
+///
+/// Returns the space `insert_knots` gives a B-spline over `space` in place of its own, for any
+/// control points, without building them. A non-periodic space takes the merged knot vector
+/// (`compute_inserted_knot_vector`). A periodic one stays periodic: its knots are opened at the
+/// seam, the values not at the seam are inserted into the open vector and it is closed again, so a
+/// value among the first `degree + 1 - m` knots past either seam end (`m` the refined seam
+/// multiplicity, the ghost knots) also gets its copy across the seam; values at the seam raise the
+/// seam multiplicity. The steps are those of `insert_knots` on the knots alone (`seam_plan`,
+/// `open_ends`, `open_knot_vector`, `periodic_knots_from_open`), so the two give the same knots.
+/// `insert_knots` can still refuse a B-spline over the space where this succeeds, by a refusal
+/// that reads the control points (a seam the refined net does not close).
+///
+/// Args:
+///     space (const BsplineSpace1D<T>&): The space.
+///     new_knots (std::span<const T>): The values to insert, not empty; repeated values insert the
+///         same knot repeatedly.
+///
+/// Returns:
+///     BsplineSpace1D<T>: The refined space; a periodic one keeps the input's tolerance, as
+///         `insert_knots` keeps it.
+///
+/// Raises:
+///     value_error: As `insert_knots` refuses the direction, the refusals that read the control
+///         points aside (a seam that does not close): as `compute_inserted_knot_vector`; for a
+///         periodic space of positive degree, seam values that raise the seam multiplicity above
+///         the degree (`refuse_seam_above_degree`); as `to_open_1d` refuses to open a periodic
+///         vector; and, for a periodic space of degree 0, any value to insert
+///         (`check_boundary_multiplicity`).
+template <StorageFloat T>
+[[nodiscard]] BsplineSpace1D<T> insert_knots_space(const BsplineSpace1D<T>& space,
+                                                   std::span<const T> new_knots) {
+  const int p = space.degree();
+  const double tol = space.tolerance();
+  if (!space.periodic()) {
+    std::vector<T> refined = compute_inserted_knot_vector<T>(space.knots(), p, new_knots, tol);
+    return BsplineSpace1D<T>(std::span<const T>(refined), p);
+  }
+  if (new_knots.empty()) {
+    // The message `compute_inserted_knot_vector` gives, which the seam values may not reach.
+    throw value_error("new_knots_to_insert must not be empty.");
+  }
+  const detail::SeamPlan<T> plan = detail::seam_plan<T>(space, new_knots);
+  const std::span<const T> knots = space.knots();
+  std::vector<T> open =
+      detail::open_knot_vector<T>(knots, p, detail::open_ends<T>(knots, p, true, tol));
+  if (!plan.rest.empty()) {
+    open = compute_inserted_knot_vector<T>(std::span<const T>(open), p, plan.rest, tol);
+  }
+  check_boundary_multiplicity(plan.m_bdy, p);
+  const std::vector<T> per =
+      detail::periodic_knots_from_open<T>(std::span<const T>(open), p, plan.m_bdy, tol);
+  return BsplineSpace1D<T>::from_state(std::span<const T>(per), p, true, tol);
+}
+
 /// Insert knots in the directions of a B-spline.
 ///
 /// The control points are updated so that the new B-spline represents the same geometry. A
@@ -529,25 +677,17 @@ template <StorageFloat T>
     BsplineSpace1D<T> refined_space = space;
     if (space.periodic()) {
       const NdArray<T> flat = bezier::detail::flatten_along_axis<T>(current, shape, d);
-      const auto [lo, hi] = space.domain();
-      const detail::SeamSplit<T> split = detail::split_seam_knots<T>(new_knots[d], lo, hi, tol);
-      const long long m_bdy = space.unique_knots_and_multiplicity(true).second[0] + split.seam;
-      // Degree 0 has no seam rule (`check_periodic_seam`): `to_periodic_1d` refuses it below, with
-      // its own message.
-      if (p > 0 && m_bdy > p) {
-        detail::refuse_seam_above_degree<T>(lo, m_bdy, p,
-                                            "insert_knots: with the inserted seam knots, ");
-      }
+      const detail::SeamPlan<T> plan = detail::seam_plan<T>(space, new_knots[d]);
       KnotsAndCtrl<T> open = to_open_1d<T>(space.knots(), p, flat.template view<2>(), true, tol);
       KnotsAndCtrl<T> refined =
-          split.rest.empty()
+          plan.rest.empty()
               ? std::move(open)
-              : insert_knots_1d<T>(open.knots, p, open.ctrl.template view<2>(), split.rest, tol);
+              : insert_knots_1d<T>(open.knots, p, open.ctrl.template view<2>(), plan.rest, tol);
       // The stored knots are periodic to rounding, so the open form's seam is open by as much
       // (`periodic_knot_allowance`).
       const double allowance = periodic_knot_allowance<T>(space, flat.flat());
       KnotsAndCtrl<T> per = to_periodic_1d<T>(refined.knots, p, refined.ctrl.template view<2>(),
-                                              m_bdy, tol, std::nullopt, allowance);
+                                              plan.m_bdy, tol, std::nullopt, allowance);
       // The refined space keeps the input's tolerance: the one its own knots give can differ (the
       // ghost knots moved), and would class, and snap, knots the control points kept apart.
       refined_space = BsplineSpace1D<T>::from_state(std::span<const T>(per.knots), p, true, tol);

@@ -942,6 +942,14 @@ def compute_inserted_knot_vector(
 ) -> NDArray[numpy.float64]:
     """Validate new knots and merge them into a knot vector."""
 
+def insert_knots_space(
+    space: BsplineSpace1DF64,
+    new_knots: Annotated[
+        NDArray[numpy.float64], dict(shape=(None,), order="C", device="cpu", writable=False)
+    ],
+) -> BsplineSpace1DF64:
+    """Insert knots into a space, keeping a periodic one periodic."""
+
 def compute_uniform_subdivision_knots(
     knots: Annotated[
         NDArray[numpy.float64], dict(shape=(None,), order="C", device="cpu", writable=False)
@@ -964,6 +972,14 @@ def compute_inserted_knot_vector_f32(
     tol: float,
 ) -> NDArray[numpy.float32]:
     """Validate new knots and merge them into a knot vector."""
+
+def insert_knots_space_f32(
+    space: BsplineSpace1DF32,
+    new_knots: Annotated[
+        NDArray[numpy.float32], dict(shape=(None,), order="C", device="cpu", writable=False)
+    ],
+) -> BsplineSpace1DF32:
+    """Insert knots into a space, keeping a periodic one periodic."""
 
 def compute_uniform_subdivision_knots_f32(
     knots: Annotated[

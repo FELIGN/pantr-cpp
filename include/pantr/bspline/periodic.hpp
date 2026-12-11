@@ -470,6 +470,64 @@ class PeriodicChange {
   bool two_step_ = false;
 };
 
+/// The periodic knot vector, ghost knots included, that closes an open knot vector.
+///
+/// The knots half of `to_periodic_1d`, which needs no control points: the open vector's interior
+/// breakpoints with their multiplicities, the seam repeated `m_bdy` times and the ghost knots
+/// copied across the seam (`build_periodic_knot_vector`).
+///
+/// Args:
+///     open_knots (std::span<const T>): The open (clamped) knot vector.
+///     degree (int): Degree, `>= 0`, with at least `2 * degree + 2` knots.
+///     m_bdy (long long): Boundary multiplicity of the result, in `[1, degree]`.
+///     tol (double): Absolute parametric tolerance for the knot classes.
+///
+/// Returns:
+///     std::vector<T>: The periodic knot vector.
+///
+/// Raises:
+///     value_error: A knot class holding a domain knot is wider than `tol` (a chain, each knot
+///         within `tol` of the next, which no periodic knot vector holds as one knot without moving
+///         a knot by more than `tol`).
+///
+/// Note:
+///     The degree, the knot count and `m_bdy` are assumed to be checked
+///     (`check_domain_indexable`, `check_boundary_multiplicity`), as `to_periodic_1d` checks them.
+template <StorageFloat T>
+[[nodiscard]] std::vector<T> periodic_knots_from_open(std::span<const T> open_knots, int degree,
+                                                      long long m_bdy, double tol) {
+  // One classification gives the interior breakpoints (each class's first knot) and their
+  // multiplicities. A class holding a domain knot whose ends are more than `tol` apart (a chain,
+  // each knot within `tol` of the next) has no breakpoint the periodic vector could repeat without
+  // moving a knot by more than `tol`, so it is refused; the knots outside the domain are not
+  // carried over.
+  const KnotClassification<T> classes = classify_knots<T>(open_knots, degree, tol);
+  std::size_t class_start = 0;
+  for (std::size_t c = 0; c <= classes.hi_class; ++c) {
+    const auto mult = static_cast<std::size_t>(classes.classes.multiplicities[c]);
+    const T first = open_knots[class_start];
+    const T last = open_knots[class_start + mult - 1];
+    if (c >= classes.lo_class && static_cast<double>(static_cast<T>(last - first)) > tol) {
+      throw value_error("The knots from " + py_repr_of<T>(first) + " to " + py_repr_of<T>(last) +
+                        " are each within the tolerance " + py_repr(tol) +
+                        " of the next but not of each other, so no periodic knot vector holds "
+                        "them as one knot.");
+    }
+    class_start += mult;
+  }
+  // `hi_class == lo_class` only for a domain inside one class (no wider than `tol`, a wider class
+  // being refused above), which a space refuses and only a direct call can pass; it then has no
+  // interior breakpoint, as main had it.
+  const std::size_t n_interior =
+      classes.hi_class > classes.lo_class ? classes.hi_class - classes.lo_class - 1 : 0;
+  const std::span<const T> interior_bp =
+      std::span<const T>(classes.classes.knots).subspan(classes.lo_class + 1, n_interior);
+  const std::span<const std::int64_t> interior_mults =
+      std::span<const std::int64_t>(classes.classes.multiplicities)
+          .subspan(classes.lo_class + 1, n_interior);
+  return build_periodic_knot_vector<T>(open_knots, degree, interior_bp, interior_mults, m_bdy);
+}
+
 }  // namespace detail
 
 /// Convert an open (clamped) 1D B-spline to periodic form.
@@ -561,38 +619,7 @@ template <StorageFloat T>
     }
   }
 
-  // One classification gives the interior breakpoints (each class's first knot) and their
-  // multiplicities. A class holding a domain knot whose ends are more than `tol` apart (a chain,
-  // each knot within `tol` of the next) has no breakpoint the periodic vector could repeat without
-  // moving a knot by more than `tol`, so it is refused; the knots outside the domain are not
-  // carried over.
-  const KnotClassification<T> classes = classify_knots<T>(open_knots, p, tol);
-  std::size_t class_start = 0;
-  for (std::size_t c = 0; c <= classes.hi_class; ++c) {
-    const auto mult = static_cast<std::size_t>(classes.classes.multiplicities[c]);
-    const T first = open_knots[class_start];
-    const T last = open_knots[class_start + mult - 1];
-    if (c >= classes.lo_class && static_cast<double>(static_cast<T>(last - first)) > tol) {
-      throw value_error("The knots from " + py_repr_of<T>(first) + " to " + py_repr_of<T>(last) +
-                        " are each within the tolerance " + py_repr(tol) +
-                        " of the next but not of each other, so no periodic knot vector holds "
-                        "them as one knot.");
-    }
-    class_start += mult;
-  }
-  // `hi_class == lo_class` only for a domain inside one class (no wider than `tol`, a wider class
-  // being refused above), which a space refuses and only a direct call can pass; it then has no
-  // interior breakpoint, as main had it.
-  const std::size_t n_interior =
-      classes.hi_class > classes.lo_class ? classes.hi_class - classes.lo_class - 1 : 0;
-  const std::span<const T> interior_bp =
-      std::span<const T>(classes.classes.knots).subspan(classes.lo_class + 1, n_interior);
-  const std::span<const std::int64_t> interior_mults =
-      std::span<const std::int64_t>(classes.classes.multiplicities)
-          .subspan(classes.lo_class + 1, n_interior);
-
-  std::vector<T> t_per =
-      build_periodic_knot_vector<T>(open_knots, p, interior_bp, interior_mults, m_bdy);
+  std::vector<T> t_per = detail::periodic_knots_from_open<T>(open_knots, p, m_bdy, tol);
 
   // The Oslo chain: T_per -> T_inter (clamping knots inserted) -> open knots.
   const auto n_ghost = static_cast<std::size_t>(static_cast<long long>(p) + 1 - m_bdy);

@@ -32,6 +32,12 @@
   the build finds is this release's wheel (see the distributed guide on build isolation).
 
 ### Rejected where it used to be accepted
+- **`BsplineSpace1D.insert_knots` and `subdivide` on a periodic space** (issue #159) now refuse
+  what `Bspline.insert_knots` refuses for the knots alone: values at the seam that would repeat
+  the seam knot more than `degree` times ("insert_knots: with the inserted seam knots, a periodic
+  space of degree ... repeats its seam knot ..."), and any insertion into a periodic space of
+  degree 0, which has no ghost knots to close it again ("A periodic knot vector needs a boundary
+  multiplicity in [1, degree] ..."). Both returned a non-periodic space before.
 - **`insert_knots` and `subdivide` (of `Bspline` and of `BsplineSpace1D`) and THB space
   construction, where a knot to insert would join two knots into one** (issue #144), raise
   `ValueError` ("Inserting [...] would join the knots from ... to ... into one knot: each is
@@ -338,12 +344,11 @@
 - **The B-spline refinements and modifications and the CAD constructions release the GIL when
   long**: `Bspline.insert_knots`, `subdivide`, `restrict`, `split`, `to_open_bspline`,
   `to_periodic`, `elevate_degree`, `reduce_degree`, `remove_knots` and a non-rational
-  B-spline's `derivative`, the knot-vector computation of `BsplineSpace1D.insert_knots` and
-  `subdivide`, and `make_compat`, `create_ruled`, `create_revolution`, `create_coons_surface`,
+  B-spline's `derivative`, `BsplineSpace1D.insert_knots` and `subdivide`, and `make_compat`, `create_ruled`, `create_revolution`, `create_coons_surface`,
   `create_coons_volume` and `join`, from a fixed amount of work, about the default switch interval
   (`sys.getswitchinterval()`), as the other calls that never use the thread pool do. They held it
-  for the whole call, however large the input. `BsplineSpace1D.insert_knots` and `subdivide` still
-  hold it while they build the new space from the computed knots.
+  for the whole call, however large the input. `BsplineSpace1D.insert_knots` and `subdivide` build
+  the new space inside the call that releases it.
 - **A tensor-product grid's `collect_cell_bounds`, `cell_quadrature` and `partition_grid`, and
   `cell_quadrature` with a cell selection on a hierarchical grid, release the GIL when long**: from
   a fixed amount of work, about the default switch interval (`sys.getswitchinterval()`), as the
@@ -1493,6 +1498,12 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`BsplineSpace1D.insert_knots` and `subdivide` keep a periodic space periodic** (issue #159).
+  They returned a non-periodic space over the merged knots, with more basis functions (11 in place
+  of 9 for one knot inserted into a periodic space of degree 2 with 8), and a knot inserted near
+  the seam, among the ghost knots past either end, got no periodic copy across it. They now return
+  the space `Bspline.insert_knots` gives a spline over the same space: periodic, with the seam
+  copy. A non-periodic space is refined as before.
 - **Knot insertion no longer moves the spline when a new knot is within the tolerance of an
   existing one** (issue #152). The control points were computed for the knots as merged, and the
   refined space then snapped them, so the curve moved by up to the tolerance times its slope,

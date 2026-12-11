@@ -124,13 +124,11 @@ mapping of the rule in a hierarchical grid's `cell_quadrature` without one, the 
 first `query_aabb` or `cell_bvh`, which is built serially, the B-spline refinements and
 modifications (`insert_knots`, `subdivide`, `restrict`, `split`, `to_open_bspline`, `to_periodic`,
 `elevate_degree`, `reduce_degree`, `remove_knots`, a non-rational B-spline's `derivative`, and
-the knot-vector computation of `BsplineSpace1D.insert_knots` and `subdivide`), and the CAD
-constructions `make_compat`, `create_ruled`, `create_revolution`, `create_coons_surface`,
-`create_coons_volume` and `join`) release it only when they are long. `BsplineSpace1D.insert_knots`
-and `subdivide` then build the new space with the GIL held, a large share of the call at large
-sizes. The CAD primitives (`create_line`, `create_circle`, `create_bilinear`, `create_trilinear`)
-build a handful of control points and keep it. Several Python threads then run PaNTr kernels
-concurrently, as in this pattern. A call that releases the GIL does so on every platform the wheels
+`BsplineSpace1D.insert_knots` and `subdivide`), and the CAD constructions `make_compat`,
+`create_ruled`, `create_revolution`, `create_coons_surface`, `create_coons_volume` and `join`)
+release it only when they are long. The CAD primitives (`create_line`, `create_circle`,
+`create_bilinear`, `create_trilinear`) build a handful of control points and keep it. Several
+Python threads then run PaNTr kernels concurrently, as in this pattern. A call that releases the GIL does so on every platform the wheels
 are built for, Windows included: whether it does depends only on its size. A thread still needs a
 free core to run, so on a machine whose cores are all busy the others wait for one, GIL or not. A
 call counts as long when its estimated work reaches a fixed threshold, about the work of the default
