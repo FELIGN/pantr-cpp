@@ -28,7 +28,15 @@ both in ``[0, 1]`` and summing to 1 in exact arithmetic:
   ``((1 + gamma_{5p}) (1 + gamma_{p+2}) - 1) M <= gamma_{6p+2} M`` of the exact one.
 
 The rounding model ``fl(x op y) = (x op y)(1 + delta)`` needs normal numbers, so the bound
-assumes no intermediate overflows or underflows; the data here stay far from both.
+assumes no intermediate overflows or underflows. The weights ``r_v`` sum to ``p + 1``, so the
+weighted sum would reach ``(p + 1) M``; the kernel multiplies each ``F_v`` by ``2**-k``, with
+``2**k >= p + 1``, before weighting and divides the sum by ``(p + 1) 2**-k``. Both are exact for
+normal values (a power of 2, and an integer times one), so the count of roundings above is
+unchanged, and the sum stays within ``M``: no ``M`` overflows it where ``(1 + gamma_K) M`` is
+representable. What moves is the underflow hypothesis, since the scaled values turn subnormal
+``2**k`` times sooner: ``M`` below about ``2**(k - 1022)``, ``k`` the least integer with
+``2**k >= p + t``, is outside the bound. The data of the main tests stay far from both ends, and
+one test takes control points of ``DBL_MAX / 4``.
 
 So ``c(p) eps = gamma_{6p+2}`` with ``eps = 2 u``: ``c(p) = (3p + 1) / (1 - (6p + 2) u)``, linear in
 ``p`` up to a factor within ``1e-13`` of 1. An increment ``t`` is ``t`` passes, the exact operator

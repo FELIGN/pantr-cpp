@@ -32,6 +32,8 @@
 #include "pantr/core/scalar.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -339,6 +341,14 @@ template <StorageFloat T>
   };
   std::vector<Knot> upper;
   std::vector<double> acc(rank);
+  // The weights of a new control point sum to `p + 1`, so its weighted sum reaches `(p + 1) M`
+  // before the division, past `DBL_MAX` for `M` above `DBL_MAX / (p + 1)`. Each value therefore
+  // enters the sum multiplied by `scale = 2^-k`, `k` the least integer with `2^k >= p + 1`
+  // (`std::bit_width(p)`), which keeps the sum within `M`, and the sum is divided by
+  // `(p + 1) scale`. Multiplying by a power of two is exact for a normal result, and so is
+  // forming `(p + 1) scale`: the count of roundings per coefficient is unchanged.
+  const double scale = std::ldexp(1.0, -static_cast<std::int32_t>(std::bit_width(p)));
+  const double divisor = static_cast<double>(p + 1) * scale;
   const auto index_of = [&knots](typename std::span<const T>::iterator it) {
     return static_cast<std::size_t>(it - knots.begin());
   };
@@ -399,16 +409,16 @@ template <StorageFloat T>
     const auto lo_weight = static_cast<double>(lo_in_run);
     const auto hi_weight = static_cast<double>(upper.back().in_run);
     for (std::size_t c = 0; c < rank; ++c) {
-      acc[c] = lo_weight * full.value(q0 + 1, c) + hi_weight * full.value(q0, c);
+      acc[c] =
+          lo_weight * (scale * full.value(q0 + 1, c)) + hi_weight * (scale * full.value(q0, c));
     }
     for (std::size_t v = 0; v + 1 < upper.size(); ++v) {
       const PieceWindow<T> w = refine(v);
       const auto weight = static_cast<double>(upper[v].in_run);
       for (std::size_t c = 0; c < rank; ++c) {
-        acc[c] += weight * w.value(q0, c);
+        acc[c] += weight * (scale * w.value(q0, c));
       }
     }
-    const auto divisor = static_cast<double>(p + 1);
     for (std::size_t c = 0; c < rank; ++c) {
       out[i * rank + c] = acc[c] / divisor;
     }
@@ -430,14 +440,16 @@ template <StorageFloat T>
 /// new control point is within `gamma_K M` of the exact elevation of the stored control points,
 /// `M` the largest magnitude of that coordinate among them and `K = 6 p t + 3 t^2 - t` for degree
 /// `p` and increment `t` (`6 p + 2` for `t = 1`); a `float` result is rounded once more, adding
-/// `2^-24 (1 + gamma_K) M`. The rounding model needs normal numbers: control points of magnitude
-/// below about `2^-1021` (subnormal intermediates) are outside the bound. The argument: a Boehm
-/// combination of computed weights is within `gamma_5 max(|a|, |b|)` of the exact combination of
-/// its inputs, and its exact weights are convex, so at most `p` insertions leave a blossom value
-/// within `gamma_{5p} M`; the weighted sum and the division by `p + 1` add `p + 2` roundings per
-/// term; a later degree step passes earlier errors through unamplified, so the steps' exponents
-/// add. `tests/test_degree_elevation_accuracy.py` carries the argument in full and holds the kernel
-/// to the bound against an exact elevation.
+/// `2^-24 (1 + gamma_K) M`. The rounding model needs normal numbers, and the weighted sum scales
+/// each value by `2^-k`, `2^k >= p + 1`, to stay within `M`, so subnormal intermediates begin at
+/// `M` below about `2^k` times the smallest normal number, `2^(k - 1022)`, which is outside the
+/// bound; no `M` overflows the sum where `(1 + gamma_K) M` is finite. The
+/// argument: a Boehm combination of computed weights is within `gamma_5 max(|a|, |b|)` of the exact
+/// combination of its inputs, and its exact weights are convex, so at most `p` insertions leave a
+/// blossom value within `gamma_{5p} M`; the weighted sum and the division by `p + 1` add `p + 2`
+/// roundings per term; a later degree step passes earlier errors through unamplified, so the steps'
+/// exponents add. `tests/test_degree_elevation_accuracy.py` carries the argument in full and holds
+/// the kernel to the bound against an exact elevation.
 ///
 /// Arithmetic: knots are compared in the storage type, by `==` on bits; knot differences, weights
 /// and control points are `double` for both storage types, and the result is rounded to the storage
@@ -737,8 +749,10 @@ inline void check_elevation_degree_limit(long long elevated, std::string_view wh
 /// the control points, `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` for degree
 /// `p` and increment `t`; a `float` result adds `2^-24 (1 + gamma_K) M`. On every knot vector
 /// accepted, for finite data where no intermediate overflows or underflows: a knot span past the
-/// `double` range, control points above about `DBL_MAX / (p + 1)`, or control points small enough
-/// for subnormal intermediates (below about `2^-1021`), are outside the bound, and a NaN control
+/// `double` range, an `M` with `(1 + gamma_K) M` past `DBL_MAX`, or an `M` below about
+/// `2^(k - 1022)`, `2^k` times the smallest normal number and `k` the least integer with
+/// `2^k >= p + t` (the weighted sum of each step scales its values by `2^-k` to stay within `M`,
+/// so subnormal intermediates begin that much sooner), are outside the bound, and a NaN control
 /// point can reach new control points of the pieces it touches. The bound holds with or without
 /// `fma` contraction, which only removes roundings.
 ///

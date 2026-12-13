@@ -714,13 +714,14 @@ class Bspline:
         elevation of the stored control points, with ``M`` the largest magnitude of that coordinate
         among them, ``gamma_K = K u / (1 - K u)``, ``u = 2**-53`` and ``K = 6 p t + 3 t**2 - t``
         (about ``3 p + 1`` binary64 machine epsilons of ``M`` for ``t = 1``), on every knot vector
-        accepted, for finite data where no intermediate overflows or underflows (control points
-        above about ``DBL_MAX / (p + 1)`` or below about ``2**-1021``, or a knot span past the
-        ``float64`` range, are outside it); a ``float32`` result adds ``2**-24 (1 + gamma_K) M`` per
-        direction elevated. Each new control point is an average of blossom values of one polynomial
-        piece, formed by knot insertions whose weights lie in ``[0, 1]``, so no knot spacing
-        amplifies rounding. A periodic direction is elevated through its open form, whose
-        conversions are outside this bound.
+        accepted, for finite data where no intermediate overflows or underflows (an ``M`` with
+        ``(1 + gamma_K) M`` past ``DBL_MAX``, or below about ``2**(k - 1022)``, that is ``2**k``
+        times the smallest normal number, ``k`` the least integer with ``2**k >= p + t``, or a knot
+        span past the ``float64`` range, are outside it); a ``float32`` result adds
+        ``2**-24 (1 + gamma_K) M`` per direction elevated. Each new control point is an average of
+        blossom values of one polynomial piece, formed by knot insertions whose weights lie in
+        ``[0, 1]``, so no knot spacing amplifies rounding. A periodic direction is elevated
+        through its open form, whose conversions are outside this bound.
 
         Args:
             degree_increments (int | Sequence[int]): Number of degrees to
