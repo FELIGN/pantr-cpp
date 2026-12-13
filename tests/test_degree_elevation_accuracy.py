@@ -308,3 +308,26 @@ def test_degree_15_reproduction_of_issue_163(dtype: type[np.floating]) -> None:
     eps = float(np.finfo(dtype).eps)
     allowed = 8 * (p + 1) * eps * max(float(np.abs(ctrl).max()), 1.0)
     assert err <= allowed, f"{np.dtype(dtype).name}: {err:.3e} > {allowed:.3e}"
+
+
+@pytest.mark.parametrize("family", ["uniform", "random", "c0"])
+def test_control_points_near_the_double_range_elevate_without_overflow(family: str) -> None:
+    """Control points of magnitude ``DBL_MAX / 4`` elevate to finite points within the bound.
+
+    The weighted sum of a new control point holds ``p + 1`` terms of magnitude up to ``M`` before
+    the division by ``p + 1``, so a kernel that forms it unscaled overflows where the result,
+    within ``M``, is representable. Degree 10 and increment 1: eleven terms of ``DBL_MAX / 4``
+    would reach ``2.75 DBL_MAX``.
+    """
+    degree = 10
+    big = np.finfo(np.float64).max / 4
+    knots = _family(family, degree, np.float64)
+    space = BsplineSpace([BsplineSpace1D(knots, degree)])
+    n = space.spaces[0].num_basis
+    signs = np.random.default_rng(SEED).choice([-1.0, 1.0], size=(n, 1))
+    curve = Bspline(space, signs * big)
+
+    got = np.asarray(curve.elevate_degree(1).control_points)
+
+    assert np.isfinite(got).all()
+    _check_against_exact(curve, 1, np.float64)
