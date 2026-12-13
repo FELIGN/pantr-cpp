@@ -342,8 +342,8 @@
 
 ### Changed
 - **The refusal of a cardinal extraction past its degree cap names the extraction**:
-  `BsplineSpace1D.tabulate_cardinal_extraction_operators` and `SpanwiseElementExtraction` with
-  `target="cardinal"` refuse a degree above 8 in float32 or 14 in float64 with a `ValueError` whose
+  `BsplineSpace1D.tabulate_cardinal_extraction_operators`, and `SpanwiseElementExtraction` and
+  `MultiLevelExtraction` with `target="cardinal"`, refuse a degree above 8 in float32 or 14 in float64 with a `ValueError` whose
   message now starts `cardinal_extraction_operators (its cardinal-to-Bernstein matrix,
   compute_cardinal_to_bernstein_1d): ...` rather than `compute_cardinal_to_bernstein_1d: ...`. The
   refusal and its type are unchanged; their `Raises:` sections now state the cap.
