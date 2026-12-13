@@ -1681,7 +1681,8 @@ SHORT_CALLS: dict[str, _Setup] = {
         _subdivision_knots(4_500_000, count=1), "must be >= 2"
     ),
     "elevate_degree refused": _refused(
-        _on_spline(3, [997, 997], 3, lambda b: b.elevate_degree([59, 0])), "binomial"
+        _on_spline(3, [997, 997], 3, lambda b: b.elevate_degree([59, 0])),
+        "B-spline elevation accepts",
     ),
     # The first direction refused, the second reducible: unmirrored, the second would count.
     "Bspline.reduce_degree refused": _refused(

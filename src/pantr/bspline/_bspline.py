@@ -647,8 +647,8 @@ class Bspline:
             ValueError: If ``direction`` is out of range ``[0, dim)``.
             ValueError: If the degree in the given direction is 0.
             ValueError: If the degree the result has to be built at exceeds the
-                exactness envelope of the binomial-coefficient kernel
-                (``bincoeff_max_n``, 61). Reachable with ``keep_degree=True``, and
+                largest degree B-spline elevation accepts (``bincoeff_max_n``, 61,
+                a limit fixed by policy). Reachable with ``keep_degree=True``, and
                 for a rational B-spline with either setting, since that path
                 always re-elevates.
             ValueError: If the call re-elevates and the differentiated direction's
@@ -735,8 +735,9 @@ class Bspline:
             ValueError: If any degree increment is negative.
             ValueError: If all degree increments are zero.
             ValueError: If the number of increments does not match the dimension.
-            ValueError: If an elevated degree would exceed the exactness envelope
-                of the binomial-coefficient kernel (``bincoeff_max_n``, 61).
+            ValueError: If an elevated degree would exceed the largest degree
+                B-spline elevation accepts (``bincoeff_max_n``, 61, a limit fixed
+                by policy).
             ValueError: If a direction to be elevated is not periodic and its knot
                 vector is not clamped, meaning a run of ``degree + 1`` equal knots
                 at each end. Elevation raises the multiplicity of every knot, the end

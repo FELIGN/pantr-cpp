@@ -270,7 +270,7 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: `direction` is out of range; the degree there is 0; `b` is rational; the
-///         degree exceeds the exactness envelope of the binomial kernel (`bincoeff_max_n`); or the
+///         degree exceeds the degree limit of elevation (`bincoeff_max_n`); or the
 ///         hodograph's own knot vector, `knots[1:-1]` at degree `p - 1`, is not clamped or repeats
 ///         a knot more than `p` times, since re-elevating it needs a clamped vector and cannot
 ///         raise such a run above its new degree. A direction clamped at both ends yields a clamped
@@ -286,12 +286,12 @@ template <StorageFloat T>
                                                             long long direction) {
   detail::check_derivative_request(b, direction, "derivative_keep_degree_nonrational");
   const auto dir = static_cast<std::size_t>(direction);
-  // The degree limit of elevation (`bincoeff_max_n`, once the limit of the Bézier table the
-  // previous elevation kernel built), applied to the re-elevation from `p - 1` back to `p`. This is
-  // the only degree-elevating path a caller can reach without asking for elevation: every
-  // derivative of a *rational* B-spline routes here, `keep_degree` or not.
+  // The degree limit of elevation (`bincoeff_max_n`, a policy limit), applied to the re-elevation
+  // from `p - 1` back to `p`. This is the only degree-elevating path a caller can reach without
+  // asking for elevation: every derivative of a *rational* B-spline routes here, `keep_degree` or
+  // not.
   const int p0 = b.space().spaces()[dir].degree();
-  check_bincoeff_envelope(
+  detail::check_elevation_degree_limit(
       p0, "Degree-preserving derivative of a degree-" + std::to_string(p0) + " B-spline");
   return detail::map_directions<T>(
       b, [&](std::size_t d) { return d == dir; },

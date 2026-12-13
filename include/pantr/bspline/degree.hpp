@@ -38,6 +38,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -701,6 +702,32 @@ template <StorageFloat T>
   return KnotsAndCtrl<T>{std::move(out_knots), std::move(out_ctrl)};
 }
 
+/// The clause of a refusal naming the degree limit of B-spline elevation.
+///
+/// The limit is `bincoeff_max_n`, kept as a policy limit: the blossom kernel builds no binomial
+/// coefficients, so nothing in it wraps past that degree.
+///
+/// Returns:
+///     std::string: The largest degree B-spline elevation accepts, with its value.
+[[nodiscard]] inline std::string elevation_degree_limit_clause() {
+  return "the largest degree that B-spline elevation accepts, " + std::to_string(bincoeff_max_n) +
+         ", a limit fixed by policy";
+}
+
+/// Refuse an elevated degree above the limit of B-spline elevation.
+///
+/// Args:
+///     elevated (long long): The degree the operation elevates to.
+///     what (std::string_view): Description of the requested operation, for the message.
+///
+/// Raises:
+///     value_error: `elevated > bincoeff_max_n`.
+inline void check_elevation_degree_limit(long long elevated, std::string_view what) {
+  if (elevated > bincoeff_max_n) {
+    throw value_error(std::string(what) + " exceeds " + elevation_degree_limit_clause() + ".");
+  }
+}
+
 }  // namespace detail
 
 /// Degree elevate a 1D B-spline by `increment`.
@@ -727,9 +754,9 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: The degree or the net does not match the knots; `increment < 1`;
-///         `degree + increment` exceeds `bincoeff_max_n`; the knots are not non-decreasing (a NaN
-///         knot included); the knot vector is not clamped; or it repeats a knot more than
-///         `degree + 1` times.
+///         `degree + increment` exceeds the degree limit of elevation (`bincoeff_max_n`); the knots
+///         are not non-decreasing (a NaN knot included); the knot vector is not clamped; or it
+///         repeats a knot more than `degree + 1` times.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> elevate_degree_1d(int degree, mdview<const T, 2> ctrl,
                                                 std::span<const T> knots, int increment) {
@@ -738,7 +765,8 @@ template <StorageFloat T>
     throw value_error("degree increment must be at least 1, got " + std::to_string(increment));
   }
   const long long elevated = static_cast<long long>(degree) + increment;
-  check_bincoeff_envelope(elevated, "Degree elevation to degree " + std::to_string(elevated));
+  detail::check_elevation_degree_limit(elevated,
+                                       "Degree elevation to degree " + std::to_string(elevated));
   // The kernel locates pieces by binary search; a space's knots are sorted, raw ones need not be.
   for (std::size_t i = 1; i < knots.size(); ++i) {
     if (!(knots[i] >= knots[i - 1])) {
@@ -863,16 +891,16 @@ namespace detail {
 ///
 /// Raises:
 ///     value_error: The number of increments does not match the dimension; one is negative; none
-///         is positive; an elevated degree exceeds the exactness envelope of the binomial kernel
-///         (`bincoeff_max_n`, also when `degree + increment` overflows `long long`, which the
-///         message states as a bound and not as a degree); a direction to be elevated repeats a
-///         knot more than `degree + 1` times (a space of degree 0 can); one is not periodic and its
-///         knot vector is not clamped; one is periodic and `to_open_1d` refuses it (a seam with
-///         more than `degree + 1` copies, which only a space of degree 0 holds, or a knot distinct
-///         from the seam within `tol` of it); one is periodic of degree 0, whose elevated form
-///         repeats the seam `increment + 1` times, above the new degree, a discontinuous seam that
-///         `to_periodic_1d` refuses (`check_boundary_multiplicity`; elevate the open form
-///         instead).
+///         is positive; an elevated degree exceeds the degree limit of elevation
+///         (`bincoeff_max_n`, a policy limit, also when `degree + increment` overflows
+///         `long long`, which the message states as a bound and not as a degree); a direction to be
+///         elevated repeats a knot more than `degree + 1` times (a space of degree 0 can); one is
+///         not periodic and its knot vector is not clamped; one is periodic and `to_open_1d`
+///         refuses it (a seam with more than `degree + 1` copies, which only a space of degree 0
+///         holds, or a knot distinct from the seam within `tol` of it); one is periodic of degree
+///         0, whose elevated form repeats the seam `increment + 1` times, above the new degree, a
+///         discontinuous seam that `to_periodic_1d` refuses (`check_boundary_multiplicity`; elevate
+///         the open form instead).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> elevate_degree(const Bspline<T>& b,
                                         std::span<const long long> increments) {
@@ -891,9 +919,9 @@ template <StorageFloat T>
     throw value_error("At least one degree increment must be positive.");
   }
 
-  // The envelope was the limit of the Bézier coefficient table `C(degree + inc, i)` that the
-  // previous kernel built. The blossom kernel builds none, so the check is now only the documented
-  // degree limit of elevation, kept as it was (its messages and tests unchanged).
+  // The limit was that of the Bézier coefficient table `C(degree + inc, i)` the previous kernel
+  // built. The blossom kernel builds none, so it is now a policy limit of elevation, kept at its
+  // value; the refusals say so and make no claim about binomial coefficients.
   const BsplineSpace<T> whole = b.space();
   const std::vector<BsplineSpace1D<T>>& spaces = whole.spaces();
   for (std::size_t d = 0; d < spaces.size(); ++d) {
@@ -903,14 +931,13 @@ template <StorageFloat T>
         // message gives the bound it exceeds, and does not state a degree it is not.
         throw value_error("Degree elevation to a degree above " +
                           std::to_string((std::numeric_limits<long long>::max)()) +
-                          " in direction " + std::to_string(d) +
-                          " is far beyond the largest degree, " + std::to_string(bincoeff_max_n) +
-                          ", that pantr's exact-integer binomial kernel can serve without an int64 "
-                          "overflow.");
+                          " in direction " + std::to_string(d) + " is far beyond " +
+                          detail::elevation_degree_limit_clause() + ".");
       }
       const long long elevated = spaces[d].degree() + increments[d];
-      check_bincoeff_envelope(elevated, "Degree elevation to degree " + std::to_string(elevated) +
-                                            " in direction " + std::to_string(d));
+      detail::check_elevation_degree_limit(elevated, "Degree elevation to degree " +
+                                                         std::to_string(elevated) +
+                                                         " in direction " + std::to_string(d));
     }
   }
 

@@ -179,9 +179,9 @@ TEST_CASE_TEMPLATE("degree elevation: a periodic direction is elevated through i
   CHECK(exact_difference<T>(b, e) <= tier_tolerance(b));
 }
 
-TEST_CASE("degree elevation: the largest degree the binomial kernel serves, and one past it") {
-  // A quadratic elevated to the envelope of the exact-integer binomial kernel (61) is the same
-  // mapping; one past it is refused, in the direction it names, with the kernel's message.
+TEST_CASE("degree elevation: the largest degree it accepts, and one past it") {
+  // A quadratic elevated to the degree limit of elevation (61) is the same mapping; one past it is
+  // refused, in the direction it names, with the message that states the limit.
   const std::vector<Dir> dirs = {{clamped(2, {}), 2}};
   const bs::Bspline<double> b = make_spline<double>(dirs, 1, false, 2U);
   const bs::Bspline<double> e = elevate<double>(b, {pantr::bincoeff_max_n - 2});
@@ -194,28 +194,25 @@ TEST_CASE("degree elevation: the largest degree the binomial kernel serves, and 
     return message_of([&] { static_cast<void>(elevate<double>(s, {inc})); });
   };
   const std::string tail =
-      " needs binomial coefficients up to C(62, k), beyond the largest upper index 61 that pantr's "
-      "exact-integer binomial kernel can compute without an int64 overflow. Past that the "
-      "coefficients wrap silently and the result is corrupted rather than merely inaccurate.";
+      " exceeds the largest degree that B-spline elevation accepts, 61, a limit fixed by policy.";
   CHECK(message(pantr::bincoeff_max_n - 1) ==
         "Degree elevation to degree 62 in direction 0" + tail);
   // A degree that is exactly the largest `long long` is refused with that number, which is true.
   constexpr long long top = (std::numeric_limits<long long>::max)();
   CHECK(message(top - 2).find("Degree elevation to degree 9223372036854775807 in direction 0 "
-                              "needs binomial coefficients") == 0);
+                              "exceeds the largest degree") == 0);
   // An increment past what a degree can hold is refused, not wrapped, and the message states the
   // bound the request exceeds and not a degree it is not: `2 + top` is not `top`.
   CHECK(message(top) ==
         "Degree elevation to a degree above 9223372036854775807 in direction 0 is far beyond the "
-        "largest degree, 61, that pantr's exact-integer binomial kernel can serve without an int64 "
-        "overflow.");
+        "largest degree that B-spline elevation accepts, 61, a limit fixed by policy.");
 
   // The direction is named: the second of two.
   const std::vector<Dir> two = {{clamped(2, {}), 2}, {clamped(2, {}), 2}};
   const bs::Bspline<double> s = make_spline<double>(two, 1, false, 2U);
   CHECK(message_of([&] {
           static_cast<void>(elevate<double>(s, {0, pantr::bincoeff_max_n - 1}));
-        }).find("Degree elevation to degree 62 in direction 1 needs") == 0);
+        }).find("Degree elevation to degree 62 in direction 1 exceeds") == 0);
 }
 
 TEST_CASE("degree elevation: refusals and their messages") {

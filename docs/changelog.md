@@ -1510,7 +1510,10 @@
   plus `2^-24 (1 + gamma_K) M` per direction for a `float32` result. The fix reaches `Bspline.derivative`'s
   degree-preserving path and `cad.join`, which elevate through the same kernel. The knots are
   unchanged bit for bit. The cost is cubic in the degree per control point. The clamped-knot
-  refusal message states its new reason.
+  refusal message states its new reason. The refusal of an elevated degree above 61 (and of the
+  degree-preserving derivative above it) is unchanged, but its message no longer says that
+  binomial coefficients would wrap: the kernel computes none, and the message states the limit as
+  the largest degree B-spline elevation accepts.
 - **`BsplineSpace1D.insert_knots` and `subdivide` keep a periodic space periodic** (issue #159).
   They returned a non-periodic space over the merged knots, with more basis functions (11 in place
   of 9 for one knot inserted into a periodic space of degree 2 with 8), and a knot inserted near

@@ -360,18 +360,15 @@ TEST_CASE("derivative: refusals and their messages") {
   CHECK(message_of([&] { static_cast<void>(bs::derivative_nonrational<double>(rational, 0)); }) ==
         "derivative_nonrational is for non-rational B-splines.");
 
-  // The degree-keeping derivative of a degree past the binomial kernel's envelope.
+  // The degree-keeping derivative of a degree past the degree limit of elevation.
   const std::vector<Dir> high = {{clamped(62, {}), 62}};
   const bs::Bspline<double> degree62 = make_spline<double>(high, 1, false, 1U);
   CHECK_NOTHROW(static_cast<void>(bs::derivative_nonrational<double>(degree62, 0)));
-  CHECK(
-      message_of([&] {
-        static_cast<void>(bs::derivative_keep_degree_nonrational<double>(degree62, 0));
-      }) ==
-      "Degree-preserving derivative of a degree-62 B-spline needs binomial coefficients up to "
-      "C(62, k), beyond the largest upper index 61 that pantr's exact-integer binomial kernel can "
-      "compute without an int64 overflow. Past that the coefficients wrap silently and the result "
-      "is corrupted rather than merely inaccurate.");
+  CHECK(message_of([&] {
+          static_cast<void>(bs::derivative_keep_degree_nonrational<double>(degree62, 0));
+        }) ==
+        "Degree-preserving derivative of a degree-62 B-spline exceeds the largest degree that "
+        "B-spline elevation accepts, 61, a limit fixed by policy.");
 
   // Re-elevating the hodograph needs it clamped; a C^-1 knot makes it over-multiple.
   const std::vector<Dir> unclamped = {{{0, 1, 2, 3, 4, 5, 6, 7, 8}, 2}};

@@ -45,6 +45,8 @@ INSIDE = _BINCOEFF_MAX_N
 OUTSIDE = _BINCOEFF_MAX_N + 1
 
 ENVELOPE_MSG = "beyond the largest upper index"
+# The refusal of B-spline elevation, which states a policy limit and no binomial coefficient.
+ELEVATION_LIMIT_MSG = "largest degree that B-spline elevation accepts"
 
 
 def _bernstein_line(degree: int) -> npt.NDArray[np.float64]:
@@ -125,7 +127,7 @@ class TestBsplineElevateDegree:
         """
         curve = self._quadratic()
 
-        with pytest.raises(ValueError, match=ENVELOPE_MSG):
+        with pytest.raises(ValueError, match=ELEVATION_LIMIT_MSG):
             curve.elevate_degree((OUTSIDE - 2,))
 
     def test_the_cap_names_the_offending_direction(self) -> None:
@@ -167,7 +169,7 @@ class TestRationalDerivative:
         """
         curve = self._rational_line(OUTSIDE)
 
-        with pytest.raises(ValueError, match=ENVELOPE_MSG):
+        with pytest.raises(ValueError, match=ELEVATION_LIMIT_MSG):
             curve.derivative(0)
 
     def test_nonrational_derivative_is_unaffected(self) -> None:
