@@ -41,7 +41,7 @@ def _derivative_keep_degree_nonrational(bspline: Bspline, direction: int) -> Bsp
 
     Raises:
         ValueError: If the direction's degree exceeds the largest degree B-spline
-            elevation accepts (``bincoeff_max_n``, 61, a limit fixed by policy), or if the
+            elevation accepts (61, a limit fixed by policy), or if the
             hodograph's own knot vector -- ``knots[1:-1]`` at degree ``p - 1`` -- is not
             clamped or repeats a knot more than ``p`` times, since re-elevating it needs a
             clamped vector and cannot raise such a run above its new degree. A direction
