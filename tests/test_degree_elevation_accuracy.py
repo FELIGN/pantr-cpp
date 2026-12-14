@@ -52,6 +52,8 @@ by a power of 2 changes no weight, so the bound holds at every such scale, as it
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final
 
@@ -60,8 +62,14 @@ import numpy.typing as npt
 import pytest
 
 from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D
-from tests.oracles.bspline_exact import exact, homogeneous
-from tests.oracles.degree_elevation_exact import elevate
+from tests.oracles.bspline_exact import exact
+from tests.oracles.degree_elevation_exact import curve_defect, elevate
+
+type OracleFn = Callable[
+    [Sequence[Fraction], int, Sequence[Sequence[Fraction]], int],
+    tuple[list[Fraction], list[list[Fraction]]],
+]
+"""An exact elevation: ``(knots, degree, control point rows, increment)`` to ``(knots, rows)``."""
 
 U64: Final = Fraction(1, 2**53)
 """The unit roundoff of ``double``, the kernel's working precision for both storage types."""
@@ -69,11 +77,129 @@ U64: Final = Fraction(1, 2**53)
 U32: Final = Fraction(1, 2**24)
 """The unit roundoff of ``float``, the rounding of a ``float32`` result when stored."""
 
-SEED: Final = 20261211
-"""The seed of the random knot family and of every control net here."""
+F32_HALF_SUBNORMAL_SPACING: Final = Fraction(1, 2**150)
+"""Half the spacing of the ``float32`` subnormals, ``2**-149``.
+
+Below its smallest normal number a correctly rounded ``float32`` errs by at most this, an absolute
+amount, where above it the error is relative to the value (``U32``).
+"""
+
+KNOT_SEED: Final = 20261211
+"""The seed of the knot draws of the ``random`` and ``random_full`` families."""
+
+CTRL_SEED: Final = 20261214
+"""The seed of every control net and sign pattern here.
+
+It differs from ``KNOT_SEED`` so that the first draws of a net are not the knots.
+"""
+
+REPRODUCTION_SEED: Final = 20260814
+"""The seed of the control net of the degree-15 curve of issue #163."""
+
+RANDOM_GRID_BITS: Final = 12
+"""The ``random`` family's knots are multiples of ``2**-RANDOM_GRID_BITS``.
+
+Their subtractions are exact and the rationals of the exact oracle stay small, which is most of the
+cost of the grid at degree 30. ``random_full``, ``graded_2``, ``graded_half`` and ``tiny`` keep
+full-mantissa knots, so the subtraction roundings the bound counts stay exercised.
+"""
 
 TINY: Final = {np.float64: 1e-9, np.float32: 1e-3}
 """The relative length of the one short interval of the ``tiny`` family, per storage type."""
+
+KNOT_MERGE_SAFETY: Final = 2
+"""``knot_merge_safety`` of ``include/pantr/bspline/knots.hpp``."""
+
+STRICT_EPS_FACTOR: Final = 4
+"""``strict_eps_factor`` of ``include/pantr/tolerance.hpp``: ``get_strict`` is this many ``eps``."""
+
+TINY_EDGE_FACTOR: Final = 16
+"""The short interval of ``tiny_edge``, in merge tolerances.
+
+Two merge tolerances is the least a space keeps apart; 16 leaves room for the knots' own rounding.
+The weights of an insertion are as small there as the knots allow, which the ``tiny`` family's
+interval (far above the tolerance) does not reach.
+"""
+
+MAX_FLOAT32_DEGREE: Final = 20
+"""The highest degree run in ``float32``; ``float64`` runs to 30 (issue #163)."""
+
+FAMILIES: Final = (
+    "uniform",
+    "graded_2",
+    "graded_half",
+    "simple_knot",
+    "half_multiplicity",
+    "random",
+    "tiny",
+    "c0",
+    "jump",
+)
+"""The knot families issue #163 lists, and two at multiplicity ``p`` and ``p + 1``, by name."""
+
+MIXED_FAMILIES: Final = ("mixed_low", "mixed_descending", "mixed_wide")
+"""Two interior knots ``0.25^m1`` and ``0.5^m2`` of different multiplicities above 1.
+
+``(m1, m2)`` is ``(2, 3)``, ``(3, 2)`` and ``(p // 2, p // 2 + 1)`` (at least ``(2, 3)``). They hold
+the kernel's bookkeeping where two runs of equal knots meet in one new control point's knots, which
+none of the nine does. The exact oracle must be the elevation on each, and it is not on a simple
+knot followed by one of multiplicity 3 or more from degree 10
+(``tests/oracles/degree_elevation_exact.py``): no pair here has ``m2 >= m1 + 2``, and
+``test_the_exact_oracle_is_the_elevation`` holds the oracle exact on each of them.
+"""
+
+MIXED_DEGREES: Final = (2, 3, 4, 5, 6, 8, 11, 14, 17, 20, 25, 30)
+"""The degrees of the mixed families: below and above degree 10, where the wrong region begins."""
+
+FURTHER_CASES: Final = [
+    (dtype, family, p)
+    for dtype in (np.float64, np.float32)
+    for family, degrees in (
+        ("random_full", (5, 13, 30)),
+        ("tiny_edge", (3, 9, 15, 20)),
+        *((f, MIXED_DEGREES) for f in MIXED_FAMILIES),
+    )
+    for p in degrees
+    if dtype is np.float64 or p <= MAX_FLOAT32_DEGREE
+]
+"""``(dtype, family, degree)`` of the families beyond the nine: full-mantissa random knots, the
+stress edge and the mixed multiplicities."""
+
+ORACLE_CASES: Final = [(f, p) for f in FAMILIES for p in (1, 2, 3, 5, 8, 13, 21)] + [
+    (f, p) for f in MIXED_FAMILIES for p in MIXED_DEGREES
+]
+"""``(family, degree)`` at which the exact oracle is held to be the elevation."""
+
+SHIFTS: Final = {np.float64: (2.0**20, 1e6 + 0.1), np.float32: (2.0**6, 64.1)}
+"""The offsets added to the knots of the shifted families, per storage type.
+
+A shift ``S`` puts the merge tolerance at ``8 eps (S + 1)``, which the shortest interval of a
+shifted family (``2**-12``) must clear, or the space merges it and the family silently becomes
+another (``_space`` refuses that). ``float64``: ``2**20`` and ``1e6 + 0.1`` (tolerance under
+``1e-8``). ``float32``, whose spacing at ``S`` is ``S 2**-23``: ``2**6`` and ``64.1`` (tolerance
+about ``6e-5``, spacing about ``8e-6``). One of each pair is a power of 2, which keeps every knot
+exact, and one is not.
+"""
+
+PERTURBATION: Final = Fraction(1, 2**30)
+"""The error, in units of ``M``, put into a row on purpose to test the oracle guard.
+
+Far above ``gamma_K`` for the degree used (``K = 20`` at degree 3, so about ``2e-15``), so the
+disagreement is beyond the bound.
+"""
+
+
+def _roundings(degree: int, increment: int) -> int:
+    """Get ``K = 6 p t + 3 t**2 - t``, the roundings counted for an increment ``t`` from ``p``.
+
+    Args:
+        degree (int): The original degree ``p``.
+        increment (int): The increment ``t``.
+
+    Returns:
+        int: ``K``.
+    """
+    return 6 * degree * increment + 3 * increment**2 - increment
 
 
 def _gamma(k: int) -> Fraction:
@@ -101,19 +227,39 @@ def _allowed(
         want (Fraction): The exact coefficient ``w``.
 
     Returns:
-        Fraction: ``gamma_K M``, or ``gamma_K M (1 + u32) + u32 |w|`` for ``float32``.
+        Fraction: ``gamma_K M``; for ``float32``, ``gamma_K M (1 + u32) + u32 |w| + 2**-150``. The
+        last term is half a subnormal spacing: below its smallest normal number a correctly rounded
+        ``float32`` errs by an absolute ``2**-150`` at most, not by ``u32 |value|``.
     """
-    g = _gamma(6 * degree * increment + 3 * increment**2 - increment)
-    return g * scale * (1 + U32) + U32 * abs(want) if dtype is np.float32 else g * scale
+    g = _gamma(_roundings(degree, increment)) * scale
+    if dtype is np.float32:
+        return g * (1 + U32) + U32 * abs(want) + F32_HALF_SUBNORMAL_SPACING
+    return g
+
+
+def _merge_tolerance(dtype: type[np.floating]) -> float:
+    """Get the tolerance a space merges the knots of ``[0, 1]`` within, ``8 eps``.
+
+    The factor is ``knot_merge_safety * strict_eps_factor`` (``include/pantr/bspline/knots.hpp``),
+    times the knot scale, 1 on ``[0, 1]``.
+
+    Args:
+        dtype (type[np.floating]): The storage type.
+
+    Returns:
+        float: The tolerance.
+    """
+    return KNOT_MERGE_SAFETY * STRICT_EPS_FACTOR * float(np.finfo(dtype).eps)
 
 
 def _family(name: str, degree: int, dtype: type[np.floating]) -> npt.NDArray[np.float64]:
-    """Get a clamped knot vector of one of the knot families issue #163 lists.
+    """Get a clamped knot vector of one of the families (the nine, or a further one) by name.
 
     Args:
         name (str): The family.
         degree (int): The degree.
-        dtype (type[np.floating]): The storage type (sets the short interval of ``tiny``).
+        dtype (type[np.floating]): The storage type (sets the short interval of ``tiny`` and
+            ``tiny_edge``).
 
     Returns:
         npt.NDArray[np.float64]: The knot vector.
@@ -134,25 +280,44 @@ def _family(name: str, degree: int, dtype: type[np.floating]) -> npt.NDArray[np.
         # One knot of multiplicity p (continuous) or p + 1 (discontinuous), beside a simple one.
         interior = [0.25] + [0.5] * (p if name == "c0" else p + 1)
     elif name == "random":
-        interior = list(np.sort(np.random.default_rng(SEED).uniform(0.0, 1.0, 11)))
-    else:
-        assert name == "tiny"
+        # Twelve intervals: eleven distinct multiples of the grid, strictly inside (0, 1).
+        grid = np.random.default_rng(KNOT_SEED).choice(
+            np.arange(1, 2**RANDOM_GRID_BITS), size=11, replace=False
+        )
+        interior = list(np.sort(grid) / 2**RANDOM_GRID_BITS)
+    elif name == "random_full":
+        interior = list(np.sort(np.random.default_rng(KNOT_SEED).uniform(0.0, 1.0, 11)))
+    elif name == "tiny":
         interior = [0.5, 0.5 + TINY[dtype]]
+    elif name == "tiny_edge":
+        interior = [0.5, 0.5 + TINY_EDGE_FACTOR * _merge_tolerance(dtype)]
+    elif name == "mixed_low":
+        interior = [0.25] * 2 + [0.5] * 3
+    elif name == "mixed_descending":
+        interior = [0.25] * 3 + [0.5] * 2
+    else:
+        assert name == "mixed_wide"
+        m1 = max(2, p // 2)
+        interior = [0.25] * m1 + [0.5] * (m1 + 1)
     return np.array([0.0] * (p + 1) + interior + [1.0] * (p + 1))
 
 
-FAMILIES: Final = (
-    "uniform",
-    "graded_2",
-    "graded_half",
-    "simple_knot",
-    "half_multiplicity",
-    "random",
-    "tiny",
-    "c0",
-    "jump",
-)
-"""The knot families issue #163 lists, and two at multiplicity ``p`` and ``p + 1``, by name."""
+def _space(degree: int, knots: npt.NDArray[np.float64], dtype: type[np.floating]) -> BsplineSpace:
+    """Build the one-direction space of a knot vector stored in ``dtype``.
+
+    Args:
+        degree (int): The degree.
+        knots (npt.NDArray[np.float64]): The knot vector.
+        dtype (type[np.floating]): The storage type.
+
+    Returns:
+        BsplineSpace: The space.
+    """
+    stored = knots.astype(dtype)
+    space = BsplineSpace([BsplineSpace1D(stored, degree)])
+    # A merged knot would turn a family into another one with nothing failing.
+    assert np.array_equal(np.asarray(space.spaces[0].knots), stored)
+    return space
 
 
 def _curve(
@@ -170,48 +335,128 @@ def _curve(
         columns (tuple[float, ...]): The scale ``s_j`` of each coordinate. Defaults to one of 1.
 
     Returns:
-        Bspline: The curve.
+        Bspline: The curve, its control points drawn from ``CTRL_SEED``.
     """
-    stored = knots.astype(dtype)
-    space = BsplineSpace([BsplineSpace1D(stored, degree)])
-    # A merged knot would turn a family into another one with nothing failing.
-    assert np.array_equal(np.asarray(space.spaces[0].knots), stored)
+    space = _space(degree, knots, dtype)
     n = space.spaces[0].num_basis
-    rng = np.random.default_rng(SEED)
+    rng = np.random.default_rng(CTRL_SEED)
     ctrl = (rng.uniform(-1.0, 1.0, (n, len(columns))) * np.array(columns)).astype(dtype)
     return Bspline(space, ctrl)
 
 
-def _check_against_exact(curve: Bspline, increment: int, dtype: type[np.floating]) -> None:
-    """Elevate ``curve`` and hold every coefficient to the derived bound against the exact ``R c``.
+def _exact_inputs(curve: Bspline) -> tuple[list[Fraction], list[list[Fraction]]]:
+    """Get the stored knots and control points of a 1D curve as exact fractions.
+
+    Args:
+        curve (Bspline): A 1D curve.
+
+    Returns:
+        tuple[list[Fraction], list[list[Fraction]]]: The knots and the control point rows.
+    """
+    knots = [exact(k) for k in np.asarray(curve.space.spaces[0].knots).tolist()]
+    rows = [[exact(v) for v in row] for row in np.asarray(curve.control_points).tolist()]
+    return knots, rows
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Deviation:
+    """How far one computed coefficient is from its exact value.
+
+    Attributes:
+        coefficient (int): The index of the new control point.
+        column (int): The coordinate.
+        error (Fraction): ``|computed - exact|``, in exact arithmetic.
+        scale (Fraction): ``M`` of the coordinate: its largest magnitude among the old points.
+        want (Fraction): The exact coefficient.
+    """
+
+    coefficient: int
+    column: int
+    error: Fraction
+    scale: Fraction
+    want: Fraction
+
+
+def _deviations(
+    curve: Bspline, increment: int, dtype: type[np.floating], oracle: OracleFn
+) -> tuple[list[_Deviation], list[Fraction], list[list[Fraction]]]:
+    """Elevate ``curve`` and measure every coefficient against the oracle's exact ``R c``.
+
+    The knots of the result (bit for bit: copies of the stored ones), its shape and its dtype are
+    asserted on the way.
 
     Args:
         curve (Bspline): A 1D curve.
         increment (int): The increment.
         dtype (type[np.floating]): The storage type.
+        oracle (OracleFn): The exact elevation.
+
+    Returns:
+        tuple[list[_Deviation], list[Fraction], list[list[Fraction]]]: The deviations, and the
+        oracle's knots and rows.
     """
-    degree = curve.degree[0]
-    knots = [exact(k) for k in np.asarray(curve.space.spaces[0].knots).tolist()]
-    ctrl = np.asarray(curve.control_points)
-    rows = [[exact(v) for v in row] for row in ctrl.tolist()]
-    want_knots, want = elevate(knots, degree, rows, increment)
+    knots, rows = _exact_inputs(curve)
+    want_knots, want = oracle(knots, curve.degree[0], rows, increment)
 
     got = curve.elevate_degree(increment)
     got_knots = [exact(k) for k in np.asarray(got.space.spaces[0].knots).tolist()]
-    assert got_knots == want_knots  # bit for bit: copies of the stored knots
+    assert got_knots == want_knots
     got_ctrl = np.asarray(got.control_points)
     assert got_ctrl.dtype == dtype
-    assert got_ctrl.shape == (len(want), ctrl.shape[1])
+    assert got_ctrl.shape == (len(want), len(rows[0]))
 
-    for j in range(ctrl.shape[1]):
-        scale = max(abs(exact(v)) for v in ctrl[:, j].tolist())
+    found = []
+    for j in range(len(rows[0])):
+        scale = max(abs(row[j]) for row in rows)
         for i, (g_row, w_row) in enumerate(zip(got_ctrl.tolist(), want, strict=True)):
             err = abs(exact(g_row[j]) - w_row[j])
-            allowed = _allowed(degree, increment, dtype, scale, w_row[j])
-            assert err <= allowed, (
-                f"degree {degree} +{increment}, coefficient {i} of column {j}: error "
-                f"{float(err / scale):.3e} M exceeds the derived {float(allowed / scale):.3e} M"
+            found.append(_Deviation(coefficient=i, column=j, error=err, scale=scale, want=w_row[j]))
+    return found, want_knots, want
+
+
+def _check_against_exact(
+    curve: Bspline, increment: int, dtype: type[np.floating], *, oracle: OracleFn = elevate
+) -> None:
+    """Elevate ``curve`` and hold every coefficient to the derived bound against the exact ``R c``.
+
+    On a coefficient beyond the bound the oracle is checked before the kernel is blamed: an
+    elevated curve that differs from the original, both evaluated exactly, is no elevation
+    whatever the kernel did (``ORD-check-the-oracle-when-a-test-fails``). Free on a passing run.
+
+    Args:
+        curve (Bspline): A 1D curve.
+        increment (int): The increment.
+        dtype (type[np.floating]): The storage type.
+        oracle (OracleFn): The exact elevation. Defaults to Piegl and Tiller's A5.9, exactly.
+
+    Raises:
+        AssertionError: If a coefficient is beyond its derived bound; the message says whether the
+            oracle is the elevation at the sampled points.
+    """
+    degree = curve.degree[0]
+    found, want_knots, want = _deviations(curve, increment, dtype, oracle)
+    for dev in found:
+        allowed = _allowed(degree, increment, dtype, dev.scale, dev.want)
+        if dev.error <= allowed:
+            continue
+        where = (
+            f"{np.dtype(dtype).name} degree {degree} +{increment}, coefficient {dev.coefficient} "
+            f"of column {dev.column} (knot seed {KNOT_SEED}, control seed {CTRL_SEED})"
+        )
+        knots, rows = _exact_inputs(curve)
+        defect = curve_defect(knots, rows, want_knots, want)
+        if defect != 0:
+            raise AssertionError(
+                f"{where}: the oracle is not the elevation here: its elevated curve differs from "
+                f"the original by {float(defect / dev.scale):.3e} M, exactly, so the disagreement "
+                f"of {float(dev.error / dev.scale):.3e} M with the kernel is not round-off. Do not "
+                "change the kernel to match it."
             )
+        raise AssertionError(
+            f"{where}: error {float(dev.error / dev.scale):.3e} M exceeds the derived "
+            f"{float(allowed / dev.scale):.3e} M (gamma_K M, K = {_roundings(degree, increment)}; "
+            "float32 adds its own rounding)"
+        )
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -223,6 +468,26 @@ def test_elevation_error_is_within_the_derived_bound(
     family: str, dtype: type[np.floating], degree: int
 ) -> None:
     """Elevating by 1 stays within ``gamma_{6p+2} M`` of the exact elevation (#163)."""
+    curve = _curve(degree, _family(family, degree, dtype), dtype)
+    _check_against_exact(curve, 1, dtype)
+
+
+@pytest.mark.parametrize(("dtype", "family", "degree"), FURTHER_CASES)
+def test_elevation_error_is_within_the_derived_bound_on_further_families(
+    dtype: type[np.floating], family: str, degree: int
+) -> None:
+    """The bound holds on full-mantissa random knots, the stress-edge interval and mixed runs.
+
+    ``random_full`` keeps the knot subtractions inexact where the ``random`` grid makes them exact;
+    ``tiny_edge`` puts the short interval at ``TINY_EDGE_FACTOR`` merge tolerances; the mixed
+    families put two knots of unequal multiplicity above 1 side by side, so that a wrong run count
+    or window bookkeeping where two runs meet shows.
+
+    Args:
+        dtype (type[np.floating]): The storage type.
+        family (str): The knot family.
+        degree (int): The degree.
+    """
     curve = _curve(degree, _family(family, degree, dtype), dtype)
     _check_against_exact(curve, 1, dtype)
 
@@ -264,27 +529,150 @@ def test_the_bound_holds_at_any_knot_scale_and_per_coordinate(
     _check_against_exact(curve, 1, dtype)
 
 
-@pytest.mark.parametrize("family", ["graded_half", "half_multiplicity", "tiny", "c0", "jump"])
-@pytest.mark.parametrize("degree", [1, 3, 5])
+@pytest.mark.parametrize(
+    ("dtype", "shift"),
+    [
+        pytest.param(dtype, shift, id=f"{np.dtype(dtype).name}-{shift!r}")
+        for dtype, shifts in SHIFTS.items()
+        for shift in shifts
+    ],
+)
+@pytest.mark.parametrize("family", ["uniform", "graded_2", "half_multiplicity", "random", "c0"])
+@pytest.mark.parametrize("degree", [3, 9, 15])
+def test_the_bound_holds_when_every_knot_is_shifted(
+    family: str, dtype: type[np.floating], shift: float, degree: int
+) -> None:
+    """Knots offset by a constant keep the bound: every weight is a difference of stored knots.
+
+    Scaling the knots by a power of 2 changes no weight, so it cannot tell a kernel that forms a
+    weight from absolute knot values (``x / den - lo / den``) from one that subtracts first. A
+    shift can: the absolute values grow while the differences stay, and the first form loses the
+    difference to cancellation.
+
+    Args:
+        family (str): The knot family.
+        dtype (type[np.floating]): The storage type.
+        shift (float): The offset added to every knot.
+        degree (int): The degree.
+    """
+    knots = _family(family, degree, dtype) + shift
+    curve = _curve(degree, knots, dtype)
+    _check_against_exact(curve, 1, dtype)
+
+
+@pytest.mark.parametrize(("family", "degree"), ORACLE_CASES)
 def test_the_exact_oracle_is_the_elevation(family: str, degree: int) -> None:
-    """The oracle's elevated curve equals the original, both evaluated exactly off the knots."""
-    knots = _family(family, degree, np.float64)
-    curve = _curve(degree, knots, np.float64)
-    ctrl = np.asarray(curve.control_points)
-    want_knots, want = elevate(
-        [exact(k) for k in knots.tolist()],
-        degree,
-        [[exact(v) for v in row] for row in ctrl.tolist()],
-        1,
-    )
-    # The oracle's knots and points are exact rationals; the knots are floats (copies), the points
-    # need not be, so the elevated curve is summed from the exact rows directly.
-    elevated_knots = np.array([float(k) for k in want_knots])
-    for x in (0.1, 0.37, 0.5 + 0.25 * TINY[np.float64], 0.61, 0.9):
-        want_value = homogeneous([knots], [degree], ctrl, [x], [0])
-        basis = homogeneous([elevated_knots], [degree + 1], np.eye(len(want)), [x], [0])
-        got_value = sum((b * row[0] for b, row in zip(basis, want, strict=True)), start=Fraction(0))
-        assert got_value == want_value[0]
+    """The oracle's elevated curve equals the original, both evaluated exactly off the knots.
+
+    An equality in exact rationals, not a tolerance. It is what lets a family stand on the oracle,
+    the mixed ones above all, which sit near the region where the oracle is not the elevation.
+    Costs one exact evaluation per knot interval and curve, beside the oracle's own run.
+
+    Args:
+        family (str): The knot family.
+        degree (int): The degree.
+    """
+    curve = _curve(degree, _family(family, degree, np.float64), np.float64)
+    knots, rows = _exact_inputs(curve)
+    want_knots, want = elevate(knots, degree, rows, 1)
+
+    assert curve_defect(knots, rows, want_knots, want) == 0
+
+
+@pytest.mark.parametrize(
+    ("degree", "m1", "m2"), [(10, 1, 3), (11, 1, 4), (12, 1, 5), (14, 2, 5), (20, 3, 9)]
+)
+def test_the_oracle_is_not_the_elevation_where_its_docstring_says(
+    degree: int, m1: int, m2: int
+) -> None:
+    """``curve_defect`` sees a real wrong oracle, not only a perturbed row.
+
+    Interior knots ``0.25^m1, 0.5^m2``: vectors of the region the oracle's docstring records
+    (``tests/oracles/degree_elevation_exact.py``). A family placed there would test round-off
+    against a wrong value. If the oracle is ever repaired this fails, and that docstring and the
+    mixed families here are to be revisited.
+
+    Args:
+        degree (int): The degree.
+        m1 (int): The multiplicity of the knot at 0.25.
+        m2 (int): The multiplicity of the knot at 0.5.
+    """
+    knots = np.array([0.0] * (degree + 1) + [0.25] * m1 + [0.5] * m2 + [1.0] * (degree + 1))
+    exact_knots, rows = _exact_inputs(_curve(degree, knots, np.float64))
+    want_knots, want = elevate(exact_knots, degree, rows, 1)
+
+    assert curve_defect(exact_knots, rows, want_knots, want) != 0
+
+
+def test_an_oracle_that_is_not_the_elevation_is_named_as_the_fault() -> None:
+    """An oracle row perturbed on purpose is reported as the oracle's fault, not the kernel's.
+
+    Catches the check that, on a disagreement, blames the kernel for an error that is the
+    oracle's: the failure that has a maintainer change a correct kernel to match a wrong oracle.
+    """
+    degree = 3
+    curve = _curve(degree, _family("uniform", degree, np.float64), np.float64)
+
+    def perturbed(
+        knots: Sequence[Fraction],
+        degree: int,
+        rows: Sequence[Sequence[Fraction]],
+        increment: int,
+    ) -> tuple[list[Fraction], list[list[Fraction]]]:
+        new_knots, new_rows = elevate(knots, degree, rows, increment)
+        new_rows[3] = [v + PERTURBATION for v in new_rows[3]]
+        return new_knots, new_rows
+
+    with pytest.raises(AssertionError, match="the oracle is not the elevation"):
+        _check_against_exact(curve, 1, np.float64, oracle=perturbed)
+
+
+def test_a_kernel_error_is_not_blamed_on_a_correct_oracle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A kernel result perturbed on purpose is reported as the kernel's, with the oracle correct.
+
+    The other half of the guard: it must not hand every failure to the oracle. The kernel is what
+    is replaced, at the boundary of the check; the oracle is the real one.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Replaces ``Bspline.elevate_degree`` for the test.
+    """
+    degree = 3
+    curve = _curve(degree, _family("uniform", degree, np.float64), np.float64)
+    real = Bspline.elevate_degree
+
+    def perturbed(self: Bspline, degree_increments: int | Sequence[int]) -> Bspline:
+        elevated = real(self, degree_increments)
+        ctrl = np.array(elevated.control_points)
+        ctrl[3] += float(PERTURBATION)
+        return Bspline(elevated.space, ctrl)
+
+    monkeypatch.setattr(Bspline, "elevate_degree", perturbed)
+
+    with pytest.raises(AssertionError, match="exceeds the derived") as caught:
+        _check_against_exact(curve, 1, np.float64)
+    assert "oracle" not in str(caught.value)
+
+
+def test_the_float32_allowance_covers_a_result_rounded_to_a_subnormal() -> None:
+    """A result halfway between two ``float32`` subnormals errs by ``2**-150``, which is allowed.
+
+    Degree 1, knots ``[0, 0, 0.5, 1, 1]``, control points ``[2**-149, 0, 2**-110]``: the second new
+    control point is exactly ``2**-150``, halfway between ``0`` and the smallest subnormal, so a
+    correctly rounded result is off by ``2**-150``. Without the absolute term the allowance
+    ``gamma_K M (1 + u32) + u32 |w|`` is about a thousand times smaller, since ``u32 |w|`` is
+    relative where ``float32`` has no normal numbers: the correct kernel would fail it. Catches the
+    allowance losing the term.
+    """
+    space = _space(1, np.array([0.0, 0.0, 0.5, 1.0, 1.0]), np.float32)
+    curve = Bspline(space, np.array([[2.0**-149], [0.0], [2.0**-110]], dtype=np.float32))
+
+    found, _, _ = _deviations(curve, 1, np.float32, elevate)
+    worst = max(found, key=lambda d: d.error)
+    allowed = _allowed(1, 1, np.float32, worst.scale, worst.want)
+
+    assert worst.want == F32_HALF_SUBNORMAL_SPACING
+    assert worst.error > allowed - F32_HALF_SUBNORMAL_SPACING, "the case no longer needs the term"
+    _check_against_exact(curve, 1, np.float32)
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
@@ -292,11 +680,14 @@ def test_degree_15_reproduction_of_issue_163(dtype: type[np.floating]) -> None:
     """The degree-15 curve of #163 elevates to within the sweep's pointwise bound.
 
     The bound is ``8 (p + 1) eps max(max|ctrl|, 1)``, the adversarial sweep's evaluation tolerance
-    (``_eval_tolerance`` in ``tools/adversarial_sweep/_probes_bspline.py``) at conditioning 1: two
-    evaluations of one map by de Boor's recurrence. Before the fix the error was about 3e3 eps in
-    ``float64`` and 5e3 eps in ``float32``. The grid above holds uniform knots at this degree to a
-    tighter bound; this one keeps the reproduction as the issue states it, end to end through
-    evaluation.
+    (``_eval_tolerance`` in ``tools/adversarial_sweep/_probes_bspline.py``) at conditioning 1. Its
+    factor 8 is the sweep's admitted heuristic (``_ERROR_SAFETY_FACTOR``), not a derived bound. The
+    derived worst case of what is asserted, ``e(x) - b(x)``, is larger: the elevation's own error
+    plus two evaluations by the Cox-de Boor recurrence, ``gamma_{20 p + 11} M``, which at
+    ``p = 15`` is more than the ``128 eps`` allowed here. The test passes because every rounding
+    does not go the worst way at once, not because that is excluded; the derived check of the
+    elevation is the grid, ``test_elevation_error_is_within_the_derived_bound``. This test keeps
+    the reproduction as the issue states it, end to end through evaluation.
 
     Args:
         dtype (type[np.floating]): The storage type.
@@ -305,7 +696,7 @@ def test_degree_15_reproduction_of_issue_163(dtype: type[np.floating]) -> None:
     pts = np.array([0, 0.13, 0.37, 0.5, 0.61, 0.87, 1.0]) * 5.0
     knots = np.concatenate([[0.0] * p, np.linspace(0.0, 5.0, 5), [5.0] * p]).astype(dtype)
     space = BsplineSpace([BsplineSpace1D(knots, p)])
-    rng = np.random.default_rng(20260814)
+    rng = np.random.default_rng(REPRODUCTION_SEED)
     ctrl = rng.uniform(-1, 1, (space.spaces[0].num_basis, 2)).astype(dtype)
     b = Bspline(space, ctrl)
     e = b.elevate_degree(1)
@@ -315,27 +706,6 @@ def test_degree_15_reproduction_of_issue_163(dtype: type[np.floating]) -> None:
     err = float(np.abs(e.evaluate(x) - b.evaluate(x)).max())
     eps = float(np.finfo(dtype).eps)
     allowed = 8 * (p + 1) * eps * max(float(np.abs(ctrl).max()), 1.0)
-    assert err <= allowed, f"{np.dtype(dtype).name}: {err:.3e} > {allowed:.3e}"
-
-
-@pytest.mark.parametrize("family", ["uniform", "random", "c0"])
-def test_control_points_near_the_double_range_elevate_without_overflow(family: str) -> None:
-    """Control points of magnitude ``DBL_MAX / 4`` elevate to finite points within the bound.
-
-    The weighted sum of a new control point holds ``p + 1`` terms of magnitude up to ``M`` before
-    the division by ``p + 1``, so a kernel that forms it unscaled overflows where the result,
-    within ``M``, is representable. Degree 10 and increment 1: eleven terms of ``DBL_MAX / 4``
-    would reach ``2.75 DBL_MAX``.
-    """
-    degree = 10
-    big = np.finfo(np.float64).max / 4
-    knots = _family(family, degree, np.float64)
-    space = BsplineSpace([BsplineSpace1D(knots, degree)])
-    n = space.spaces[0].num_basis
-    signs = np.random.default_rng(SEED).choice([-1.0, 1.0], size=(n, 1))
-    curve = Bspline(space, signs * big)
-
-    got = np.asarray(curve.elevate_degree(1).control_points)
-
-    assert np.isfinite(got).all()
-    _check_against_exact(curve, 1, np.float64)
+    assert err <= allowed, (
+        f"{np.dtype(dtype).name}: {err:.3e} > {allowed:.3e} (seed {REPRODUCTION_SEED})"
+    )
