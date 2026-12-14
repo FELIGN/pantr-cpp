@@ -817,6 +817,16 @@ def _join(intervals: list[int], *, rank: int = 3) -> _Setup:
     return setup
 
 
+def _join_elevated(intervals: int, *, rank: int) -> _Setup:
+    """Join a degree-19 curve to a degree-20 one, which elevates the first inside the call."""
+
+    def setup() -> Callable[[], object]:
+        left, right = _spline(19, [intervals], rank).split(0, 0.5)
+        return lambda: join(left, right.elevate_degree(1), 0)
+
+    return setup
+
+
 @pytest.mark.parametrize("degree", range(1, 7))
 def test_refinement_bound_holds_below_an_unclamped_start(degree: int) -> None:
     """The Oslo bands of a refinement hold the entries ``refinement_ops`` counts.
@@ -978,6 +988,9 @@ SETUPS: dict[str, _Sized] = {
     # As join, for the two halves of a curve of 1.2e6 intervals: 4 * 600003 * 3, where the joined
     # net alone, without the knot removal, is below the threshold.
     "join curves": lambda s: _join([1_200_000], rank=3 * s),
+    # As elevate_degree degree 20, for the degree-19 half, of 200 intervals, of a curve on 400
+    # uniform intervals, elevated by one to join the degree-20 half: (3 s + 2) * 163522 blends.
+    "join elevated": lambda s: _join_elevated(400, rank=3 * s),
 }
 
 

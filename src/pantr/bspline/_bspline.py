@@ -734,7 +734,7 @@ class Bspline:
         observed on a sample of cases, not derived.
 
         Special values: a NaN or infinite control point can make non-finite only the new control
-        points whose support overlaps its own, and the others are computed without it; a
+        points whose closed support meets its own, and the others are computed without it; a
         coordinate that is ``-0.0`` at every control point stays ``-0.0``.
 
         Each new control point is an average of blossom values of one polynomial piece, formed by

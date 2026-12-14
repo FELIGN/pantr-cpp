@@ -201,9 +201,9 @@ template <StorageFloat T>
 /// `2 p` knots `w` and `p + 1` control points `c`, `c[q]` being the blossom of the piece at
 /// `w[q], ..., w[q + p - 1]`; it starts as `knots[l - p + 1 .. l + p]` and the control points
 /// `l - p .. l`, so `w[p - 1]` and `w[p]` are the ends of the piece. Inserting a knot by Boehm's
-/// rule keeps that identity: a knot at or below the piece's left end enters the lower half and the
-/// first knot and control point leave the window; one at or above its right end enters the upper
-/// half and the last ones leave. Each new control point is `beta c[q - 1] + alpha c[q]` with
+/// rule keeps that identity: one more copy of the piece's left end enters the lower half and the
+/// first knot and control point leave the window; a knot at or above its right end enters the
+/// upper half and the last ones leave. Each new control point is `beta c[q - 1] + alpha c[q]` with
 /// `alpha`, `beta` in `[0, 1]`, formed separately from knot differences (their computed sum is 1
 /// within three roundings), so an insertion passes an error already present on within a factor
 /// `1 + gamma_5` and adds no amplification of its own. Values are held in `double` for both storage
@@ -241,21 +241,24 @@ class PieceWindow {
     p_ = degree;
   }
 
-  /// Insert one more copy of the piece's left end, `x = w[p - 1]`.
+  /// Insert one more copy of the piece's left end.
   ///
   /// The first window knot above `x` is `w[p]`, since the piece has positive length, so every new
   /// control point `q` (`1 .. p`, stored at `q - 1`) has `x` among its knots and is a blend.
   /// Ascending order reads `c[q]` before it is overwritten. The window then drops `w[0]` and holds
-  /// `x` at `w[p - 2]` and `w[p - 1]`.
-  void insert_left_end() {
-    const T x = knots_[p_ - 1];
+  /// copies of the end at `w[p - 2]` and `w[p - 1]`.
+  ///
+  /// Args:
+  ///     x (T): The end, equal to `w[p - 1]`. The caller's copy is used rather than the window's:
+  ///         equal knots can differ in the sign of zero, which the weights carry.
+  void insert_left_end(T x) {
     for (std::size_t q = 1; q <= p_; ++q) {
       blend(q, q - 1, x);
     }
     std::copy(knots_.begin() + 1, knots_.begin() + static_cast<std::ptrdiff_t>(p_), knots_.begin());
   }
 
-  /// Insert a knot above the piece's right end and below the window's last knot.
+  /// Insert a knot at or above the piece's right end and below the window's last knot.
   ///
   /// Args:
   ///     x (T): The knot, in `[w[p], w[2 p - 1])`.
@@ -408,7 +411,7 @@ template <StorageFloat T>
     // (`hi` is above it), while the window's lower half, which ends at the last copy, holds
     // `min(m, p)`: the window lacks at most one copy.
     if (lo_in_run > lo_in_window) {
-      base.insert_left_end();
+      base.insert_left_end(lo);
     }
     // The refinement leaving one copy of `upper[skip]` out, or none for `skip == upper.size()`,
     // into `w`. Before each insertion of a copy of `x` the window holds fewer knots in `(lo, x]`
@@ -783,7 +786,7 @@ inline void check_elevation_degree_limit(long long elevated, std::string_view wh
 /// denormals-are-zero the bound fails at small `M` without any error.
 ///
 /// Special values: a NaN or infinite control point can make non-finite only the new control points
-/// whose support overlaps its own, and the others are computed without it; a coordinate that is
+/// whose closed support meets its own, and the others are computed without it; a coordinate that is
 /// `-0.0` at every control point stays `-0.0`. NaN and infinite knots are refused, and so are
 /// knots whose span overflows `double`.
 ///

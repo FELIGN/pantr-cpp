@@ -584,6 +584,26 @@ def test_a_net_of_negative_zeros_elevates_to_negative_zeros(
     assert lost == 0, f"{lost} of {rows.size} coefficients lost the sign of the zero"
 
 
+@pytest.mark.parametrize("degree", [3, 4])
+def test_negative_zeros_keep_their_sign_over_a_knot_run_of_both_zeros(degree: int) -> None:
+    """An all ``-0.0`` net stays ``-0.0`` when one run of equal knots holds ``0.0`` and ``-0.0``.
+
+    The two zeros are one knot value, so a run may hold both (a raw vector, or a space built with
+    ``snap_knots=False``). A weight formed from the run's copy of opposite sign is ``-0.0``, and
+    ``-0.0 * -0.0`` is ``+0.0``: the kernel must form the weights of one insertion from one copy.
+
+    Args:
+        degree (int): The degree.
+    """
+    knots = np.array([-1.0] * (degree + 1) + [0.0, -0.0] + [1.0] * (degree + 1))
+    ctrl = np.full((knots.size - degree - 1, 1), -0.0)
+
+    rows, _ = degree_elevate_1d(degree, ctrl, knots, 1)
+
+    lost = int(np.count_nonzero(~np.signbit(rows)))
+    assert lost == 0, f"{lost} of {rows.size} coefficients lost the sign of the zero"
+
+
 @pytest.mark.parametrize(
     ("knots", "degree", "message"),
     [

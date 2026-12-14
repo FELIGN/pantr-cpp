@@ -279,10 +279,12 @@ inline double elevation_blends(const std::vector<std::size_t>& interior, std::si
     std::size_t past_last = runs[0];
     for (std::size_t first = 1; first + q < length - 1; ++first) {
       while (first >= past_first) {
-        past_first += runs[++run_first];
+        ++run_first;
+        past_first += runs[run_first];
       }
       while (first + q >= past_last) {
-        past_last += runs[++run_last];
+        ++run_last;
+        past_last += runs[run_last];
       }
       const auto r = static_cast<double>(run_last - run_first);
       if (r > 1.0) {

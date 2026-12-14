@@ -342,8 +342,9 @@ double coons_volume_ops(const std::array<AnyB, 6>& f) {
 /// joined net, written and then copied into the result, which holds at least either input's net,
 /// and, at a degree above 1 along the axis (the larger of the two), the junction's knot removal
 /// (`remove_knots` of one value), which copies the joined net and then copies it into the kernel's
-/// working rows, as `removal_ops` in `bspline_modify.cpp` counts it. A lower bound: it leaves out
-/// the opening, the elevation along the axis and the removal kernel's result. Zero for dimensions
+/// working rows, as `removal_ops` in `bspline_modify.cpp` counts it, and the elevation of the input
+/// of lower degree along the axis (`elevation_ops`). A lower bound: it leaves out the opening and
+/// the removal kernel's result. Zero for dimensions
 /// that differ or an axis out of range, which the call refuses before any work.
 double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
   const std::size_t dim = dim_of(b1);
@@ -366,8 +367,21 @@ double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
         },
         b);
   };
-  const bool removal = (std::max)(degree_along(b1), degree_along(b2)) > 1;
-  return compat + (removal ? 4.0 : 2.0) * larger;
+  const int top = (std::max)(degree_along(b1), degree_along(b2));
+  double elevation = 0.0;
+  for (const AnyB* b : std::array<const AnyB*, 2>{&b1, &b2}) {
+    const int degree = degree_along(*b);
+    if (degree < top) {
+      elevation += std::visit(
+          [axis, top, degree](const auto& v) {
+            return elevation_ops(v, static_cast<std::size_t>(axis),
+                                 static_cast<double>(top - degree));
+          },
+          *b);
+    }
+  }
+  const bool removal = top > 1;
+  return compat + elevation + (removal ? 4.0 : 2.0) * larger;
 }
 
 AnyB ruled_any(const AnyB& b1, const AnyB& b2) {
