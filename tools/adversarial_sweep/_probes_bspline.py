@@ -1716,10 +1716,10 @@ def _nd_cases(profile: Profile) -> Iterator[Case]:
             arrays={"pts": column_pts},
         )
         # The same 1D/nD asymmetry in `restrict`: a 1D spline takes the bare
-        # `(lower, upper)` pair, the nD convention is one pair per direction. Writing the
-        # nD form on a 1D spline gives a bare `IndexError: list index out of range` from
-        # `_validate_restrict_bounds` instead of the documented `ValueError`. One case, for
-        # the same reason as above.
+        # `(lower, upper)` pair, the nD convention is one pair per direction. The nD form on
+        # a 1D spline is a sequence of one entry, which `restrict` refuses with the
+        # `ValueError` its `Raises:` section lists for a bound that is not a pair. One case,
+        # for the same reason as above.
         yield Case(
             GROUP,
             "restrict_1d_with_nested_bounds",

@@ -32,6 +32,15 @@
   the build finds is this release's wheel (see the distributed guide on build isolation).
 
 ### Rejected where it used to be accepted
+- **`Bspline.restrict` with a bound that is not a `(lower, upper)` pair of real numbers** (issue
+  #168). A bound of three or more entries, in 1D or in any direction, raises `ValueError`; the
+  previous release dropped the entries past the second without a word. So does a bound of one
+  entry, the multi-dimensional form `[(lower, upper)]` on a 1D B-spline included. A bound that is
+  not a sequence, or holds an entry that is not a real number, raises `TypeError`. `None` given as
+  the whole `bounds` of a 1D B-spline raises `TypeError` where it raised `ValueError`. Each message
+  names the expected form and, in several dimensions, the direction, where it was that of a failed
+  conversion (`IndexError` or `TypeError`) before. A list, a tuple or an array of two reals is
+  accepted as before.
 - **`BsplineSpace1D.insert_knots` and `subdivide` on a periodic space** (issue #159) now refuse
   what `Bspline.insert_knots` refuses for the knots alone: values at the seam that would repeat
   the seam knot more than `degree` times ("insert_knots: with the inserted seam knots, a periodic
