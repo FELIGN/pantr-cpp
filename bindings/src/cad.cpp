@@ -144,14 +144,24 @@ std::size_t interior_classes(const bspline::BsplineSpace1D<T>& s) {
   return classes <= 2 ? 0 : classes - 2;
 }
 
-/// Work of `make_compat` on `bsplines` along `axes`, for the GIL decision only. Counted:
+/// What `make_compat_ops` estimates: the work of a call, and whether the call then raises.
+struct CompatOps {
+  /// The operations the call does before it returns or raises, a lower bound.
+  double ops{};
+  /// The call raises, after `ops`, at an elevation to a degree above
+  /// `bspline::elevation_max_degree`.
+  bool refused_elevation{};
+};
+
+/// Work of `make_compat` on `bsplines` along `axes`, for the GIL decision only. Counted, in the
+/// order the call does them:
 ///
 ///  - in a list of mixed dtypes, each float32 input's conversion to double, a copy of its net;
 ///  - each input periodic along a selected axis, converted to open form, which writes at least its
 ///    net, `b.size()` values (the open form has at least the stored rows);
-///  - along each selected axis, each input below the largest degree there, elevated to it
-///    (`elevation_ops`);
-///  - along each selected axis, each input already at the largest degree, given the in-domain
+///  - each input below the largest degree along a selected axis, elevated to it along every such
+///    axis (`elevation_ops`), the inputs in order (`detail::same_degree`);
+///  - along each selected axis, each input at the largest degree there, given the in-domain
 ///    interior knots it lacks (`refinement_ops`). The outputs share their interior classes and
 ///    their multiplicities there, and insertion and elevation only add knots, so every output
 ///    holds at least the most interior knots any input holds after its elevation, `I + t (N - 1)`
@@ -167,29 +177,36 @@ std::size_t interior_classes(const bspline::BsplineSpace1D<T>& s) {
 /// A lower bound when the breakpoints are further apart than the merge tolerance; a chain of
 /// closer ones merges into fewer classes.
 ///
-/// Zero for fewer than two inputs, which the call returns unchanged, for the arguments it refuses
-/// or returns unchanged before any work: dimensions that differ, an axis out of range, or an empty
-/// list of axes; and for a largest degree along a selected axis above
-/// `bspline::elevation_max_degree`, an elevation the call refuses, where counting its blends would
-/// itself hold the GIL for a time growing with the square of the increment.
-double make_compat_ops(std::span<const AnyB> bsplines,
-                       const std::optional<std::vector<long long>>& axes) {
+/// An elevation to a degree above `bspline::elevation_max_degree` is refused before it does any
+/// work, and `detail::same_degree` reaches it at the first input some selected axis would raise
+/// that far; an input already at the largest degree along every selected axis is left as it is,
+/// whatever that degree. The inputs before the refused one are elevated first and nothing after it
+/// is done, so the estimate then counts the conversions and those inputs' elevations, no refinement
+/// or merge, and marks the call refused (`refused_elevation`). It counts no blends of the refused
+/// elevation, whose walk would itself hold the GIL for a time growing with the square of the
+/// increment.
+///
+/// Zero for fewer than two inputs, which the call returns unchanged, and for the arguments it
+/// refuses or returns unchanged before any work: dimensions that differ, an axis out of range, or
+/// an empty list of axes.
+CompatOps make_compat_ops(std::span<const AnyB> bsplines,
+                          const std::optional<std::vector<long long>>& axes) {
   if (bsplines.size() < 2) {
-    return 0.0;
+    return {};
   }
   const std::size_t dim = dim_of(bsplines[0]);
   if (std::any_of(bsplines.begin(), bsplines.end(),
                   [dim](const AnyB& b) { return dim_of(b) != dim; })) {
-    return 0.0;
+    return {};
   }
   std::vector<bool> selected(dim, !axes.has_value());
   if (axes) {
     if (axes->empty()) {
-      return 0.0;
+      return {};
     }
     for (const long long a : *axes) {
       if (a < 0 || a >= static_cast<long long>(dim)) {
-        return 0.0;
+        return {};
       }
       selected[static_cast<std::size_t>(a)] = true;
     }
@@ -210,18 +227,43 @@ double make_compat_ops(std::span<const AnyB> bsplines,
         },
         b);
   }
+  const auto degree_along = [](const AnyB& b, std::size_t a) {
+    return std::visit([a](const auto& v) { return v.space().spaces()[a].degree(); }, b);
+  };
+  std::vector<int> tops(dim, 0);
+  for (std::size_t a = 0; a < dim; ++a) {
+    for (const AnyB& b : bsplines) {
+      tops[a] = (std::max)(tops[a], degree_along(b, a));
+    }
+  }
+  const auto first_refused = std::find_if(
+      bsplines.begin(), bsplines.end(), [dim, &selected, &tops, &degree_along](const AnyB& b) {
+        for (std::size_t a = 0; a < dim; ++a) {
+          if (selected[a] && tops[a] > bspline::elevation_max_degree &&
+              degree_along(b, a) < tops[a]) {
+            return true;
+          }
+        }
+        return false;
+      });
+  for (auto it = bsplines.begin(); it != first_refused; ++it) {
+    for (std::size_t a = 0; a < dim; ++a) {
+      const int degree = degree_along(*it, a);
+      if (selected[a] && degree < tops[a]) {
+        ops += std::visit([a, increment = static_cast<double>(tops[a] - degree)](
+                              const auto& v) { return elevation_ops(v, a, increment); },
+                          *it);
+      }
+    }
+  }
+  if (first_refused != bsplines.end()) {
+    return {.ops = ops, .refused_elevation = true};
+  }
   for (std::size_t a = 0; a < dim; ++a) {
     if (!selected[a]) {
       continue;
     }
-    int top = 0;
-    for (const AnyB& b : bsplines) {
-      top = (std::max)(
-          top, std::visit([a](const auto& v) { return v.space().spaces()[a].degree(); }, b));
-    }
-    if (top > bspline::elevation_max_degree) {
-      return 0.0;
-    }
+    const int top = tops[a];
     std::size_t classes = 0;
     std::size_t most_classes = 0;
     for (const AnyB& b : bsplines) {
@@ -249,7 +291,7 @@ double make_compat_ops(std::span<const AnyB> bsplines,
           [a, top, most](const auto& v) {
             const auto space = v.space().spaces()[a];
             if (space.degree() < top) {
-              return elevation_ops(v, a, static_cast<double>(top - space.degree()));
+              return 0.0;
             }
             const double lacking = most - interior_knots(space);
             return lacking > 0.0 ? refinement_ops(v, a, lacking) : 0.0;
@@ -257,13 +299,14 @@ double make_compat_ops(std::span<const AnyB> bsplines,
           b);
     }
   }
-  return ops;
+  return {.ops = ops, .refused_elevation = false};
 }
 
 /// Work of `create_ruled`, for the GIL decision only: `make_compat_ops` for the pair, plus the
 /// stacked net, `2 * points * width` values written and then copied into the result, where
 /// `points * width` holds at least either input's net (compatibility only grows a net, and the
-/// second's width is the first's or 1). Zero for dimensions that differ or above 2, which the call
+/// second's width is the first's or 1). `make_compat_ops` alone where it marks the call refused,
+/// which stops before the stacking. Zero for dimensions that differ or above 2, which the call
 /// refuses before any work.
 double ruled_ops(const AnyB& b1, const AnyB& b2) {
   const std::size_t dim = dim_of(b1);
@@ -272,7 +315,8 @@ double ruled_ops(const AnyB& b1, const AnyB& b2) {
   }
   const std::array<AnyB, 2> pair = {b1, b2};
   const auto nets = static_cast<double>(size_of(b1) + size_of(b2));
-  return make_compat_ops(pair, std::nullopt) + 2.0 * nets;
+  const CompatOps compat = make_compat_ops(pair, std::nullopt);
+  return compat.refused_elevation ? compat.ops : compat.ops + 2.0 * nets;
 }
 
 /// Work of `create_revolution`, for the GIL decision only: every control point of the input,
@@ -350,10 +394,15 @@ double coons_volume_ops(const std::array<AnyB, 6>& f) {
 /// working rows, as `removal_ops` in `bspline_modify.cpp` counts it, and the elevation of the input
 /// of lower degree along the axis (`elevation_ops`, on the input as given: for an unclamped input,
 /// opened before its elevation, that term can exceed the elevation's work). A lower bound
-/// otherwise: it leaves out the opening and the removal kernel's result. Zero for dimensions that
-/// differ or an axis out of range, which the call refuses before any work, and for a degree along
-/// the axis above `bspline::elevation_max_degree`, an elevation it refuses, as in
-/// `make_compat_ops`.
+/// otherwise: it leaves out the opening and the removal kernel's result.
+///
+/// The call makes the inputs compatible along the other axes first, then elevates along the axis.
+/// Where either elevation is refused, for a degree above `bspline::elevation_max_degree` that an
+/// input below it would be raised to, nothing after it is done, so the estimate counts the
+/// compatibility's work alone: that of `make_compat_ops` along the other axes, which stops there
+/// itself where it refuses. Two inputs of one such degree along the axis are not refused and
+/// count in full. Zero for dimensions that differ or an axis out of range, which the call refuses
+/// before any work.
 double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
   const std::size_t dim = dim_of(b1);
   if (dim != dim_of(b2) || axis < 0 || axis >= static_cast<long long>(dim)) {
@@ -366,7 +415,10 @@ double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
     }
   }
   const std::array<AnyB, 2> pair = {b1, b2};
-  const double compat = others.empty() ? 0.0 : make_compat_ops(pair, others);
+  const CompatOps compat = others.empty() ? CompatOps{} : make_compat_ops(pair, others);
+  if (compat.refused_elevation) {
+    return compat.ops;
+  }
   const auto larger = static_cast<double>((std::max)(size_of(b1), size_of(b2)));
   const auto degree_along = [axis](const AnyB& b) {
     return std::visit(
@@ -376,8 +428,8 @@ double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
         b);
   };
   const int top = (std::max)(degree_along(b1), degree_along(b2));
-  if (top > bspline::elevation_max_degree) {
-    return 0.0;
+  if (top > bspline::elevation_max_degree && (std::min)(degree_along(b1), degree_along(b2)) < top) {
+    return compat.ops;
   }
   double elevation = 0.0;
   for (const AnyB* b : std::array<const AnyB*, 2>{&b1, &b2}) {
@@ -392,7 +444,7 @@ double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
     }
   }
   const bool removal = top > 1;
-  return compat + elevation + (removal ? 4.0 : 2.0) * larger;
+  return compat.ops + elevation + (removal ? 4.0 : 2.0) * larger;
 }
 
 AnyB ruled_any(const AnyB& b1, const AnyB& b2) {
@@ -405,7 +457,7 @@ AnyB ruled_any(const AnyB& b1, const AnyB& b2) {
 
 std::vector<AnyB> make_compat_any(const std::vector<AnyB>& bsplines,
                                   const std::optional<std::vector<long long>>& axes) {
-  const ReleaseIfLong release(make_compat_ops(bsplines, axes));
+  const ReleaseIfLong release(make_compat_ops(bsplines, axes).ops);
   std::vector<F32> f32;
   std::vector<F64> f64;
   for (const AnyB& b : bsplines) {

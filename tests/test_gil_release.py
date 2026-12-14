@@ -104,6 +104,7 @@ from pantr.cad import (
 from pantr.geometry import AABB
 from pantr.grid import cell_quadrature, partition_grid, uniform_grid
 from pantr.quad import gauss_legendre_quadrature
+from tests.test_bincoeff_envelope import ELEVATION_LIMIT_MSG
 
 _WAKE_PERIOD = 0.001
 _MIN_DURATION = 0.02  # the floor never goes under this: a shorter call is within a few wakes
@@ -807,11 +808,11 @@ def _volume_and_faces(intervals: int) -> list[Any]:
     return [v._h, *(cast("Bspline", v.boundary(a, side))._h for a, side in sides)]
 
 
-def _join(intervals: list[int], *, rank: int = 3) -> _Setup:
-    """Join the two halves of a random cubic B-spline split along direction 0."""
+def _join(intervals: list[int], *, rank: int = 3, degree: int = 3) -> _Setup:
+    """Join the two halves of a random B-spline split along direction 0, a cubic by default."""
 
     def setup() -> Callable[[], object]:
-        left, right = _spline(3, intervals, rank).split(0, 0.5)
+        left, right = _spline(degree, intervals, rank).split(0, 0.5)
         return lambda: join(left, right, 0)
 
     return setup
@@ -992,6 +993,13 @@ SETUPS: dict[str, _Sized] = {
     # As elevate_degree degree 20, for the degree-19 half, of 200 intervals, of a curve on 400
     # uniform intervals, elevated by one to join the degree-20 half: (3 s + 2) * 163522 blends.
     "join elevated": lambda s: _join_elevated(400, rank=3 * s),
+    # Two inputs of one degree above the elevation limit are not refused, whatever the degree: no
+    # elevation is asked, so each call does its ordinary work, and its estimate counts it.
+    # refinement_ops for the 29998 interior knots the two-interval curve lacks, 3 s * ((64 + 29998)
+    # * 63 - 3906), with the merge's searches beside it.
+    "make_compat degree 62": lambda s: _make_compat((62, [30_000]), (62, [2]), rank=3 * s),
+    # Four times the larger half's net, 50062 * 40 values, as join does at degree 3.
+    "join degree 62": lambda s: _join([100_000], rank=40 * s, degree=62),
 }
 
 
@@ -1744,16 +1752,17 @@ SHORT_CALLS: dict[str, _Setup] = {
     "make_compat refused": _refused(
         _make_compat((3, [500, 500]), (3, [501, 501]), axes=[9]), "out of range"
     ),
-    # A degree-0 curve of 2000 intervals against one of degree 62: the elevation to 62 is refused,
-    # and counting its blends (quadratic in the increment) would itself hold the GIL for longer.
+    # A degree-0 curve of 20000 intervals against one of degree 62: the elevation to 62 is refused
+    # before any work, and counting its blends would itself hold the GIL: the count walks every
+    # knot at each of the 62 steps, so it grows with the intervals and the square of the increment.
     "make_compat refused above the degree limit": _refused(
-        _make_compat((0, [2000]), (62, [1]), rank=1), "61"
+        _make_compat((0, [20_000]), (62, [1]), rank=1), ELEVATION_LIMIT_MSG
     ),
     "join refused above the degree limit": _refused(
         _prepared(
-            lambda: (_spline(0, [2000], 1), _spline(62, [1], 1)), lambda pair: join(*pair, 0)
+            lambda: (_spline(0, [20_000], 1), _spline(62, [1], 1)), lambda pair: join(*pair, 0)
         ),
-        "61",
+        ELEVATION_LIMIT_MSG,
     ),
     # Two cubic volumes of 73^3 points: twice their nets alone is above the threshold.
     "create_ruled refused": _refused(
