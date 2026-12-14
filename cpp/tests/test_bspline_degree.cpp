@@ -206,6 +206,41 @@ TEST_CASE("degree elevation: the same mapping on knots far from the origin") {
   }
 }
 
+TEST_CASE_TEMPLATE(
+    "degree elevation: a simple knot before a heavy one at high degree is the same mapping", T,
+    double, float) {
+  // The bug it pins: the previous kernel (Piegl and Tiller, A5.9) returned a different function,
+  // a defect of the size of the coefficients and no round-off, on a clamped vector with a simple
+  // interior knot followed by one of multiplicity 3 or more at degree 10 or more (issue #163). The
+  // oracle is the definition of elevation, not another elevator: the two curves are the same
+  // mapping, so their exact difference is at most the coefficient error, the derived bound. The
+  // cases run from the first of the region (degree 10, multiplicity 3) to degree 20 with a heavy
+  // knot of multiplicity 10, and (14, 2, 5) puts a double knot before the heavy one.
+  struct Region {
+    int degree;
+    int simple;
+    int heavy;
+  };
+  for (const bool rational : {false, true}) {
+    for (const Region& r : {Region{10, 1, 3}, Region{11, 1, 4}, Region{12, 1, 5}, Region{14, 1, 7},
+                            Region{14, 2, 5}, Region{20, 1, 10}}) {
+      CAPTURE(r.degree);
+      CAPTURE(r.simple);
+      CAPTURE(r.heavy);
+      CAPTURE(rational);
+      const std::vector<Dir> dirs = {
+          {clamped_runs(r.degree, {{0.25, r.simple}, {0.5, r.heavy}}), r.degree}};
+      const bs::Bspline<T> b = scaled<T>(
+          make_spline<T>(dirs, 2, rational, 5U + static_cast<unsigned>(r.degree)), 1.0 / 3.0);
+      const std::vector<long long> inc = {1};
+      const bs::Bspline<T> e = elevate<T>(b, inc);
+      const double bound = elevation_error_bound<T>(b, std::span<const long long>(inc));
+      const double error = exact_difference<T>(b, e);
+      CHECK(error <= bound);
+    }
+  }
+}
+
 TEST_CASE("degree elevation: a float net elevates to the double result within both bounds") {
   // The kernel works in `double` for both storage types and rounds a `float` result once, so each
   // result is within its own derived bound of the same exact elevation, that of the stored
