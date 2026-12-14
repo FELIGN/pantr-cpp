@@ -1138,9 +1138,17 @@ class Bspline:
             parent stay one knot of the result.
 
         Raises:
+            TypeError: If ``bounds`` (1D), or an element of it other than ``None`` (multi-dim),
+                is not a sequence (a list, a tuple, a 1D array), holds a ``None``, or is a pair
+                with an entry that is not a real number.
+            TypeError: If ``bounds`` is not iterable (multi-dim).
+            ValueError: If ``bounds`` (1D), or an element of it (multi-dim), is a sequence
+                without a ``None`` that has other than two entries, such as the multi-dimensional
+                form ``[(lower, upper)]`` given to a 1D B-spline.
             ValueError: If the sequence length does not match ``dim`` (multi-dim).
             ValueError: If all directions are ``None`` or match the full domain.
-            ValueError: If any bound lies outside its direction's domain.
+            ValueError: If any bound lies outside its direction's domain, an integer too large
+                for a float included.
             ValueError: If ``lower >= upper`` in any direction.
             ValueError: If ``lower`` and ``upper``, taken as knots, are within ``tolerance``
                 of each other.
@@ -1150,23 +1158,25 @@ class Bspline:
             ValueError: As :meth:`to_open_bspline`, for a periodic direction, which is converted
                 to open form first.
         """
+        pairs: list[tuple[float, float] | None]
         if self.dim == 1:
-            bounds_per_dim: list[tuple[float, float] | None] = [
-                bounds  # type: ignore[list-item]
-            ]
+            pairs = [_bound_pair(bounds, None)]
         else:
-            seq = list(bounds)  # type: ignore[arg-type,unused-ignore]
+            try:
+                entries = iter(bounds)
+            except TypeError as error:
+                raise TypeError(
+                    "bounds must be a sequence of one (lower, upper) pair or None per direction, "
+                    f"got {type(bounds).__name__}."
+                ) from error
+            seq = list(entries)
             if len(seq) != self.dim:
                 raise ValueError(
                     f"bounds sequence length ({len(seq)}) must match dim ({self.dim})."
                 )
-            bounds_per_dim = seq  # type: ignore[assignment]
+            pairs = [None if b is None else _bound_pair(b, i) for i, b in enumerate(seq)]
 
-        return self._from_result(
-            self._h.restrict(
-                [None if b is None else (_real(b[0]), _real(b[1])) for b in bounds_per_dim]
-            )
-        )
+        return self._from_result(self._h.restrict(pairs))
 
     def split(self, direction: int, value: float) -> tuple[Bspline, Bspline]:
         """Split the B-spline into two at a parameter value in one direction.
@@ -1868,6 +1878,49 @@ def _real(x: Any) -> float:  # noqa: ANN401
     if isinstance(x, str | bytes):
         raise TypeError(f"expected a real number, got {type(x).__name__}")
     return float(x)
+
+
+def _bound_pair(bound: Any, direction: int | None) -> tuple[float, float]:  # noqa: ANN401
+    """Get the bound of one direction, given to :meth:`Bspline.restrict`, as two floats.
+
+    Args:
+        bound (Any): The bound as the caller gave it.
+        direction (int | None): The direction the messages name, or ``None`` for a 1D
+            B-spline, whose messages name none.
+
+    Returns:
+        tuple[float, float]: ``(lower, upper)``.
+
+    Raises:
+        TypeError: If ``bound`` is not a sequence (text and bytes do not count as one) or an array
+            of at least one dimension; if it holds a ``None``, whatever its length, since
+            ``None`` is the "keep this direction" of the multi-dimensional form rather than a
+            number too few or too many; or if one of its two entries is not a real number.
+        ValueError: If ``bound`` holds no ``None`` and has other than two entries, or an entry is
+            an integer beyond the range of a float, which lies outside any domain.
+    """
+    where = "" if direction is None else f" for direction {direction}"
+    expected = f"The bound{where} must be a (lower, upper) pair of real numbers"
+    is_sequence = isinstance(bound, Sequence) and not isinstance(bound, str | bytes | bytearray)
+    if not is_sequence and not (isinstance(bound, np.ndarray) and bound.ndim > 0):
+        raise TypeError(f"{expected}, got {type(bound).__name__}.")
+    if any(entry is None for entry in bound):
+        raise TypeError(f"{expected}, got a None entry.")
+    if len(bound) != 2:  # noqa: PLR2004
+        raise ValueError(f"{expected}, got a sequence of length {len(bound)}.")
+    for entry in bound:
+        # `float` drops the imaginary part of a NumPy complex number, and in some NumPy versions
+        # converts an array of one entry.
+        if isinstance(entry, np.ndarray | np.generic) and (
+            entry.ndim > 0 or entry.dtype.kind == "c"
+        ):
+            raise TypeError(f"{expected}, got an entry of type {type(entry).__name__}.")
+    try:
+        return _real(bound[0]), _real(bound[1])
+    except TypeError as error:
+        raise TypeError(f"{expected}: {error}.") from error
+    except OverflowError as error:
+        raise ValueError(f"{expected} within the range of a float: {error}.") from error
 
 
 _CONVERT_DEFAULT = -1
