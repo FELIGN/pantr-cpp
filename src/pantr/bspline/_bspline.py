@@ -1141,7 +1141,7 @@ class Bspline:
             TypeError: If ``bounds`` (1D), or an element of it other than ``None`` (multi-dim),
                 is not a sequence (a list, a tuple, a 1D array), holds a ``None``, or is a pair
                 with an entry that is not a real number.
-            TypeError: If ``bounds`` is not a sequence (multi-dim).
+            TypeError: If ``bounds`` is not iterable (multi-dim).
             ValueError: If ``bounds`` (1D), or an element of it (multi-dim), is a sequence
                 without a ``None`` that has other than two entries, such as the multi-dimensional
                 form ``[(lower, upper)]`` given to a 1D B-spline.
@@ -1163,12 +1163,13 @@ class Bspline:
             pairs = [_bound_pair(bounds, None)]
         else:
             try:
-                seq = list(bounds)
+                entries = iter(bounds)
             except TypeError as error:
                 raise TypeError(
                     "bounds must be a sequence of one (lower, upper) pair or None per direction, "
                     f"got {type(bounds).__name__}."
                 ) from error
+            seq = list(entries)
             if len(seq) != self.dim:
                 raise ValueError(
                     f"bounds sequence length ({len(seq)}) must match dim ({self.dim})."

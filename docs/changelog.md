@@ -33,16 +33,19 @@
 
 ### Rejected where it used to be accepted
 - **`Bspline.restrict` with a bound that is not a `(lower, upper)` pair of real numbers** (issue
-  #168). A bound of three or more entries, in 1D or in any direction, raises `ValueError`; the
-  previous release dropped the entries past the second without a word. So does a bound of fewer
-  than two entries, the multi-dimensional form `[(lower, upper)]` on a 1D B-spline included (both
-  were an `IndexError` or a `TypeError` from a failed conversion). A bound that is not a sequence,
-  holds a `None`, whatever its length, or is a pair with an entry that is not a real number raises
-  `TypeError`; a lone `None` or `[None]` on a 1D B-spline is such a bound, and the former was a
-  `ValueError`. An integer bound too large for a float raises `ValueError` (it was an
-  `OverflowError`). The messages name the expected form and, in several dimensions, the direction. A
-  list, a tuple or an array of two reals is accepted as before; convert any other object that only
-  supports indexing with `np.asarray` first.
+  #168). Each message names the expected form and, for a bound of a multi-dimensional B-spline, its
+  direction.
+  - A bound that is not a sequence, that holds a `None`, or that is a pair with an entry that is not
+    a real number raises `TypeError`. `None` itself still keeps a direction of a multi-dimensional
+    B-spline; given as the bounds of a 1D one, it raised `ValueError` before.
+  - Any other sequence that does not have two entries raises `ValueError`. The previous release
+    dropped the entries past the second without a word, and raised `IndexError` or `TypeError` from
+    a failed conversion for a shorter bound, the multi-dimensional form `[(lower, upper)]` on a 1D
+    B-spline included.
+  - An integer too large for a float raises `ValueError` (it was an `OverflowError`).
+  - A list, a tuple or a 1D array of two reals is accepted as before. An object that supports
+    indexing but is not a sequence, such as a dict with the keys 0 and 1, no longer is: pass
+    `(b[0], b[1])`.
 - **`BsplineSpace1D.insert_knots` and `subdivide` on a periodic space** (issue #159) now refuse
   what `Bspline.insert_knots` refuses for the knots alone: values at the seam that would repeat
   the seam knot more than `degree` times ("insert_knots: with the inserted seam knots, a periodic
