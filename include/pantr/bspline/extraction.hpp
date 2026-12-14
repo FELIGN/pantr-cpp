@@ -242,6 +242,22 @@ void set_identity_where(T* operators, std::size_t order, std::span<const bool> f
   }
 }
 
+/// Refuse a degree past `change_basis::cardinal_to_bernstein_max_degree`, naming the extraction
+/// rather than only the matrix builder it would reach.
+///
+/// Args:
+///     degree (int): The degree.
+///
+/// Raises:
+///     value_error: `degree` is past `cardinal_to_bernstein_max_degree` for `T`.
+template <StorageFloat T>
+void check_cardinal_extraction_degree(int degree) {
+  change_basis::detail::check_domain<T>(
+      degree, change_basis::cardinal_to_bernstein_max_degree,
+      "cardinal_extraction_operators (its cardinal-to-Bernstein matrix, "
+      "compute_cardinal_to_bernstein_1d)");
+}
+
 }  // namespace detail
 
 /// Compute the Bézier extraction operators of a knot vector.
@@ -368,13 +384,17 @@ void lagrange_extraction_operators(const BsplineSpace1D<T>& space, basis::Lagran
 ///     out (mdview<T, 3>): Extents `(intervals, degree + 1, degree + 1)`; written.
 ///
 /// Raises:
-///     value_error: As `lagrange_extraction_operators`, for the cardinal-to-Bernstein matrix.
+///     value_error: As `bezier_extraction_operators`; or the degree is past
+///         `change_basis::cardinal_to_bernstein_max_degree` (8 for `float`, 14 for `double`), where
+///         the cardinal-to-Bernstein matrix is singular to working precision (checked after the
+///         output extents, before anything is written).
 template <StorageFloat T>
 void cardinal_extraction_operators(std::span<const T> knots, int degree, double tol,
                                    mdview<T, 3> out) {
   const KnotClasses<T> cls = detail::classify_for_extraction<T>(knots, degree, tol);
   const std::size_t n_elems = cls.multiplicities.size() - 1;
   pantr::detail::check_out<T, 3>(out, detail::extraction_extents(n_elems, degree));
+  detail::check_cardinal_extraction_degree<T>(degree);
   const auto matrix = change_basis::cached<T>(change_basis::Kind::cardinal_to_bernstein, degree,
                                               basis::LagrangeVariant::equispaces);
   detail::bezier_extraction_core<T>(knots, degree, tol, cls.multiplicities, out.data_handle());
@@ -393,12 +413,15 @@ void cardinal_extraction_operators(std::span<const T> knots, int degree, double 
 ///     out (mdview<T, 3>): Extents `(intervals, degree + 1, degree + 1)`; written.
 ///
 /// Raises:
-///     value_error: `out` has other extents, or the degree is beyond the cardinal-to-Bernstein
-///         matrix (checked before anything is written).
+///     value_error: `out` has other extents, or the degree is past
+///         `change_basis::cardinal_to_bernstein_max_degree` (8 for `float`, 14 for `double`),
+///         where the cardinal-to-Bernstein matrix is singular to working precision (checked
+///         before anything is written).
 template <StorageFloat T>
 void cardinal_extraction_operators(const BsplineSpace1D<T>& space, mdview<T, 3> out) {
   const auto n_elems = static_cast<std::size_t>(space.num_intervals());
   pantr::detail::check_out<T, 3>(out, detail::extraction_extents(n_elems, space.degree()));
+  detail::check_cardinal_extraction_degree<T>(space.degree());
   const auto matrix = change_basis::cached<T>(change_basis::Kind::cardinal_to_bernstein,
                                               space.degree(), basis::LagrangeVariant::equispaces);
   // The space's own classes, as the Bézier overload reads them, and its own cardinal flags.

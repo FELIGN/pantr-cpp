@@ -135,6 +135,22 @@ def test_cardinal_identity_structural_matches_space() -> None:
         np.testing.assert_array_equal(mask, space_1d.get_cardinal_intervals())
 
 
+@pytest.mark.parametrize(
+    ("dtype", "last_supported"), [(np.float32, 8), (np.float64, 14)], ids=["f32", "f64"]
+)
+def test_cardinal_target_degree_cap(dtype: type[np.floating], last_supported: int) -> None:
+    """The cardinal target is refused past the documented degree cap of any direction."""
+
+    def space(degree: int) -> BsplineSpace:
+        knots = [0.0] * (degree + 1) + [0.3, 1.0] + [3.0] * (degree + 1)
+        low = BsplineSpace1D(np.asarray([0.0, 0.0, 1.0, 1.0], dtype=dtype), 1)
+        return BsplineSpace([low, BsplineSpace1D(np.asarray(knots, dtype=dtype), degree)])
+
+    SpanwiseElementExtraction(space(last_supported), "cardinal")
+    with pytest.raises(ValueError, match=rf"degree {last_supported + 1} is outside"):
+        SpanwiseElementExtraction(space(last_supported + 1), "cardinal")
+
+
 def test_bezier_c0_space_is_structurally_identity_everywhere() -> None:
     """A C⁻¹ (Bézier) space has identity Bézier extraction on every element."""
     sp1 = BsplineSpace1D([0, 0, 0, 1, 1, 1, 2, 2, 2], 2)

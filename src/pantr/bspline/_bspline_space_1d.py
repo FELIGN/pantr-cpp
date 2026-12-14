@@ -1021,6 +1021,11 @@ class BsplineSpace1D:
 
         Raises:
             ValueError: If `out` is provided and has incorrect shape or dtype.
+            ValueError: If the degree exceeds 8 in float32 or 14 in float64, whatever the knots:
+                the operators are built from the matrix of
+                :func:`~pantr.change_basis.compute_cardinal_to_bernstein_1d`, which past that
+                degree is singular to working precision. The cap bounds where that matrix is
+                defined, not how accurate it is; its ``Warning:`` gives the accuracy.
         """
         ops = self._extraction_out(out)
         with _kernel_buffer(ops, ops.shape) as buf:

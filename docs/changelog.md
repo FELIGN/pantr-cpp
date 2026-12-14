@@ -341,6 +341,12 @@
   and at 1e-12, degree 1) was refused as having different end classes.
 
 ### Changed
+- **The refusal of a cardinal extraction past its degree cap names the extraction**:
+  `BsplineSpace1D.tabulate_cardinal_extraction_operators`, and `SpanwiseElementExtraction` and
+  `MultiLevelExtraction` with `target="cardinal"`, refuse a degree above 8 in float32 or 14 in float64 with a `ValueError` whose
+  message now starts `cardinal_extraction_operators (its cardinal-to-Bernstein matrix,
+  compute_cardinal_to_bernstein_1d): ...` rather than `compute_cardinal_to_bernstein_1d: ...`. The
+  refusal and its type are unchanged; their `Raises:` sections now state the cap.
 - **The B-spline refinements and modifications and the CAD constructions release the GIL when
   long**: `Bspline.insert_knots`, `subdivide`, `restrict`, `split`, `to_open_bspline`,
   `to_periodic`, `elevate_degree`, `reduce_degree`, `remove_knots` and a non-rational

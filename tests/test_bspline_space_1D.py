@@ -1522,6 +1522,30 @@ class TestCreateBsplineCardinalExtractionOperators:
         for i in np.where(cardinal_intervals)[0]:
             np.testing.assert_array_almost_equal(result[i], np.eye(3))
 
+    @pytest.mark.parametrize(
+        ("dtype", "last_supported"), [(np.float32, 8), (np.float64, 14)], ids=["f32", "f64"]
+    )
+    def test_degree_cap(self, dtype: type[np.floating], last_supported: int) -> None:
+        """The documented cap: the last supported degree succeeds, the next is refused by name."""
+
+        # Non-uniform interior knots, so no interval is cardinal and every operator goes
+        # through the cardinal-to-Bernstein matrix the cap belongs to.
+        def space(degree: int) -> BsplineSpace1D:
+            knots = [0.0] * (degree + 1) + [0.3, 1.0] + [3.0] * (degree + 1)
+            return BsplineSpace1D(np.asarray(knots, dtype=dtype), degree)
+
+        ops = space(last_supported).tabulate_cardinal_extraction_operators()
+        assert ops.shape == (3, last_supported + 1, last_supported + 1)
+        assert ops.dtype == dtype
+
+        beyond = space(last_supported + 1)
+        with pytest.raises(
+            ValueError,
+            match=rf"^cardinal_extraction_operators.*degree {last_supported + 1} is outside "
+            rf"the supported domain for {np.dtype(dtype).name}",
+        ):
+            beyond.tabulate_cardinal_extraction_operators()
+
 
 class TestAdditionalEdgeCases:
     """Additional edge-case tests to improve coverage for bspline tools."""

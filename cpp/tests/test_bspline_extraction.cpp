@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -205,6 +206,34 @@ TEST_CASE("extraction operators: refusals and their messages") {
   CHECK_THROWS_AS(bs::cardinal_extraction_operators<double>(sp(huge), 40, 1e-10, big.view<3>()),
                   pantr::value_error);
   CHECK(std::all_of(big.flat().begin(), big.flat().end(), [](double v) { return v == -5.0; }));
+  // The refusal names the extraction, not only the matrix builder it would reach.
+  CHECK(message_of([&] {
+          bs::cardinal_extraction_operators<double>(sp(huge), 40, 1e-10, big.view<3>());
+        }).starts_with("cardinal_extraction_operators"));
+}
+
+TEST_CASE_TEMPLATE("cardinal extraction operators of a space: the documented degree cap", T, double,
+                   float) {
+  // The documented cap: 14 for double, 8 for float. The interior knot 0.3 keeps every interval
+  // non-cardinal, so each operator needs the cardinal-to-Bernstein matrix.
+  const int last = std::same_as<T, double> ? 14 : 8;
+  const auto space_of = [](int degree) {
+    return make_space<T>(Space1{"cap", bspline_test::clamped(degree, {0.3}), degree});
+  };
+  const auto order = [](int degree) { return static_cast<std::size_t>(degree) + 1; };
+
+  const bs::BsplineSpace1D<T> ok = space_of(last);
+  NdArray<T> fine({2, order(last), order(last)});
+  CHECK_NOTHROW(bs::cardinal_extraction_operators<T>(ok, fine.template view<3>()));
+
+  const bs::BsplineSpace1D<T> beyond = space_of(last + 1);
+  NdArray<T> out({2, order(last + 1), order(last + 1)});
+  std::fill(out.flat().begin(), out.flat().end(), static_cast<T>(-5));
+  CHECK(message_of([&] {
+          bs::cardinal_extraction_operators<T>(beyond, out.template view<3>());
+        }).starts_with("cardinal_extraction_operators"));
+  CHECK(std::all_of(out.flat().begin(), out.flat().end(),
+                    [](T v) { return v == static_cast<T>(-5); }));
 }
 
 TEST_CASE("extraction operators: a tolerance that merges the domain into one knot is refused") {
