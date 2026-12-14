@@ -125,9 +125,10 @@ STRICT_EPS_FACTOR: Final = 4
 TINY_EDGE_FACTOR: Final = 16
 """The short interval of ``tiny_edge``, in merge tolerances.
 
-Two merge tolerances is the least a space keeps apart; 16 leaves room for the knots' own rounding.
-The weights of an insertion are as small there as the knots allow, which the ``tiny`` family's
-interval (far above the tolerance) does not reach.
+A space keeps two knots apart from 1.5 merge tolerances and merges them at 1 or less (measured at
+degree 9, in both storage types); 16 sits near that edge and leaves room for the knots' own
+rounding. The weights of an insertion are small there, which the ``tiny`` family's interval (far
+above the tolerance) does not reach.
 """
 
 MAX_FLOAT32_DEGREE: Final = 20
@@ -151,14 +152,20 @@ MIXED_FAMILIES: Final = ("mixed_low", "mixed_descending", "mixed_wide")
 
 ``(m1, m2)`` is ``(2, 3)``, ``(3, 2)`` and ``(p // 2, p // 2 + 1)`` (at least ``(2, 3)``). They hold
 the kernel's bookkeeping where two runs of equal knots meet in one new control point's knots, which
-none of the nine does. The exact oracle must be the elevation on each, and it is not on a simple
-knot followed by one of multiplicity 3 or more from degree 10
-(``tests/oracles/degree_elevation_exact.py``): no pair here has ``m2 >= m1 + 2``, and
-``test_the_exact_oracle_is_the_elevation`` holds the oracle exact on each of them.
+none of the nine does. The exact oracle must be the elevation on each. It is not where a knot is
+followed by one of at least two more copies, from degree 10, which
+``tests/oracles/degree_elevation_exact.py`` lists as measured: no pair here has ``m2 >= m1 + 2``,
+and ``test_the_exact_oracle_is_the_elevation`` holds the oracle exact on each of them.
 """
 
 MIXED_DEGREES: Final = (2, 3, 4, 5, 6, 8, 11, 14, 17, 20, 25, 30)
 """The degrees of the mixed families: below and above degree 10, where the wrong region begins."""
+
+HIGH_DEGREES: Final = (45, 60)
+"""The degrees above the grid's 30 that ``HIGH_DEGREE_FAMILIES`` run at, to the largest accepted."""
+
+HIGH_DEGREE_FAMILIES: Final = ("uniform", "c0", "jump", "half_multiplicity", "mixed_wide")
+"""The knot families run at ``HIGH_DEGREES``: smooth, one heavy knot, and two runs side by side."""
 
 FURTHER_CASES: Final = [
     (dtype, family, p)
@@ -167,12 +174,14 @@ FURTHER_CASES: Final = [
         ("random_full", (5, 13, 30)),
         ("tiny_edge", (3, 9, 15, 20)),
         *((f, MIXED_DEGREES) for f in MIXED_FAMILIES),
+        *((f, HIGH_DEGREES) for f in HIGH_DEGREE_FAMILIES),
     )
     for p in degrees
     if dtype is np.float64 or p <= MAX_FLOAT32_DEGREE
 ]
-"""``(dtype, family, degree)`` of the families beyond the nine: full-mantissa random knots, the
-stress edge and the mixed multiplicities."""
+"""``(dtype, family, degree)`` of the cases beyond the grid: full-mantissa random knots, the stress
+edge, the mixed multiplicities, and the high degrees (``float64``, past ``MAX_FLOAT32_DEGREE``).
+"""
 
 ORACLE_CASES: Final = [(f, p) for f in FAMILIES for p in (1, 2, 3, 5, 8, 13, 21)] + [
     (f, p) for f in MIXED_FAMILIES for p in MIXED_DEGREES
@@ -325,7 +334,10 @@ def _family(name: str, degree: int, dtype: type[np.floating]) -> npt.NDArray[np.
         )
         interior = list(np.sort(grid) / 2**RANDOM_GRID_BITS)
     elif name == "random_full":
-        interior = list(np.sort(np.random.default_rng(KNOT_SEED).uniform(0.0, 1.0, 11)))
+        # Eleven interior knots, five from degree 30: the exact oracle's rationals grow with both,
+        # and five still separate a kernel that amplifies rounding from the bound.
+        count = 5 if p >= 30 else 11
+        interior = list(np.sort(np.random.default_rng(KNOT_SEED).uniform(0.0, 1.0, count)))
     elif name == "tiny":
         interior = [0.5, 0.5 + TINY[dtype]]
     elif name == "tiny_edge":
@@ -515,12 +527,14 @@ def test_elevation_error_is_within_the_derived_bound(
 def test_elevation_error_is_within_the_derived_bound_on_further_families(
     dtype: type[np.floating], family: str, degree: int
 ) -> None:
-    """The bound holds on full-mantissa random knots, the stress-edge interval and mixed runs.
+    """The bound holds on full-mantissa random knots, the stress-edge interval, mixed runs, high p.
 
     ``random_full`` keeps the knot subtractions inexact where the ``random`` grid makes them exact;
     ``tiny_edge`` puts the short interval at ``TINY_EDGE_FACTOR`` merge tolerances; the mixed
     families put two knots of unequal multiplicity above 1 side by side, so that a wrong run count
-    or window bookkeeping where two runs meet shows.
+    or window bookkeeping where two runs meet shows. ``HIGH_DEGREES`` carry five of the families
+    to degrees 45 and 60, inside the range the library accepts and above the grid's 30, where an
+    index or a size that holds up to 30 could still be wrong.
 
     Args:
         dtype (type[np.floating]): The storage type.
@@ -765,7 +779,7 @@ def _top_of_range(dtype: type[np.floating]) -> float:
 def _bottom_exponent(knots: npt.NDArray[np.float64], degree: int, dtype: type[np.floating]) -> int:
     """Get ``e``, with ``M = 2**e`` the least magnitude of positive data that keeps all normal.
 
-    ``e = max(minexp64 + j, minexp(dtype)) + 2``, ``j = max(k, ceil(log2(s / h)))``, ``k`` the least
+    ``e = max(minexp64 + j, minexp(dtype)) + 1``, ``j = max(k, ceil(log2(s / h)))``, ``k`` the least
     integer with ``2**k >= p + 1``, ``s`` the span of the stored knots and ``h`` the shortest gap
     between distinct ones; derived in
     ``test_elevation_commutes_with_power_of_two_scaling_at_the_bottom_of_the_range``.
@@ -782,7 +796,7 @@ def _bottom_exponent(knots: npt.NDArray[np.float64], degree: int, dtype: type[np
     span = float(stored[-1] - stored[0])
     narrowest = float(np.diff(stored).min())
     j = max(degree.bit_length(), math.ceil(math.log2(span / narrowest)))
-    return max(int(np.finfo(np.float64).minexp) + j, int(np.finfo(dtype).minexp)) + 2
+    return max(int(np.finfo(np.float64).minexp) + j, int(np.finfo(dtype).minexp)) + 1
 
 
 def _scaled(
@@ -903,12 +917,17 @@ def test_elevation_commutes_with_power_of_two_scaling_at_the_bottom_of_the_range
     ``s``; so a product of a weight and a value is at least ``(h / s) M/2 (1 - eps)**2``. The
     prescaled values ``2**-k F`` are at least ``2**-k M/2 (1 - eps)``, and the weighted sum and
     the division only grow them. Every intermediate is therefore at least ``2**-j M/2 (1 -
-    eps)**2``, with ``j = max(k, ceil(log2(s / h)))``, and that is normal for ``M`` at least
-    ``2**(j - 1021)`` up to the ``(1 - eps)**2``: ``M = 2**(j - 1020)`` leaves one binade for it
-    (the smallest normal ``double`` is ``2**-1022``). For a ``float32`` net the kernel still works
-    in ``double``, 896 binades lower, and the floor that binds is the final rounding to
-    ``float32``: results at least ``M/2 (1 - eps)`` are normal there for ``M = 2**(-126 + 2)``,
-    again one binade. ``h`` and ``s`` are read from the stored knots (``_bottom_exponent``).
+    eps)**2``, with ``j = max(k, ceil(log2(s / h)))``. At ``M = 2**(j - 1021)`` that is
+    ``2**-1022 (1 - eps)**2``, the smallest normal ``double`` less the factor ``(1 - eps)**2``,
+    which a value is below only where the narrowest weight meets data at the very bottom of
+    ``[M/2, M]`` and every rounding goes down; the seeded data does not do that (observed, not
+    derived). The floor sits at that exponent and no higher because a kernel whose prescale is one
+    bit longer than ``2**-k`` puts every intermediate one binade lower, subnormal at it, and breaks
+    the relation there, which a floor one binade higher would not show. For a ``float32`` net the
+    kernel still works in ``double``, 896 binades lower, and the floor that binds is the final
+    rounding to ``float32``: results at least ``M/2 (1 - eps)`` are normal there for
+    ``M = 2**(-126 + 1)``, with the same factor. ``h`` and ``s`` are read from the stored knots
+    (``_bottom_exponent``).
 
     Args:
         family (str): The knot family.

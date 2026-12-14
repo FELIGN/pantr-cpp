@@ -19,10 +19,8 @@
 //
 // Everything else keeps the conservative tier of `pantr::tolerance` times the control-point scale
 // (a long accumulation, or a condition number up to about 1e3): reduction, whose accuracy has no
-// derived bound; a periodic direction, elevated through its open form, whose conversions are not
-// in `K`; and the degree-61 case, where the tier is generous only for a net with `M` up to 0.7386
-// (the derived bound there is `K = 11092`, 5546 binary64 epsilons of `M`, and the tier 4096
-// epsilons of `max(1, M)`: this net's `M` is 0.296875).
+// derived bound; and a periodic direction, elevated through its open form, whose conversions are
+// not in `K`.
 #include <doctest/doctest.h>
 
 #include "bspline_test_support.hpp"
@@ -209,13 +207,12 @@ TEST_CASE("degree elevation: the same mapping on knots far from the origin") {
 TEST_CASE_TEMPLATE(
     "degree elevation: a simple knot before a heavy one at high degree is the same mapping", T,
     double, float) {
-  // The bug it pins: the previous kernel (Piegl and Tiller, A5.9) returned a different function,
-  // a defect of the size of the coefficients and no round-off, on a clamped vector with a simple
-  // interior knot followed by one of multiplicity 3 or more at degree 10 or more (issue #163). The
-  // oracle is the definition of elevation, not another elevator: the two curves are the same
-  // mapping, so their exact difference is at most the coefficient error, the derived bound. The
-  // cases run from the first of the region (degree 10, multiplicity 3) to degree 20 with a heavy
-  // knot of multiplicity 10, and (14, 2, 5) puts a double knot before the heavy one.
+  // The elevated spline is the same mapping on a clamped vector where an interior knot is followed
+  // by one of at least two more copies, from degree 10 (issue #163). The oracle is the definition
+  // of elevation, not another elevator: the two curves are the same mapping, so their exact
+  // difference is at most the coefficient error, the derived bound. The cases run from degree 10
+  // with multiplicity 3 to degree 20 with a heavy knot of multiplicity 10, and (14, 2, 5) puts a
+  // double knot before the heavy one.
   struct Region {
     int degree;
     int simple;
@@ -362,7 +359,9 @@ TEST_CASE("degree elevation: the largest degree it accepts, and one past it") {
   const bs::Bspline<double> b = make_spline<double>(dirs, 1, false, 2U);
   const bs::Bspline<double> e = elevate<double>(b, {pantr::bincoeff_max_n - 2});
   REQUIRE(e.degrees()[0] == static_cast<std::size_t>(pantr::bincoeff_max_n));
-  CHECK(exact_difference<double>(b, e) <= tier_tolerance(b));
+  CHECK(exact_difference<double>(b, e) <=
+        elevation_error_bound<double>(2, pantr::bincoeff_max_n - 2,
+                                      oracle::max_abs_control_point<double>(b)));
 
   const auto message = [](long long inc) {
     const std::vector<Dir> d = {{clamped(2, {}), 2}};
