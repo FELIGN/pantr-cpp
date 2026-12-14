@@ -1502,20 +1502,21 @@
   Tiller's algorithm A5.9, ended with inverse knot insertions whose weights leave [0, 1], and the
   error grew with the degree and with the ratios of neighboring knot spans: a degree-15 curve on
   uniform knots came back about 3e3 machine epsilons off, a degree-6 curve with one short interval
-  off by 0.43, with no warning. At degree 10 and above, on a simple knot followed by one of
-  multiplicity 3 or more, it also returned a different function. Each new control point is now an
-  average of blossom values of one polynomial piece, formed by knot insertions with weights in
-  [0, 1], and lies within `gamma_K * M` of the exact elevation (`K = 6 p t + 3 t^2 - t` for degree
-  `p` and increment `t`, `M` the largest magnitude of the coordinate among the control points,
-  `u = 2^-53`; derived, and tested against an exact elevation on graded, random, multiple-knot and
-  nearly coincident knots), plus `2^-24 (1 + gamma_K) M + 2^-150` per direction for a `float32`
-  result. The bound assumes finite data, no overflow, `M` above `2^(k - 1022)` with `2^k >= p + t`,
-  and gradual underflow: under flush-to-zero or denormals-are-zero, which a library built with
-  fast-math can set at run time, it fails at small `M` without an error. A periodic direction's
-  conversions to and from open form are outside it. The fix reaches `Bspline.derivative`'s
-  degree-preserving path and `cad.join`, which elevate through the same kernel. On a space built
-  with snapping, every knot keeps its value bit for bit, its multiplicity raised. The cost is cubic
-  in the degree per control point, and the calls release the GIL from an estimate that counts it.
+  off by 0.43, with no warning. At degree 10 and above, on some knot vectors with a simple knot
+  followed by one of multiplicity 3 or more, it also returned a different function. Each new control
+  point is now an average of blossom values of one polynomial piece, formed by knot insertions with
+  weights in [0, 1], and lies within `gamma_K * M` of the exact elevation (`K = 6 p t + 3 t^2 - t`
+  for degree `p` and increment `t`, `M` the largest magnitude of the coordinate among the control
+  points, `u = 2^-53`; derived, and tested against an exact elevation on graded, random,
+  multiple-knot and nearly coincident knots), plus `2^-24 (1 + gamma_K) M + 2^-150` per direction
+  for a `float32` result. The bound assumes finite data, no overflow, `M` above `2^(k - 1022)` with
+  `2^k >= p + t`, and gradual underflow: under flush-to-zero or denormals-are-zero, which a library
+  built with fast-math can set at run time, it fails at small `M` without an error. A periodic
+  direction's conversions to and from open form are outside it. The fix reaches
+  `Bspline.derivative`'s degree-preserving path and `cad.join`, which elevate through the same
+  kernel. On a space built with snapping, every knot of a non-periodic direction keeps its value bit
+  for bit, its multiplicity raised. The cost is cubic in the degree per control point, and the calls
+  release the GIL from an estimate that counts it.
   The C++ `elevate_degree_1d` now refuses knots whose span is not finite, for which it returned
   NaN. The clamped-knot refusal message states its new reason. The refusal of an elevated degree
   above 61 (and of the degree-preserving derivative above it) is unchanged, but its message no

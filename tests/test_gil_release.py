@@ -1744,6 +1744,17 @@ SHORT_CALLS: dict[str, _Setup] = {
     "make_compat refused": _refused(
         _make_compat((3, [500, 500]), (3, [501, 501]), axes=[9]), "out of range"
     ),
+    # A degree-0 curve of 2000 intervals against one of degree 62: the elevation to 62 is refused,
+    # and counting its blends (quadratic in the increment) would itself hold the GIL for longer.
+    "make_compat refused above the degree limit": _refused(
+        _make_compat((0, [2000]), (62, [1]), rank=1), "61"
+    ),
+    "join refused above the degree limit": _refused(
+        _prepared(
+            lambda: (_spline(0, [2000], 1), _spline(62, [1], 1)), lambda pair: join(*pair, 0)
+        ),
+        "61",
+    ),
     # Two cubic volumes of 73^3 points: twice their nets alone is above the threshold.
     "create_ruled refused": _refused(
         _prepared(

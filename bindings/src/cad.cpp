@@ -167,9 +167,11 @@ std::size_t interior_classes(const bspline::BsplineSpace1D<T>& s) {
 /// A lower bound when the breakpoints are further apart than the merge tolerance; a chain of
 /// closer ones merges into fewer classes.
 ///
-/// Zero for fewer than two inputs, which the call returns unchanged, and for the arguments it
-/// refuses or returns unchanged before any work: dimensions that differ, an axis out of range, or
-/// an empty list of axes.
+/// Zero for fewer than two inputs, which the call returns unchanged, for the arguments it refuses
+/// or returns unchanged before any work: dimensions that differ, an axis out of range, or an empty
+/// list of axes; and for a largest degree along a selected axis above
+/// `bspline::elevation_max_degree`, an elevation the call refuses, where counting its blends would
+/// itself hold the GIL for a time growing with the square of the increment.
 double make_compat_ops(std::span<const AnyB> bsplines,
                        const std::optional<std::vector<long long>>& axes) {
   if (bsplines.size() < 2) {
@@ -216,6 +218,9 @@ double make_compat_ops(std::span<const AnyB> bsplines,
     for (const AnyB& b : bsplines) {
       top = (std::max)(
           top, std::visit([a](const auto& v) { return v.space().spaces()[a].degree(); }, b));
+    }
+    if (top > bspline::elevation_max_degree) {
+      return 0.0;
     }
     std::size_t classes = 0;
     std::size_t most_classes = 0;
@@ -343,9 +348,12 @@ double coons_volume_ops(const std::array<AnyB, 6>& f) {
 /// and, at a degree above 1 along the axis (the larger of the two), the junction's knot removal
 /// (`remove_knots` of one value), which copies the joined net and then copies it into the kernel's
 /// working rows, as `removal_ops` in `bspline_modify.cpp` counts it, and the elevation of the input
-/// of lower degree along the axis (`elevation_ops`). A lower bound: it leaves out the opening and
-/// the removal kernel's result. Zero for dimensions
-/// that differ or an axis out of range, which the call refuses before any work.
+/// of lower degree along the axis (`elevation_ops`, on the input as given: for an unclamped input,
+/// opened before its elevation, that term can exceed the elevation's work). A lower bound
+/// otherwise: it leaves out the opening and the removal kernel's result. Zero for dimensions that
+/// differ or an axis out of range, which the call refuses before any work, and for a degree along
+/// the axis above `bspline::elevation_max_degree`, an elevation it refuses, as in
+/// `make_compat_ops`.
 double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
   const std::size_t dim = dim_of(b1);
   if (dim != dim_of(b2) || axis < 0 || axis >= static_cast<long long>(dim)) {
@@ -368,6 +376,9 @@ double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
         b);
   };
   const int top = (std::max)(degree_along(b1), degree_along(b2));
+  if (top > bspline::elevation_max_degree) {
+    return 0.0;
+  }
   double elevation = 0.0;
   for (const AnyB* b : std::array<const AnyB*, 2>{&b1, &b2}) {
     const int degree = degree_along(*b);
