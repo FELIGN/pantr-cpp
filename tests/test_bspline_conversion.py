@@ -1,5 +1,6 @@
 """Tests for Bspline conversion methods (to_open, to_periodic, to/from Bezier)."""
 
+from collections.abc import Callable
 from typing import Any, cast
 
 import numpy as np
@@ -976,18 +977,18 @@ class TestToBeziersSpanwiseParity:
     """
 
     @pytest.mark.parametrize(
-        "spaces,rng_seed",
+        "make_spaces,rng_seed",
         [
-            ([BsplineSpace1D([0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0], 2)], 10),
+            (lambda: [BsplineSpace1D([0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0], 2)], 10),
             (
-                [
+                lambda: [
                     BsplineSpace1D([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0], 2),
                     BsplineSpace1D([0.0, 0.0, 0.5, 1.0, 1.0], 1),
                 ],
                 20,
             ),
             (
-                [
+                lambda: [
                     BsplineSpace1D([0.0, 0.0, 0.5, 1.0, 1.0], 1),
                     BsplineSpace1D([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0], 2),
                     BsplineSpace1D([0.0, 0.0, 0.0, 1.0 / 3, 2.0 / 3, 1.0, 1.0, 1.0], 2),
@@ -996,22 +997,22 @@ class TestToBeziersSpanwiseParity:
             ),
             # Single-element space: Bezier extraction is the identity everywhere,
             # so expected == ctrl_local. Exercises the identity short-circuit path.
-            ([BsplineSpace1D([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2)], 40),
+            (lambda: [BsplineSpace1D([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2)], 40),
             # Degree-3 space: exercises order=4 in the mode product and higher-degree
             # extraction operators with non-trivial entries.
-            ([BsplineSpace1D([0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], 3)], 50),
+            (lambda: [BsplineSpace1D([0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], 3)], 50),
             # Repeated interior knots (multiplicity 2): the support offset advances
             # faster than the element index, so this fails if ctrl_local is gathered
             # by element index instead of first-supported-function index.
-            ([BsplineSpace1D([0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0], 2)], 60),
+            (lambda: [BsplineSpace1D([0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0], 2)], 60),
         ],
         ids=["1d", "2d", "3d", "1d_single", "1d_deg3", "1d_mult2"],
     )
     def test_element_cp_matches_operator_transpose(
-        self, spaces: list[BsplineSpace1D], rng_seed: int
+        self, make_spaces: Callable[[], list[BsplineSpace1D]], rng_seed: int
     ) -> None:
         """Bezier control points equal SpanwiseElementExtraction.operator(idx).T @ ctrl_local."""
-        space = BsplineSpace(spaces)
+        space = BsplineSpace(make_spaces())
         rng = np.random.default_rng(rng_seed)
         cp = rng.standard_normal((*space.num_basis, 3))
         bs = Bspline(space, cp)

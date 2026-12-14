@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import numpy.typing as npt
 import pytest
@@ -154,18 +156,18 @@ def test_thb_three_levels_matches_active_basis_intersection() -> None:
 # Structural invariants
 # --------------------------------------------------------------------------- #
 
-_INVARIANT_SPACES = [
-    create_uniform_space(2, 5),
-    create_uniform_space([2, 2], [3, 3]),
-    create_uniform_space([1, 2, 1], [2, 3, 2]),
-    _thb_two_level(),
+_INVARIANT_SPACES: list[Callable[[], object]] = [
+    lambda: create_uniform_space(2, 5),
+    lambda: create_uniform_space([2, 2], [3, 3]),
+    lambda: create_uniform_space([1, 2, 1], [2, 3, 2]),
+    _thb_two_level,
 ]
 _INVARIANT_IDS = ["tp_1d", "tp_2d", "tp_3d", "thb_2level"]
 
 
-@pytest.mark.parametrize("space", _INVARIANT_SPACES, ids=_INVARIANT_IDS)
-def test_graph_invariants(space: object) -> None:
-    graph = coupling_graph(space)  # type: ignore[arg-type]
+@pytest.mark.parametrize("make_space", _INVARIANT_SPACES, ids=_INVARIANT_IDS)
+def test_graph_invariants(make_space: Callable[[], object]) -> None:
+    graph = coupling_graph(make_space())  # type: ignore[arg-type]
     n = graph.num_vertices
 
     assert graph.xadj.shape == (n + 1,)

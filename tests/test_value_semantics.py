@@ -1149,22 +1149,25 @@ def test_call_on_zero_points_keeps_the_shape(lead: tuple[int, ...]) -> None:
 # ---------------------------------------------------------------------------
 
 _FULL_BOXES = [
-    pytest.param(AABB([0.0, 0.0], [1.0, 1.0]), id="unit-square"),
-    pytest.param(AABB([2.0, 3.0], [2.0, 3.0]), id="single-point"),
-    pytest.param(AABB.unbounded(2), id="unbounded"),
-    pytest.param(AABB([-np.inf, 0.0], [np.inf, 1.0]), id="strip"),
+    pytest.param(lambda: AABB([0.0, 0.0], [1.0, 1.0]), id="unit-square"),
+    pytest.param(lambda: AABB([2.0, 3.0], [2.0, 3.0]), id="single-point"),
+    pytest.param(lambda: AABB.unbounded(2), id="unbounded"),
+    pytest.param(lambda: AABB([-np.inf, 0.0], [np.inf, 1.0]), id="strip"),
 ]
 _EMPTY_BOXES = [
-    pytest.param(AABB.empty(2), id="empty"),
-    pytest.param(AABB([1.0, 1.0], [0.0, 0.0]), id="empty-by-hand"),
-    pytest.param(AABB([0.0, 5.0], [1.0, 4.0]), id="empty-on-the-second-axis-only"),
+    pytest.param(lambda: AABB.empty(2), id="empty"),
+    pytest.param(lambda: AABB([1.0, 1.0], [0.0, 0.0]), id="empty-by-hand"),
+    pytest.param(lambda: AABB([0.0, 5.0], [1.0, 4.0]), id="empty-on-the-second-axis-only"),
 ]
 
 
-@pytest.mark.parametrize("empty", _EMPTY_BOXES)
-@pytest.mark.parametrize("full", _FULL_BOXES)
-def test_union_with_an_empty_box_returns_the_other_operand_itself(full: AABB, empty: AABB) -> None:
+@pytest.mark.parametrize("make_empty", _EMPTY_BOXES)
+@pytest.mark.parametrize("make_full", _FULL_BOXES)
+def test_union_with_an_empty_box_returns_the_other_operand_itself(
+    make_full: Callable[[], AABB], make_empty: Callable[[], AABB]
+) -> None:
     """The result is the very object, in both operand orders, not an equal copy."""
+    full, empty = make_full(), make_empty()
     assert not full.is_empty()
     assert empty.is_empty()
     assert full.union(empty) is full

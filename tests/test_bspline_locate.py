@@ -1224,23 +1224,51 @@ class TestParametricResolution:
         assert floor <= tol, f"floor {floor:.3e} over tol {tol:.3e} at offset {offset}"
 
     @pytest.mark.parametrize(
-        ("name", "spline", "expected"),
+        ("name", "make_spline", "expected"),
         [
-            ("quarter annulus", _quarter_annulus(), 2.8284271247461903),
-            ("warped 2-D degree 1", _warped_patch(), 1.781637023790572),
-            ("warped 3-D degree 3", _warped_patch(dim=3, degree=3, n_elem=3), 2.226234269696677),
-            ("perturbed degree 3 on [0, 4]", _perturbed_patch(3, 4, 2, seed=7), 5.910822971201255),
-            ("folded", _folded_patch(), 2.6704143675085485),
-            ("stretched", _stretched_patch(), 2.27072620893615),
-            (
+            pytest.param(
+                "quarter annulus",
+                _quarter_annulus,
+                2.8284271247461903,
+                id="quarter annulus-spline0-2.8284271247461903",
+            ),
+            pytest.param(
+                "warped 2-D degree 1",
+                _warped_patch,
+                1.781637023790572,
+                id="warped 2-D degree 1-spline1-1.781637023790572",
+            ),
+            pytest.param(
+                "warped 3-D degree 3",
+                lambda: _warped_patch(dim=3, degree=3, n_elem=3),
+                2.226234269696677,
+                id="warped 3-D degree 3-spline2-2.226234269696677",
+            ),
+            pytest.param(
+                "perturbed degree 3 on [0, 4]",
+                lambda: _perturbed_patch(3, 4, 2, seed=7),
+                5.910822971201255,
+                id="perturbed degree 3 on [0, 4]-spline3-5.910822971201255",
+            ),
+            pytest.param(
+                "folded", _folded_patch, 2.6704143675085485, id="folded-spline4-2.6704143675085485"
+            ),
+            pytest.param(
+                "stretched",
+                _stretched_patch,
+                2.27072620893615,
+                id="stretched-spline5-2.27072620893615",
+            ),
+            pytest.param(
                 "identity 2-D degree 2",
-                _identity_map([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0], 2, 2),
+                lambda: _identity_map([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0], 2, 2),
                 1.4142135623730951,
+                id="identity 2-D degree 2-spline6-1.4142135623730951",
             ),
         ],
     )
     def test_a_knot_vector_starting_at_the_origin_keeps_todays_scale(
-        self, name: str, spline: Bspline, expected: float
+        self, name: str, make_spline: Callable[[], Bspline], expected: float
     ) -> None:
         """Ordinary geometry is held to exactly the bar it was held to before.
 
@@ -1252,7 +1280,7 @@ class TestParametricResolution:
         ``1.0 * diagonal`` is exactly ``diagonal``, so the three-way maximum returns the
         two-way one bit for bit. A term that perturbed it at all would fail here.
         """
-        assert _scale_of(spline) == expected, name
+        assert _scale_of(make_spline()) == expected, name
 
     @pytest.mark.parametrize("half_width", [1.0, 1.0e-3, 1.0e6])
     def test_a_knot_vector_centred_on_the_origin_keeps_todays_scale(
