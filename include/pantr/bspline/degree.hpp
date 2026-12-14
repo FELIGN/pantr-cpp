@@ -9,9 +9,11 @@
 /// processed and converted back, so that periodicity is preserved.
 ///
 /// The kernels compare knots with `==`, where the rest of the library compares them within the
-/// space's tolerance. The two agree on every knot vector a `BsplineSpace1D` holds: the space snaps
-/// the members of a knot class to its first knot at construction, so two knots of one class are
-/// bit-equal and two of different classes differ by more than the tolerance.
+/// space's tolerance. The two agree on every knot vector a `BsplineSpace1D` built with snapping
+/// holds: the space snaps the members of a knot class to its first knot at construction, so two
+/// knots of one class are bit-equal and two of different classes differ by more than the
+/// tolerance. On a space built with `snap_knots = false` the kernels keep two knots closer than the
+/// tolerance apart, and the space built from their result snaps them together.
 #pragma once
 
 #include "pantr/bezier/reduce.hpp"
@@ -459,17 +461,25 @@ template <StorageFloat T>
 /// Accuracy (derived). With `u = 2^-53` and `gamma_k = k u / (1 - k u)`, every coordinate of every
 /// new control point is within `gamma_K M` of the exact elevation of the stored control points,
 /// `M` the largest magnitude of that coordinate among them and `K = 6 p t + 3 t^2 - t` for degree
-/// `p` and increment `t` (`6 p + 2` for `t = 1`); a `float` result is rounded once more, adding
-/// `2^-24 (1 + gamma_K) M`. The rounding model needs normal numbers, and the weighted sum scales
-/// each value by `2^-k`, `2^k >= p + 1`, to stay within `M`, so subnormal intermediates begin at
-/// `M` below about `2^k` times the smallest normal number, `2^(k - 1022)`, which is outside the
-/// bound; no `M` overflows the sum where `(1 + gamma_K) M` is finite. The
-/// argument: a Boehm combination of computed weights is within `gamma_5 max(|a|, |b|)` of the exact
-/// combination of its inputs, and its exact weights are convex, so at most `p` insertions leave a
-/// blossom value within `gamma_{5p} M`; the weighted sum and the division by `p + 1` add `p + 2`
-/// roundings per term; a later degree step passes earlier errors through unamplified, so the steps'
-/// exponents add. `tests/test_degree_elevation_accuracy.py` carries the argument in full and holds
-/// the kernel to the bound against an exact elevation.
+/// `p` and increment `t` (`6 p + 2` for `t = 1`). A `float` result `fl(w)` of a `double` value `w`
+/// is rounded once more, within `2^-24 |w| + 2^-150` (the second term for a subnormal result), so
+/// within `gamma_K M (1 + 2^-24) + 2^-24 M + 2^-150` of the exact elevation. The argument: a Boehm
+/// combination of computed weights is within `gamma_5 max(|a|, |b|)` of the exact combination of
+/// its inputs, and its exact weights are convex, so at most `p` insertions leave a blossom value
+/// within `gamma_{5p} M`; the weighted sum and the division by `p + 1` add `p + 2` roundings per
+/// term; a later degree step passes earlier errors through unamplified, so the steps' exponents
+/// add. `tests/test_degree_elevation_accuracy.py` carries the argument in full and holds the kernel
+/// to the bound against an exact elevation.
+///
+/// Hypotheses: finite data, a finite span of knots, and no overflow, which holds wherever
+/// `(1 + gamma_K) M` is finite (each step's weighted sum scales its values by `2^-k`, `k` the least
+/// integer with `2^k >= p + t` at the last step, to stay within `M`); `M >= 2^(k - 1022)`, where
+/// the absolute error of an underflowing product stays within the bound; and gradual underflow.
+/// The last is a hypothesis on the floating-point environment, which nothing here checks: with
+/// flush-to-zero or denormals-are-zero set, as a library built with fast-math can do at run time, a
+/// product that would be subnormal becomes zero and the bound fails at small `M` without any error.
+/// Measured under either mode, no excess appeared at `M >= 2^-964` in `double` and `M >= 2^-100`
+/// in `float`; that floor is observed on a sample of cases, not derived.
 ///
 /// Arithmetic: knots are compared in the storage type, by `==` on bits; knot differences, weights
 /// and control points are `double` for both storage types, and the result is rounded to the storage
@@ -493,8 +503,8 @@ template <StorageFloat T>
 ///     KnotsAndCtrl<T>: The new knot vector and the new control points `(n_new, rank)`.
 ///
 /// Note:
-///     Inputs are assumed to be correct (no validation performed): a clamped knot vector and a net
-///     matching it. For general use, call `elevate_degree_1d`.
+///     Inputs are assumed to be correct (no validation performed): a non-decreasing, NaN-free,
+///     clamped knot vector and a net matching it. For general use, call `elevate_degree_1d`.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> degree_elevate_kernel(int degree, mdview<const T, 2> ctrl,
                                                     std::span<const T> knots, int increment) {
@@ -762,17 +772,20 @@ inline void check_elevation_degree_limit(long long elevated, std::string_view wh
 
 /// Degree elevate a 1D B-spline by `increment`.
 ///
-/// Accuracy (derived, `detail::degree_elevate_kernel`): each coordinate of each new control point
-/// is within `gamma_K M` of the exact elevation, `M` the largest magnitude of that coordinate among
-/// the control points, `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` for degree
-/// `p` and increment `t`; a `float` result adds `2^-24 (1 + gamma_K) M`. On every knot vector
-/// accepted, for finite data where no intermediate overflows or underflows: a knot span past the
-/// `double` range, an `M` with `(1 + gamma_K) M` past `DBL_MAX`, or an `M` below about
-/// `2^(k - 1022)`, `2^k` times the smallest normal number and `k` the least integer with
-/// `2^k >= p + t` (the weighted sum of each step scales its values by `2^-k` to stay within `M`,
-/// so subnormal intermediates begin that much sooner), are outside the bound, and a NaN control
-/// point can reach new control points of the pieces it touches. The bound holds with or without
-/// `fma` contraction, which only removes roundings.
+/// Accuracy (derived; `detail::degree_elevate_kernel` gives the argument): each coordinate of each
+/// new control point is within `gamma_K M` of the exact elevation, `M` the largest magnitude of
+/// that coordinate among the control points, `gamma_K = K u / (1 - K u)`, `u = 2^-53`,
+/// `K = 6 p t + 3 t^2 - t` for degree `p` and increment `t`; a `float` result adds
+/// `2^-24 (1 + gamma_K) M + 2^-150`. The bound holds with or without `fma` contraction, which only
+/// removes roundings. Its hypotheses: finite data; `(1 + gamma_K) M` finite;
+/// `M >= 2^(k - 1022)`, `k` the least integer with `2^k >= p + t`; and gradual underflow, an
+/// assumption on the floating-point environment that nothing checks: under flush-to-zero or
+/// denormals-are-zero the bound fails at small `M` without any error.
+///
+/// Special values: a NaN or infinite control point can make non-finite only the new control points
+/// whose support overlaps its own, and the others are computed without it; a coordinate that is
+/// `-0.0` at every control point stays `-0.0`. NaN and infinite knots are refused, and so are
+/// knots whose span overflows `double`.
 ///
 /// Args:
 ///     degree (int): Original degree, `>= 0`.
@@ -807,7 +820,7 @@ template <StorageFloat T>
   }
   // Every knot difference the kernel forms is at most the span, so a finite span keeps its weights
   // finite; an infinite knot, or finite knots too far apart, would make a weight `inf / inf`. A
-  // space's knots pass: it refuses an infinite knot and one whose span is not finite.
+  // space never holds such knots: its constructor refuses them.
   const double span = static_cast<double>(knots.back()) - static_cast<double>(knots.front());
   if (!std::isfinite(span)) {
     throw value_error("knots must span a finite length, got knots from " +
@@ -910,37 +923,36 @@ namespace detail {
 
 /// Elevate the degree of a B-spline.
 ///
+/// Accuracy (derived, `elevate_degree_1d`, which states the hypotheses and the special-value
+/// policy): along a direction of degree `p` elevated by `t`, each coordinate of each new control
+/// point is within `gamma_K M` of the exact elevation of the stored control points, `M` the largest
+/// magnitude of that coordinate among them, `gamma_K = K u / (1 - K u)`, `u = 2^-53`,
+/// `K = 6 p t + 3 t^2 - t` (about `(3 p + 1)` binary64 machine epsilons, `2^-52`, of `M` for
+/// `t = 1`); a `float` result adds `2^-24 (1 + gamma_K) M + 2^-150`. Elevating several directions
+/// composes those bounds, each step's exact map being nonnegative with unit row sums; a `float`
+/// result pays its rounding once per direction elevated. A rational B-spline stores homogeneous
+/// control points, which the bound is on. A periodic direction is elevated through its open form,
+/// whose conversions back and forth are not covered by this bound.
+///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline.
 ///     increments (std::span<const long long>): The degrees to add per direction, `dim` values, at
 ///         least one positive.
-///
-/// Accuracy (derived, `detail::degree_elevate_kernel`): along a direction of degree `p` elevated by
-/// `t`, each coordinate of each new control point is within `gamma_K M` of the exact elevation of
-/// the stored control points, `M` the largest magnitude of that coordinate among them,
-/// `gamma_K = K u / (1 - K u)`, `u = 2^-53`, `K = 6 p t + 3 t^2 - t` (about `(3 p + 1)` binary64
-/// machine epsilons, `2^-52`, of `M` for `t = 1`), on every knot vector accepted, for finite data
-/// where no intermediate overflows or underflows (see `elevate_degree_1d`); a `float` result adds
-/// `2^-24 (1 + gamma_K) M`. Elevating several directions composes those bounds, each step's exact
-/// map being nonnegative with unit row sums; a `float` result pays its rounding once per direction
-/// elevated. A periodic direction is elevated through its open form, whose
-/// conversions back and forth are not covered by this bound.
 ///
 /// Returns:
 ///     Bspline<T>: The B-spline of the same mapping at the elevated degrees.
 ///
 /// Raises:
 ///     value_error: The number of increments does not match the dimension; one is negative; none
-///         is positive; an elevated degree exceeds the degree limit of elevation
-///         (`bincoeff_max_n`, a policy limit, also when `degree + increment` overflows
-///         `long long`, which the message states as a bound and not as a degree); a direction to be
-///         elevated repeats a knot more than `degree + 1` times (a space of degree 0 can); one is
-///         not periodic and its knot vector is not clamped; one is periodic and `to_open_1d`
-///         refuses it (a seam with more than `degree + 1` copies, which only a space of degree 0
-///         holds, or a knot distinct from the seam within `tol` of it); one is periodic of degree
-///         0, whose elevated form repeats the seam `increment + 1` times, above the new degree, a
-///         discontinuous seam that `to_periodic_1d` refuses (`check_boundary_multiplicity`; elevate
-///         the open form instead).
+///         is positive; an elevated degree exceeds `elevation_max_degree` (also when
+///         `degree + increment` overflows `long long`, which the message states as a bound and not
+///         as a degree); a direction to be elevated repeats a knot more than `degree + 1` times (a
+///         space of degree 0 can); one is not periodic and its knot vector is not clamped; one is
+///         periodic and `to_open_1d` refuses it (a seam with more than `degree + 1` copies, which
+///         only a space of degree 0 holds, or a knot distinct from the seam within `tol` of it);
+///         one is periodic of degree 0, whose elevated form repeats the seam `increment + 1` times,
+///         above the new degree, a discontinuous seam that `to_periodic_1d` refuses
+///         (`check_boundary_multiplicity`; elevate the open form instead).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> elevate_degree(const Bspline<T>& b,
                                         std::span<const long long> increments) {
@@ -959,9 +971,6 @@ template <StorageFloat T>
     throw value_error("At least one degree increment must be positive.");
   }
 
-  // The limit was that of the Bézier coefficient table `C(degree + inc, i)` the previous kernel
-  // built. The blossom kernel builds none, so it is now a policy limit of elevation, kept at its
-  // value; the refusals say so and make no claim about binomial coefficients.
   const BsplineSpace<T> whole = b.space();
   const std::vector<BsplineSpace1D<T>>& spaces = whole.spaces();
   for (std::size_t d = 0; d < spaces.size(); ++d) {

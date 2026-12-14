@@ -73,7 +73,8 @@ multivariate space. They are the default sites for interpolation
 A central property: several operations change a geometry's *representation* — its space
 and control points — while leaving the curve/surface/volume it describes **unchanged** (to
 round-off). They are the workhorses of refinement and inter-operability; see
-{cite:t}`piegl1997nurbs` for the underlying knot-insertion and degree-elevation algorithms:
+{cite:t}`piegl1997nurbs` for knot insertion, from which degree elevation also forms its control
+points:
 
 | Operation | Method | Effect on representation |
 |---|---|---|

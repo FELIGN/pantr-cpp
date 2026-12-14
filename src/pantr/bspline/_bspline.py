@@ -647,8 +647,8 @@ class Bspline:
             ValueError: If ``direction`` is out of range ``[0, dim)``.
             ValueError: If the degree in the given direction is 0.
             ValueError: If the degree the result has to be built at exceeds the
-                largest degree B-spline elevation accepts (``bincoeff_max_n``, 61,
-                a limit fixed by policy). Reachable with ``keep_degree=True``, and
+                largest degree B-spline elevation accepts (61, a limit fixed by
+                policy). Reachable with ``keep_degree=True``, and
                 for a rational B-spline with either setting, since that path
                 always re-elevates.
             ValueError: If the call re-elevates and the differentiated direction's
@@ -708,20 +708,37 @@ class Bspline:
         by increasing the degree in each parametric direction and adjusting the
         control points and knot vectors accordingly.
 
-        Along a non-periodic direction every knot keeps its value bit for bit, its multiplicity
-        raised by the increment. Accuracy (derived): along a direction of degree ``p`` elevated by
-        ``t``, each coordinate of each new control point is within ``gamma_K * M`` of the exact
-        elevation of the stored control points, with ``M`` the largest magnitude of that coordinate
-        among them, ``gamma_K = K u / (1 - K u)``, ``u = 2**-53`` and ``K = 6 p t + 3 t**2 - t``
-        (about ``3 p + 1`` binary64 machine epsilons of ``M`` for ``t = 1``), on every knot vector
-        accepted, for finite data where no intermediate overflows or underflows (an ``M`` with
-        ``(1 + gamma_K) M`` past ``DBL_MAX``, or below about ``2**(k - 1022)``, that is ``2**k``
-        times the smallest normal number, ``k`` the least integer with ``2**k >= p + t``, or a knot
-        span past the ``float64`` range, are outside it); a ``float32`` result adds
-        ``2**-24 (1 + gamma_K) M`` per direction elevated. Each new control point is an average of
-        blossom values of one polynomial piece, formed by knot insertions whose weights lie in
-        ``[0, 1]``, so no knot spacing amplifies rounding. A periodic direction is elevated
-        through its open form, whose conversions are outside this bound.
+        Along a non-periodic direction of a space built with snapping (the default), every knot
+        keeps its value bit for bit, its multiplicity raised by the increment. Two knots of a space
+        built with ``snap_knots=False`` closer than its tolerance are snapped together in the
+        result, and the knots of a periodic direction outside its domain are rebuilt by the
+        conversion back to periodic form.
+
+        Accuracy (derived): along a direction of degree ``p`` elevated by ``t``, each coordinate of
+        each new control point is within ``gamma_K * M`` of the exact elevation of the stored
+        control points, with ``M`` the largest magnitude of that coordinate among them,
+        ``gamma_K = K u / (1 - K u)``, ``u = 2**-53`` and ``K = 6 p t + 3 t**2 - t`` (about
+        ``3 p + 1`` binary64 machine epsilons of ``M`` for ``t = 1``), on every knot vector
+        accepted. A ``float32`` result adds ``2**-24 (1 + gamma_K) M + 2**-150``. The stored control
+        points of a rational B-spline are homogeneous, and the bound is on those. Elevating several
+        directions composes the bounds, the exact elevation being an average with nonnegative
+        weights; a ``float32`` result pays its rounding once per direction elevated. A periodic
+        direction is elevated through its open form, whose conversions are outside this bound.
+
+        The bound assumes finite data, ``(1 + gamma_K) M`` finite, ``M >= 2**(k - 1022)`` with
+        ``k`` the least integer such that ``2**k >= p + t``, and gradual underflow. The last is an
+        assumption on the floating-point environment that nothing checks: a library built with
+        fast-math can set flush-to-zero or denormals-are-zero for the whole process, and the bound
+        then fails at small ``M`` without any error. Measured under either mode, no excess appeared
+        at ``M >= 2**-964`` in ``float64`` and ``M >= 2**-100`` in ``float32``; that floor is
+        observed on a sample of cases, not derived.
+
+        Special values: a NaN or infinite control point can make non-finite only the new control
+        points whose support overlaps its own, and the others are computed without it; a
+        coordinate that is ``-0.0`` at every control point stays ``-0.0``.
+
+        Each new control point is an average of blossom values of one polynomial piece, formed by
+        knot insertions whose weights lie in ``[0, 1]``, so no knot spacing amplifies rounding.
 
         Args:
             degree_increments (int | Sequence[int]): Number of degrees to
@@ -737,8 +754,7 @@ class Bspline:
             ValueError: If all degree increments are zero.
             ValueError: If the number of increments does not match the dimension.
             ValueError: If an elevated degree would exceed the largest degree
-                B-spline elevation accepts (``bincoeff_max_n``, 61, a limit fixed
-                by policy).
+                B-spline elevation accepts (61, a limit fixed by policy).
             ValueError: If a direction to be elevated is not periodic and its knot
                 vector is not clamped, meaning a run of ``degree + 1`` equal knots
                 at each end. Elevation raises the multiplicity of every knot, the end
@@ -760,9 +776,6 @@ class Bspline:
                 own) and its result, closed again as :meth:`to_periodic` closes it,
                 does not match at the seam ("Function values do not match at the
                 domain endpoints").
-
-        References:
-            Degree elevation of spline curves :cite:p:`piegl1997nurbs`.
         """
         if isinstance(degree_increments, int):
             increments = (degree_increments,) * self.dim
