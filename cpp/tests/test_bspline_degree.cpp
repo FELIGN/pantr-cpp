@@ -447,6 +447,122 @@ TEST_CASE("degree elevation: refusals and their messages") {
         "degree 2: a knot may repeat at most degree + 1 = 3 times.");
 }
 
+namespace {
+
+/// What the raw 1D elevation entry says to `knots` at `degree` over a net of ones of the matching
+/// number of rows (so that only the knots can be refused), or the marker of no refusal.
+template <class T>
+std::string raw_elevation_message(const std::vector<T>& knots, int degree) {
+  const std::size_t rows = knots.size() - static_cast<std::size_t>(degree) - 1;
+  const std::vector<T> ctrl(rows, T{1});
+  return message_of([&] {
+    static_cast<void>(bs::elevate_degree_1d<T>(
+        degree, pantr::mdview<const T, 2>(ctrl.data(), rows, 1), sp(knots), 1));
+  });
+}
+
+/// A knot vector a raw call can be handed, with a name for the failure message.
+struct RawKnots {
+  std::string name;
+  std::vector<double> knots;
+  int degree;
+};
+
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("raw degree elevation: unsorted knots and NaN are refused", T, double, float) {
+  // The kernel finds pieces by binary search, which an unsorted vector (one no space holds) sends
+  // the wrong way, and a NaN knot ends every ordering. Each vector below is clamped and of a size
+  // that matches its net, so only the order check can refuse it; the same vector sorted, the
+  // control, is accepted.
+  const std::string message = "knots must be non-decreasing";
+  for (const RawKnots& c : {RawKnots{"decreasing interior", {0, 0, 0, 0.75, 0.5, 1, 1, 1}, 2},
+                            RawKnots{"NaN interior", {0, 0, 0, 0.25, kNaN, 1, 1, 1}, 2},
+                            RawKnots{"NaN first", {kNaN, 0, 0, 0.5, 0.75, 1, 1, 1}, 2},
+                            RawKnots{"NaN last", {0, 0, 0, 0.5, 0.75, 1, 1, kNaN}, 2}}) {
+    CAPTURE(c.name);
+    CHECK(raw_elevation_message<T>(cast_all<T>(c.knots), c.degree) == message);
+  }
+  const std::vector<T> sorted = cast_all<T>({0, 0, 0, 0.5, 0.75, 1, 1, 1});
+  CHECK(raw_elevation_message<T>(sorted, 2) == "<no exception>");
+}
+
+TEST_CASE_TEMPLATE("raw degree elevation: knots that span no finite length are refused", T, double,
+                   float) {
+  // An infinite knot ends in a weight `inf / inf`, a NaN that then spreads over the new control
+  // points; the vectors are sorted and clamped, so only the span check can refuse them.
+  const std::string prefix = "knots must span a finite length";
+  for (const RawKnots& c :
+       {RawKnots{"+inf last run", {0, 0, 0, 0.5, kInf, kInf, kInf}, 2},
+        RawKnots{"-inf first run", {-kInf, -kInf, -kInf, 0, 1, 1, 1}, 2},
+        RawKnots{"both ends infinite", {-kInf, -kInf, -kInf, 0, kInf, kInf, kInf}, 2}}) {
+    CAPTURE(c.name);
+    CHECK(raw_elevation_message<T>(cast_all<T>(c.knots), c.degree).find(prefix) == 0);
+  }
+}
+
+TEST_CASE(
+    "raw degree elevation: a span past the double range is refused and one inside it is not") {
+  // Every knot is finite and the vector is sorted and clamped, yet `back - front` overflows to
+  // infinity, a denominator no weight survives (issue #163). A span of 1.4e308, which
+  // is finite, is elevated: the net of ones stays ones, the exact elevation of a constant.
+  const std::vector<double> past = {-1.5e308, -1.5e308, -1.5e308, -1.5e308, 5e307,
+                                    1e308,    1.5e308,  1.5e308,  1.5e308,  1.5e308};
+  CHECK(raw_elevation_message<double>(past, 3).find("knots must span a finite length") == 0);
+
+  const std::vector<double> inside = {-7e307, -7e307, -7e307, -7e307, 2.5e307,
+                                      5e307,  7e307,  7e307,  7e307,  7e307};
+  CHECK(raw_elevation_message<double>(inside, 3) == "<no exception>");
+  const std::vector<double> ones(6, 1.0);
+  const bs::KnotsAndCtrl<double> res = bs::elevate_degree_1d<double>(
+      3, pantr::mdview<const double, 2>(ones.data(), 6, 1), sp(inside), 1);
+  const double bound = elevation_error_bound<double>(3, 1, 1.0);
+  for (std::size_t i = 0; i < res.ctrl.size(); ++i) {
+    CHECK(std::abs(res.ctrl.data()[i] - 1.0) <= bound);
+  }
+}
+
+TEST_CASE_TEMPLATE("raw degree elevation: a high-degree elevation within the derived bound", T,
+                   double, float) {
+  // The raw entry returns knots and control points, which are read back as a spline and compared
+  // with the original in exact arithmetic, as the checks of `elevate_degree` are.
+  struct Raw {
+    int degree;
+    std::vector<bspline_test::KnotRun> runs;
+    int increment;
+  };
+  for (const Raw& c : {Raw{16, {{0.3, 1}, {0.6, 8}}, 1}, Raw{15, {{0.2, 15}}, 2}}) {
+    CAPTURE(c.degree);
+    CAPTURE(c.increment);
+    const std::vector<Dir> dirs = {{clamped_runs(c.degree, c.runs), c.degree}};
+    const bs::Bspline<T> b = scaled<T>(make_spline<T>(dirs, 2, false, 71U), 1.0 / 3.0);
+    const std::span<const T> net = b.control_points();
+    const bs::KnotsAndCtrl<T> res =
+        bs::elevate_degree_1d<T>(c.degree, pantr::mdview<const T, 2>(net.data(), b.shape()[0], 2),
+                                 b.space().spaces()[0].knots(), c.increment);
+
+    // Every multiplicity grew by the increment.
+    const auto before = multiplicities<T>(knots_of<T>(b, 0));
+    const auto after = multiplicities<T>(res.knots);
+    REQUIRE(after.size() == before.size());
+    for (const auto& [value, mult] : before) {
+      CHECK(after.at(value) == mult + c.increment);
+    }
+
+    const std::vector<Dir> elevated_dirs = {
+        {std::vector<double>(res.knots.begin(), res.knots.end()), c.degree + c.increment}};
+    const bs::Bspline<T> e(bspline_test::space_of<T>(elevated_dirs),
+                           std::span<const T>(res.ctrl.data(), res.ctrl.size()), false);
+    const double bound =
+        elevation_error_bound<T>(c.degree, c.increment, oracle::max_abs_control_point<T>(b));
+    const double error = exact_difference<T>(b, e);
+    CHECK(error <= bound);
+  }
+}
+
 TEST_CASE("degree elevation bound: the counts of its derivation evaluated exactly") {
   // The helper that every elevation test above is held to is itself held to the closed forms of
   // its derivation, in exact rationals: `gamma_K` for `K = 6 p t + 3 t^2 - t` (the counts below
