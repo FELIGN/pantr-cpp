@@ -129,9 +129,8 @@ def test_degree_elevation_invalid_inputs() -> None:
 def test_degree_elevation_kernel_refuses_a_knot_repeated_beyond_degree_plus_one() -> None:
     """Elevation refuses a knot of multiplicity ``degree + 2``.
 
-    A space refuses such a vector at construction, so the kernel is called on the raw arrays. The
-    previous kernel wrote below its working arrays there and returned a control net of the wrong
-    size, which the constructor then refused with a message about the caller's control points.
+    A space refuses such a vector at construction, so the kernel is called on the raw arrays. No
+    space of the elevated degree holds the multiplicity the elevation would give that knot.
     """
     knots = np.array([0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0])
     ctrl = np.arange(7, dtype=np.float64).reshape(-1, 1)
@@ -170,13 +169,10 @@ def test_degree_elevation_kernel_accepts_a_net_with_no_columns() -> None:
 def test_degree_elevation_unclamped_raises() -> None:
     """Test that an unclamped, non-periodic direction is refused.
 
-    Elevation needs a clamped knot vector (``check_clamped_knots``).  This is
-    the second surface of the reproduction pinned by
+    Elevation needs a clamped knot vector (``check_clamped_knots``).  This is the direct
+    surface of the precondition that
     ``TestNonRationalNonOpen1D.test_the_unclamped_degree_preserving_derivative_is_refused``
-    in ``tests/test_bspline_derivative.py``: the same walk, reached by asking for the
-    elevation directly.  Before the precondition landed it produced a coefficient-count
-    complaint from ``Bspline``'s own constructor with the JIT on, and an ``IndexError``
-    from the read itself with it off.
+    in ``tests/test_bspline_derivative.py`` reaches through the degree-preserving derivative.
     """
     knots = np.array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
     space = BsplineSpace([BsplineSpace1D(knots, 2)])
@@ -197,16 +193,15 @@ def test_degree_elevation_unclamped_raises() -> None:
 def test_degree_elevation_unclamped_at_a_single_end_raises(
     knots: npt.NDArray[np.float64],
 ) -> None:
-    """Test that a direction clamped at only one end is refused as well.
+    """Test that a direction clamped at only one end is refused as well, whichever end.
 
-    The two ends failed differently under the segment walk elevation used before #163, and only
-    one of them was loud.  Without the **closing** run that walk never terminated on a run of
-    equal knots and read past the control array.  Without the **opening** run it stayed in
-    bounds: the first ``degree + 1`` control points are not the first Bézier segment, so the
-    elevated curve was a different function over a domain widened to the whole knot vector, with
-    nothing raised anywhere.  That silent half is why the precondition covers both ends and not
-    only the one the out-of-bounds walk needed, and it is the case a check written against the
-    out-of-bounds symptom alone would miss.
+    Every new control point needs a piece of the domain under it, which the first and the last
+    have only with a run of ``degree + 1`` equal knots at the opening and at the closing end.
+    Without the **opening** run the first ``degree + 1`` control points are not the first Bézier
+    segment, so an elevation that went on would give a different function over a domain widened
+    to the whole knot vector, with nothing raised; without the **closing** run the last new
+    control point has no piece under it.  A check written against one end alone would miss the
+    other.
 
     Args:
         knots (npt.NDArray[np.float64]): A degree-2 vector clamped at one end only.
@@ -223,8 +218,8 @@ def test_degree_elevation_refuses_only_the_direction_that_is_unclamped() -> None
 
     Direction 0 is clamped and direction 1 is not.  Elevating direction 0 alone is
     served; elevating direction 1, alone or together with 0, is refused and names which
-    direction failed.  ``_degree_elevate_bspline`` checks inside its per-direction loop,
-    so a condition written over the whole field would get one of these two wrong.
+    direction failed.  The check runs inside the per-direction loop of the elevation, so a
+    condition written over the whole field would get one of these two wrong.
     """
     clamped = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]), 2)
     unclamped = BsplineSpace1D(np.array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6]), 2)
@@ -412,8 +407,8 @@ class TestElevateDegreeDiscontinuous:
     A breakpoint of multiplicity ``m`` carries smoothness ``C^{p-m}``, and the
     elevated spline is the same function, so its multiplicity must become
     ``m + t``.  At ``m = p + 1`` the two Bézier segments meeting there share no
-    control point, which the Piegl and Tiller walk elevation used before #163 assumed away;
-    at degree 0 *every* interior breakpoint is of that kind.
+    control point, so each side keeps its own coefficients; at degree 0 *every* interior
+    breakpoint is of that kind.
     """
 
     @pytest.mark.parametrize("degree", [0, 1, 2, 3, 4])
@@ -438,11 +433,7 @@ class TestElevateDegreeDiscontinuous:
         np.testing.assert_allclose(elevated.evaluate(pts), bsp.evaluate(pts), atol=1e-12)
 
     def test_degree_zero_keeps_its_domain(self) -> None:
-        """A piecewise constant elevates to the same step function, not to a point.
-
-        The kernel used to leave the closing knots of a degree-0 knot vector
-        unwritten, collapsing the domain to ``(0, 0)`` with no error raised.
-        """
+        """A piecewise constant elevates to the same step function on the same domain."""
         knots = np.array([0.0, 0.25, 0.6, 1.0])
         space = BsplineSpace([BsplineSpace1D(knots, 0)])
         bsp = Bspline(space, np.array([[2.0], [-1.0], [3.0]]))
@@ -473,3 +464,4 @@ class TestElevateDegreeDiscontinuous:
             assert _multiplicity(elevated, xi) == mult + 2
         pts = np.linspace(0.0, 1.0, 97)[1:-1] + 1.0e-7
         np.testing.assert_allclose(elevated.evaluate(pts), bsp.evaluate(pts), atol=1e-12)
+

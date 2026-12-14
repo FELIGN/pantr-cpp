@@ -103,31 +103,14 @@ open; once fixed the call returns in milliseconds and the budget is never reache
 
 
 def test_degree_elevation_outputs_are_mutually_consistent() -> None:
-    # FIXED, and kept as a regression guard with its original triggering data per this
-    # repository's convention that the fix PR un-xfails the tests it closes. It took two
-    # changes, not one: what looked like a single defect with two faces is two defects
-    # that happened to share a symptom.
+    # The kernel returns (control_points, knots), usable together only when
+    # `control_points.shape[0] == knots.size - new_degree - 1`. Each case below has one interior
+    # knot of multiplicity degree + 1 (a jump, whose two sides share no control point) beside a
+    # simple knot, at degrees 0 to 3, and holds that count and the order of the returned knots.
     #
-    # What it was: the elevation kernel returns (control_points, knots), usable
-    # together only when `control_points.shape[0] == knots.size - new_degree - 1`. Those
-    # come from counters `cind` and `kind` maintained independently through the
-    # Piegl-Tiller segment walk (the elevation kernel before #163), and they diverged by
-    # the number of interior knots at multiplicity degree + 1 (1, 2 and 3 such knots gave
-    # deficit 1, 2, 3, and raising the increment did not change it).
-    #
-    # The mechanism the original note recorded as *inferred* is now traced and confirmed,
-    # for degree >= 1: `lbz` is the index of the first elevated Bezier coefficient a
-    # segment contributes, and it started at 1 because the walk assumed the previous segment
-    # already wrote the shared junction coefficient. At multiplicity degree + 1 the two
-    # segments share nothing, so coefficient 0 was dropped -- one control point per jump,
-    # while the knot writer emitted the correct `mul + t` knots.
-    #
-    # Degree 0 had a *second*, independent cause that the deficit arithmetic hid: the
-    # sweep ran `while b < m`, and for degree >= 1 the closing block of `degree + 1` equal
-    # knots lets the inner run scan reach `m` by itself. At degree 0 that block is a
-    # single knot, the scan cannot advance, and the last segment was never processed nor
-    # the closing knots written -- so the knot vector kept its trailing zeros and the
-    # domain collapsed to a point. Both halves below pin both fixes.
+    # The public half after the loop elevates a degree-0 spline, whose domain is its whole knot
+    # vector, and holds that the domain does not collapse to a point and that the step function
+    # is unchanged on both sides of its jump.
     for degree, mult in ((1, 2), (2, 3), (3, 4), (0, 1)):
         knots = np.concatenate(
             [np.full(degree + 1, 0.0), np.full(mult, 0.5), [0.75], np.full(degree + 1, 1.0)]
