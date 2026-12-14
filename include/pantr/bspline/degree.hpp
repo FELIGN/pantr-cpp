@@ -780,11 +780,11 @@ inline void check_elevation_degree_limit(long long elevated, std::string_view wh
 /// new control point is within `gamma_K M` of the exact elevation, `M` the largest magnitude of
 /// that coordinate among the control points, `gamma_K = K u / (1 - K u)`, `u = 2^-53`,
 /// `K = 6 p t + 3 t^2 - t` for degree `p` and increment `t`; a `float` result adds
-/// `2^-24 (1 + gamma_K) M + 2^-150`. The bound holds with or without `fma` contraction, which only
-/// removes roundings. Its hypotheses: finite data; `(1 + gamma_K) M` finite;
-/// `M >= 2^(k - 1022)`, `k` the least integer with `2^k >= p + t`; and gradual underflow, an
-/// assumption on the floating-point environment that nothing checks: under flush-to-zero or
-/// denormals-are-zero the bound fails at small `M` without any error.
+/// `2^-24 (1 + gamma_K) M + 2^-150`, the second term for a subnormal result. The bound holds with
+/// or without `fma` contraction, which only removes roundings. Its hypotheses: finite data;
+/// `(1 + gamma_K) M` finite; `M >= 2^(k - 1022)`, `k` the least integer with `2^k >= p + t`; and
+/// gradual underflow, an assumption on the floating-point environment that nothing checks: under
+/// flush-to-zero or denormals-are-zero the bound fails at small `M` without any error.
 ///
 /// Special values: a NaN or infinite control point can make non-finite only the new control points
 /// whose closed support meets its own, and the others are computed without it; a coordinate that is
@@ -932,11 +932,13 @@ namespace detail {
 /// point is within `gamma_K M` of the exact elevation of the stored control points, `M` the largest
 /// magnitude of that coordinate among them, `gamma_K = K u / (1 - K u)`, `u = 2^-53`,
 /// `K = 6 p t + 3 t^2 - t` (about `(3 p + 1)` binary64 machine epsilons, `2^-52`, of `M` for
-/// `t = 1`); a `float` result adds `2^-24 (1 + gamma_K) M + 2^-150`. Elevating several directions
-/// composes those bounds, each step's exact map being nonnegative with unit row sums; a `float`
-/// result pays its rounding once per direction elevated. A rational B-spline stores homogeneous
-/// control points, which the bound is on. A periodic direction is elevated through its open form,
-/// whose conversions back and forth are not covered by this bound.
+/// `t = 1`); a `float` result adds `2^-24 (1 + gamma_K) M + 2^-150`, the second term for a
+/// subnormal result. The bound assumes gradual underflow, flush-to-zero and denormals-are-zero both
+/// clear, a hypothesis on the floating-point environment that nothing checks. Elevating several
+/// directions composes those bounds, each step's exact map being nonnegative with unit row sums; a
+/// `float` result pays its rounding once per direction elevated. A rational B-spline stores
+/// homogeneous control points, which the bound is on. A periodic direction is elevated through its
+/// open form, whose conversions back and forth are not covered by this bound.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline.

@@ -719,11 +719,12 @@ class Bspline:
         control points, with ``M`` the largest magnitude of that coordinate among them,
         ``gamma_K = K u / (1 - K u)``, ``u = 2**-53`` and ``K = 6 p t + 3 t**2 - t`` (about
         ``3 p + 1`` binary64 machine epsilons of ``M`` for ``t = 1``), on every knot vector
-        accepted. A ``float32`` result adds ``2**-24 (1 + gamma_K) M + 2**-150``. The stored control
-        points of a rational B-spline are homogeneous, and the bound is on those. Elevating several
-        directions composes the bounds, the exact elevation being an average with nonnegative
-        weights; a ``float32`` result pays its rounding once per direction elevated. A periodic
-        direction is elevated through its open form, whose conversions are outside this bound.
+        accepted. A ``float32`` result adds ``2**-24 (1 + gamma_K) M + 2**-150``, the second term
+        for a subnormal result. The stored control points of a rational B-spline are homogeneous,
+        and the bound is on those. Elevating several directions composes the bounds, the exact
+        elevation being an average with nonnegative weights; a ``float32`` result pays its rounding
+        once per direction elevated. A periodic direction is elevated through its open form, whose
+        conversions are outside this bound.
 
         The bound assumes finite data, ``(1 + gamma_K) M`` finite, ``M >= 2**(k - 1022)`` with
         ``k`` the least integer such that ``2**k >= p + t``, and gradual underflow. The last is an
