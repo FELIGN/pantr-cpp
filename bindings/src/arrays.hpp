@@ -259,6 +259,13 @@ double refinement_ops(const B& b, std::size_t d, double inserted) {
 /// insertion it skips (the others blend no fewer). So a new control point takes at least
 /// `(r - 1)^2 (r + 2) / 2` blends, none where `r <= 1`; the insertions of `v_r` and of `lo` are
 /// left out. `r` is the run index of `R`'s last knot less that of its first, walked once per step.
+///
+/// Saturated: the walk stops as soon as the running total reaches `gil_release_min_ops` and returns
+/// it, a partial sum of the count above and so still a lower bound on it; below the threshold it is
+/// the whole count. Every caller adds the value into an estimate `ReleaseIfLong` compares with
+/// that threshold, weighted by at least `rest + 2 >= 3`, so a total at the threshold settles the
+/// comparison, and the walk, which holds the GIL and grows with the knots and the square of the
+/// increment, does not outlast a call refused for another reason.
 inline double elevation_blends(const std::vector<std::size_t>& interior, std::size_t degree,
                                std::size_t increment) {
   double blends = 0.0;
@@ -289,6 +296,9 @@ inline double elevation_blends(const std::vector<std::size_t>& interior, std::si
       const auto r = static_cast<double>(run_last - run_first);
       if (r > 1.0) {
         blends += (r - 1.0) * (r - 1.0) * (r + 2.0) / 2.0;
+        if (blends >= gil_release_min_ops) {
+          return blends;
+        }
       }
     }
   }
