@@ -11,6 +11,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -260,14 +261,30 @@ double refinement_ops(const B& b, std::size_t d, double inserted) {
 /// `(r - 1)^2 (r + 2) / 2` blends, none where `r <= 1`; the insertions of `v_r` and of `lo` are
 /// left out. `r` is the run index of `R`'s last knot less that of its first, walked once per step.
 ///
+/// Nothing is counted, at any step, where `min(interior) + 2 > degree`, and the count returns zero
+/// without walking. An `R` of `q + 1` knots with `r >= 2` spans three runs of `e`, so it holds the
+/// whole run between the outer two, of at most `q - 1` knots; and a run of at most `q - 1` knots
+/// has, with one knot of each neighbour, at most `q + 1` of them, which some `R` takes (the end
+/// runs have `q + 2` knots and one neighbour at most, so neither is such a run). At the step
+/// `q = degree + k` an interior run of `e` has `interior[j] + 1 + k` knots, so it has at most
+/// `q - 1` where `interior[j] + 2 <= degree`, whatever `k`: the multiplicities and the degree both
+/// grow by one per step, and the input alone settles whether any step counts a blend.
+///
+/// Where some run qualifies the walk takes `O(runs * increment^2)`, the knots of the raised
+/// vector at each of the steps, and stops early only through the saturation below: a shape with
+/// few qualifying runs among many that do not counts blends too slowly to saturate, and walks in
+/// full.
+///
 /// Saturated: the walk stops as soon as the running total reaches `gil_release_min_ops` and returns
 /// it, a partial sum of the count above and so still a lower bound on it; below the threshold it is
 /// the whole count. Every caller adds the value into an estimate `ReleaseIfLong` compares with
 /// that threshold, weighted by at least `rest + 2 >= 3`, so a total at the threshold settles the
-/// comparison, and the walk, which holds the GIL and grows with the knots and the square of the
-/// increment, does not outlast a call refused for another reason.
+/// comparison.
 inline double elevation_blends(const std::vector<std::size_t>& interior, std::size_t degree,
                                std::size_t increment) {
+  if (interior.empty() || *std::min_element(interior.begin(), interior.end()) + 2 > degree) {
+    return 0.0;
+  }
   double blends = 0.0;
   std::vector<std::size_t> runs(interior.size() + 2);
   for (std::size_t q = degree; q < degree + increment; ++q) {

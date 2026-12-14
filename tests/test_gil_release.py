@@ -88,6 +88,7 @@ from pantr._testing import oslo_rows, reduction_cache_clear
 from pantr.bezier import Bezier, fit_bezier
 from pantr.bspline import (
     Bspline,
+    BsplineSpace,
     BsplineSpace1D,
     create_uniform_space,
     fit_bspline,
@@ -1948,6 +1949,45 @@ def test_short_call_keeps_the_gil(name: str) -> None:
     setup = SHORT_CALLS[name]
     fastest = min(_fastest_under_contention(setup()) for _ in range(3))
     assert fastest < 0.5 * _SWITCH_INTERVAL, f"{name}: fastest {fastest:.4f} s under contention"
+
+
+# How many times as long as the refusal of an elevation by one the refusal of the largest increment
+# may take: a heuristic margin, not derived. The refusal reads the knots once whatever the
+# increment, so the two differ by the noise of one call, where an estimate that walks the knots at
+# each step takes about the square of the increment times as long.
+_INCREMENT_FACTOR = 10
+
+
+def _refusal_time(b: Bspline, increment: int) -> float:
+    """The fastest of ``_SHORT_TRIES`` refusals of ``b.elevate_degree(increment)``, in seconds."""
+    fastest = math.inf
+    for _ in range(_SHORT_TRIES):
+        t0 = time.perf_counter()
+        with pytest.raises(ValueError, match="needs a clamped knot vector"):
+            b.elevate_degree(increment)
+        fastest = min(fastest, time.perf_counter() - t0)
+    return fastest
+
+
+def test_the_estimate_of_an_elevation_does_not_walk_the_knots_at_every_step() -> None:
+    """A refusal after the estimate takes as long at the largest increment as at one.
+
+    A quadratic of 200000 uniform intervals on unclamped knots is refused in one pass over its
+    knots, after the estimate, which runs first and holds the GIL. Its interior knots are simple,
+    so each multiplicity exceeds the degree less 2 and no blend is counted at any increment: the
+    estimate must not walk the knots to find that out. Oracle: the call's own duration at an
+    increment of 1, where the estimate walks one step. Bug caught: a walk of the knots at each of
+    the 59 steps, which holds the GIL for as long as the refusal takes.
+    """
+    p = 2
+    knots = np.arange(-p, 200_000 + p + 1, dtype=np.float64) / 200_000
+    space = BsplineSpace1D(knots, p)
+    b = Bspline(BsplineSpace([space]), _rng().random((space.num_basis, 1)))
+
+    largest = 61 - p
+    one, many = _refusal_time(b, 1), _refusal_time(b, largest)
+
+    assert many < _INCREMENT_FACTOR * one, f"{many:.4f} s at {largest}, {one:.4f} s at 1"
 
 
 # Batches of the pool-call test, each with its own spinner. Every counted batch must show the
