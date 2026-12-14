@@ -707,6 +707,12 @@ class TestBsplineRestrictBoundShape:
             self._spline(1).restrict(bounds)
         assert "direction" not in str(info.value)
 
+    @pytest.mark.parametrize("bounds", [(0, 10**400), (-(10**400), 0.5)], ids=["upper", "lower"])
+    def test_entry_beyond_float_raises_value_error(self, bounds: Any) -> None:
+        """An integer too large for a float, which no domain holds, raises ValueError."""
+        with pytest.raises(ValueError, match=self._FORM):
+            self._spline(1).restrict(bounds)
+
     @pytest.mark.parametrize("direction", [0, 1])
     @pytest.mark.parametrize(
         ("bad", "error"),
