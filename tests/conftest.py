@@ -1,4 +1,7 @@
-"""Pytest configuration: choose which ``pantr`` the suite tests, and refuse a stale build.
+"""Pytest configuration: choose which ``pantr`` the suite tests, refuse a stale build or a test.
+
+A test is refused when its parametrize values or mark arguments reach a compiled object built at
+import, which can outlive nanobind's leak check at exit (:mod:`tests._compiled_params`).
 
 By default the suite tests this tree: `src` is prepended to ``sys.path`` so the package resolves
 without installation, with the extension modules ``make ext`` installed into ``src/pantr``. With
@@ -20,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._compiled_params import tests_holding_compiled_values
 from tests._tree_env import TESTING_INSTALLED, TREE_SRC
 
 
@@ -67,6 +71,76 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             f"the compiled module {ext.__file__} is older than {listed}{more}; "
             "rebuild it with `make ext`"
         )
+
+
+_REFUSAL = pytest.StashKey[str]()
+"""On an xdist worker: the guard's message, until a selected test carries it."""
+
+_CARRIER = pytest.StashKey[str]()
+"""On an xdist worker: the node id of the selected test that reports the guard's message."""
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Refuse tests whose parametrize values or mark arguments reach a compiled (nanobind) object.
+
+    Such an object can outlive nanobind's leak check at exit, and the run then ends with a
+    ``nanobind: leaked`` report that would hide a real leak (see :mod:`tests._compiled_params`).
+    The hook runs first, so ``-k`` and ``-m`` have deselected nothing yet: the objects were built
+    at import whichever tests run. A selection by node id, or ``--lf``, collects only what it
+    names, and an offender outside it is then not seen.
+
+    An xdist worker cannot raise here without losing the message, so there the first selected
+    test reports it instead (:func:`pytest_collection_finish`); a worker with no test selected
+    reports nothing.
+
+    Args:
+        config (pytest.Config): The pytest configuration.
+        items (list[pytest.Item]): The collected items.
+
+    Raises:
+        pytest.UsageError: A test's parametrize values or marks reach a compiled object.
+    """
+    found = tests_holding_compiled_values(items)
+    if not found:
+        return
+    listed = "\n  ".join(found)
+    message = (
+        "parametrize values or mark arguments reach a compiled pantr object, which can outlive "
+        "nanobind's leak check at exit; parametrize over a factory or the constructor's arguments "
+        f"and build the object in the test:\n  {listed}"
+    )
+    if hasattr(config, "workerinput"):  # set by pytest-xdist on its workers
+        config.stash[_REFUSAL] = message
+        return
+    raise pytest.UsageError(message)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """On an xdist worker holding a refusal, choose the first selected test to report it.
+
+    Args:
+        session (pytest.Session): The session, its items already deselected.
+    """
+    if _REFUSAL in session.config.stash and session.items:
+        session.config.stash[_CARRIER] = session.items[0].nodeid
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Error the test an xdist worker chose to report the collection refusal.
+
+    It runs first, so a skip or an xfail mark on that test cannot hide the refusal.
+
+    Args:
+        item (pytest.Item): The test about to run.
+
+    Raises:
+        pytest.fail.Exception: ``item`` is the test chosen to report the refusal.
+    """
+    stash = item.config.stash
+    if stash.get(_CARRIER, None) == item.nodeid:
+        pytest.fail(stash[_REFUSAL], pytrace=False)
 
 
 @pytest.fixture(autouse=True)
