@@ -146,7 +146,9 @@ std::size_t interior_classes(const bspline::BsplineSpace1D<T>& s) {
 
 /// What `make_compat_ops` estimates: the work of a call, and whether the call then raises.
 struct CompatOps {
-  /// The operations the call does before it returns or raises, a lower bound.
+  /// The operations the call does before it returns, or raises the refusal flagged below, a lower
+  /// bound. A call refused earlier, for another reason, did less: an unclamped input that needs
+  /// elevation is refused after it is counted in full.
   double ops{};
   /// The call raises, after `ops`, at an elevation to a degree above
   /// `bspline::elevation_max_degree`.
@@ -182,9 +184,9 @@ struct CompatOps {
 /// that far; an input already at the largest degree along every selected axis is left as it is,
 /// whatever that degree. The inputs before the refused one are elevated first and nothing after it
 /// is done, so the estimate then counts the conversions and those inputs' elevations, no refinement
-/// or merge, and marks the call refused (`refused_elevation`). It counts no blends of the refused
-/// elevation, whose walk would itself hold the GIL for a time growing with the square of the
-/// increment.
+/// or merge, and marks the call refused (`refused_elevation`). The refused input is not counted at
+/// all: `elevate_degree` checks every direction before it does any work, so nothing of its
+/// elevation runs.
 ///
 /// Zero for fewer than two inputs, which the call returns unchanged, and for the arguments it
 /// refuses or returns unchanged before any work: dimensions that differ, an axis out of range, or
@@ -397,12 +399,13 @@ double coons_volume_ops(const std::array<AnyB, 6>& f) {
 /// otherwise: it leaves out the opening and the removal kernel's result.
 ///
 /// The call makes the inputs compatible along the other axes first, then elevates along the axis.
-/// Where either elevation is refused, for a degree above `bspline::elevation_max_degree` that an
-/// input below it would be raised to, nothing after it is done, so the estimate counts the
-/// compatibility's work alone: that of `make_compat_ops` along the other axes, which stops there
-/// itself where it refuses. Two inputs of one such degree along the axis are not refused and
-/// count in full. Zero for dimensions that differ or an axis out of range, which the call refuses
-/// before any work.
+/// A refusal of the compatibility, at an elevation to a degree above
+/// `bspline::elevation_max_degree`, stops the call there, and the estimate is that of
+/// `make_compat_ops` up to it. A refusal of the elevation along the axis, to such a degree, comes
+/// after the whole compatibility and before any elevation work, and the estimate is the
+/// compatibility's alone. Two inputs of one such degree along the axis are not refused and count
+/// in full. Zero for dimensions that differ or an axis out of range, which the call refuses before
+/// any work.
 double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
   const std::size_t dim = dim_of(b1);
   if (dim != dim_of(b2) || axis < 0 || axis >= static_cast<long long>(dim)) {
