@@ -33,13 +33,13 @@ that difference, at one point per knot interval, on one random net per vector. W
   difference at degrees 2 to 8 (1533 patterns) and 9 (84 patterns); it was not re-run.
 
 Nothing is claimed beyond what was run: not three or more distinct interior knots above degree 9,
-nor the vectors above degree 12 that are not listed. The difference is of the order of 1e-3 to
-3e-2 times the largest control point on these nets; an exact solve for the true elevation, outside
-this suite, put the oracle's result 4.2e-2 times that away at ``(10, 1, 3)``. The oracle is the
-same algorithm as the kernel that elevation replaced, and there it gives the same wrong curve, so
-it can never give that region a regression test: a kernel that agreed with it there would be
-wrong. The accuracy tests use the oracle only on knot families where it is the elevation, and on
-every disagreement they check that first, so a fault in it shows as a failure, never as a pass.
+nor the vectors above degree 12 that are not listed. The difference is far above round-off: a
+fraction of a percent of the largest control point or more, which :func:`curve_defect` reproduces on
+any of these vectors. The oracle is the same algorithm as the kernel that elevation replaced, and
+there it gives the same wrong curve, so it can never give that region a regression test: a kernel
+that agreed with it there would be wrong. The accuracy tests use the oracle only on knot families
+where it is the elevation, and on every disagreement they check that first, so a fault in it shows
+as a failure, never as a pass.
 """
 
 from __future__ import annotations

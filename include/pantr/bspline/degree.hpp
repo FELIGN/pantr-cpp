@@ -476,8 +476,9 @@ template <StorageFloat T>
 ///
 /// Hypotheses: finite data, a finite span of knots, and no overflow, which holds wherever
 /// `(1 + gamma_K) M` is finite (each step's weighted sum scales its values by `2^-k`, `k` the least
-/// integer with `2^k >= p + t` at the last step, to stay within `M`); `M >= 2^(k - 1022)`, where
-/// the absolute error of an underflowing product stays within the bound; and gradual underflow.
+/// integer with `2^k >= p + t` at the last step, to stay within `M`); `M >= 2^(k - 1022)`, the
+/// least `M` whose scaled values are normal (the tests hold the bound there; that products which
+/// still underflow stay within it is observed, not derived); and gradual underflow.
 /// The last is a hypothesis on the floating-point environment, which nothing here checks: with
 /// flush-to-zero or denormals-are-zero set, as a library built with fast-math can do at run time, a
 /// product that would be subnormal becomes zero and the bound fails at small `M` without any error.

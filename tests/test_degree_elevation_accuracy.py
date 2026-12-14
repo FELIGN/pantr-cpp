@@ -2,9 +2,11 @@
 
 Oracle: :func:`tests.oracles.degree_elevation_exact.elevate`, Piegl and Tiller's algorithm A5.9 run
 in exact rationals on the stored knots and control points, which gives the exact elevated control
-points ``R c``. pantr reaches them by another route (averages of blossom values formed by knot
-insertion), so the oracle is no mirror. That the oracle is the elevation at all is checked here
-too: its curve equals the original at points off the knots, both evaluated exactly.
+points ``R c`` wherever the algorithm is right. pantr reaches them by another route (averages of
+blossom values formed by knot insertion), so the oracle is no mirror. That the oracle is the
+elevation is checked here too (``curve_defect``: its curve equals the original, evaluated exactly
+in every nonempty interval), and on every disagreement with the kernel before the kernel is
+blamed; the oracle's docstring lists the vectors where it is not, which no test here uses.
 
 The bound, derived (``u = 2**-53``, the unit roundoff of the working precision, ``double`` for both
 storage types; ``gamma_k = k u / (1 - k u)``; Higham, *Accuracy and Stability of Numerical
@@ -27,27 +29,33 @@ both in ``[0, 1]`` and summing to 1 in exact arithmetic:
   ``p + 2`` roundings, so the new control point is within
   ``((1 + gamma_{5p}) (1 + gamma_{p+2}) - 1) M <= gamma_{6p+2} M`` of the exact one.
 
-The rounding model ``fl(x op y) = (x op y)(1 + delta)`` needs normal numbers, so the bound
-assumes no intermediate overflows or underflows. The weights ``r_v`` sum to ``p + 1``, so the
-weighted sum would reach ``(p + 1) M``; the kernel multiplies each ``F_v`` by ``2**-k``, with
-``2**k >= p + 1``, before weighting and divides the sum by ``(p + 1) 2**-k``. Both are exact for
+The rounding model ``fl(x op y) = (x op y)(1 + delta)`` holds for results in the normal range.
+The weights ``r_v`` sum to ``p + 1``, so the weighted sum would reach ``(p + 1) M``; the kernel
+multiplies each ``F_v`` by ``2**-k``, with ``2**k >= p + 1`` (``2**k >= p + t`` at the last step of
+an increment ``t``), before weighting and divides the sum by ``(p + 1) 2**-k``. Both are exact for
 normal values (a power of 2, and an integer times one), so the count of roundings above is
 unchanged, and the sum stays within ``M``: no ``M`` overflows it where ``(1 + gamma_K) M`` is
-representable. What moves is the underflow hypothesis, since the scaled values turn subnormal
-``2**k`` times sooner: ``M`` below about ``2**(k - 1022)``, ``k`` the least integer with
-``2**k >= p + t``, is outside the bound. The data of the main tests stay far from both ends, and
-one test takes control points of ``DBL_MAX / 4``.
+representable. At the other end the scaled values leave the normal range for ``M`` below
+``2**(k - 1022)``, where the bound is not claimed. Products can underflow above that too; with
+gradual underflow a product that does is still rounded to the nearest subnormal, and the tests
+hold the bound at ``M = 2**(k - 1022)`` itself, but that it holds there for every input is
+observed, not derived. Under flush-to-zero or denormals-are-zero such a product becomes zero
+instead, and the bound fails at small ``M``: gradual underflow is a hypothesis of the bound, which
+nothing checks. The relation ``elevate(2**s c) == 2**s elevate(c)``, exact while every
+intermediate is normal, is tested bit for bit at the top of the range and at a bottom derived from
+the knot gaps.
 
 So ``c(p) eps = gamma_{6p+2}`` with ``eps = 2 u``: ``c(p) = (3p + 1) / (1 - (6p + 2) u)``, linear in
 ``p`` up to a factor within ``1e-13`` of 1. An increment ``t`` is ``t`` passes, the exact operator
 of each nonnegative with unit row sums, so the errors add up to ``gamma_K``,
 ``K = sum_{k<t} (6 (p + k) + 2) = 6 p t + 3 t**2 - t``. ``float32`` storage rounds the result
-``c`` once more, to nearest with ``u32 = 2**-24``: ``|fl(c) - w| <= u32 |c| + |c - w|`` and
-``|c| <= |w| + gamma_K M``, so a coefficient of exact value ``w`` is within
-``gamma_K M (1 + u32) + u32 |w|``.
+``c`` once more, to nearest with ``u32 = 2**-24``: ``|fl(c) - c| <= u32 |c| + 2**-150`` (the
+second term for a subnormal result), ``|c - w| <= gamma_K M`` and ``|c| <= |w| + gamma_K M``, so a
+coefficient of exact value ``w`` is within ``gamma_K M (1 + u32) + u32 |w| + 2**-150``.
 
 ``M`` is per coordinate, so the nets of rank 3 here scale their columns apart. Scaling the knots
-by a power of 2 changes no weight, so the bound holds at every such scale, as it must.
+by a power of 2 changes no weight, so the bound holds at every such scale, as it must; shifting
+them changes the weights' rounding, and a shifted family holds the bound too.
 """
 
 from __future__ import annotations
