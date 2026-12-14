@@ -784,26 +784,31 @@ def _make_compat(
     return setup
 
 
-def _join_pair(first: _Spec, second: _Spec, *, rank: int = 3) -> _Setup:
-    """Join two B-splines along direction 0, each given as its degree and its intervals."""
+def _join_pair(first: _Spec, second: _Spec, *, axis: int = 0, rank: int = 3) -> _Setup:
+    """Join two B-splines along direction ``axis``, each given as its degree and its intervals."""
 
     def setup() -> Callable[[], object]:
         a = _spline(first[0], first[1], rank)
         b = _spline(second[0], second[1], rank)
-        return lambda: join(a, b, 0)
+        return lambda: join(a, b, axis)
+
+    return setup
+
+
+def _ruled_pair(first: _Spec, second: _Spec, *, rank: int = 3) -> _Setup:
+    """Ruled construction between two B-splines, each given as its degree and its intervals."""
+
+    def setup() -> Callable[[], object]:
+        a = _spline(first[0], first[1], rank)
+        b = _spline(second[0], second[1], rank)
+        return lambda: create_ruled(a, b)
 
     return setup
 
 
 def _ruled(intervals: int, more: int, *, rank: int = 3) -> _Setup:
     """The ruled volume between cubic surfaces of ``intervals`` and ``intervals + more``."""
-
-    def setup() -> Callable[[], object]:
-        a = _spline(3, [intervals, intervals], rank)
-        b = _spline(3, [intervals + more, intervals + more], rank)
-        return lambda: create_ruled(a, b)
-
-    return setup
+    return _ruled_pair((3, [intervals] * 2), (3, [intervals + more] * 2), rank=rank)
 
 
 def _revolution(intervals: int, *, stretch: int = 1) -> _Setup:
@@ -1073,6 +1078,20 @@ SETUPS: dict[str, _Sized] = {
     # 12), above the threshold, with the merge's searches beside it.
     "join refused after the other axes' compatibility": lambda s: _refused_after_work(
         _join_pair(([0, 3], [32, 30_000]), ([62, 3], [1, 30_005]), rank=3 * s), ELEVATION_LIMIT_MSG
+    ),
+    # A 3D join along direction 2 makes the pair compatible along directions 0 and 1 first
+    # (``join_ops``' first refusal): spline 0, of degrees 40 and 62 there, is raised to degree 60
+    # along direction 0, then spline 1, of degrees 60 and 5, to degree 62 along direction 1:
+    # refused. The elevation counts 378 s * (80 + 20 * 40) + (378 s + 2) * 752406 blends + 2 * 378
+    # s * 9960 averaged rows, for 63 * 2 * 3 s values per row.
+    "join refused after the compatibility of three directions": lambda s: _refused_after_work(
+        _join_pair(([40, 62, 1], [40, 1, 1]), ([60, 5, 1], [40, 1, 1]), axis=2, rank=3 * s),
+        ELEVATION_LIMIT_MSG,
+    ),
+    # ``create_ruled`` makes its pair compatible, which is refused as in ``make_compat refused
+    # after an elevation``, whose estimate ``ruled_ops`` returns without the stacked net.
+    "create_ruled refused after an elevation": lambda s: _refused_after_work(
+        _ruled_pair(([40, 62], [40, 1]), ([60, 5], [40, 1]), rank=3 * s), ELEVATION_LIMIT_MSG
     ),
 }
 
