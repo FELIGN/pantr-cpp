@@ -39,7 +39,8 @@
   were an `IndexError` or a `TypeError` from a failed conversion). A bound that is not a sequence,
   holds a `None`, whatever its length, or is a pair with an entry that is not a real number raises
   `TypeError`; a lone `None` or `[None]` on a 1D B-spline is such a bound, and the former was a
-  `ValueError`. The messages name the expected form and, in several dimensions, the direction. A
+  `ValueError`. An integer bound too large for a float raises `ValueError` (it was an
+  `OverflowError`). The messages name the expected form and, in several dimensions, the direction. A
   list, a tuple or an array of two reals is accepted as before; convert any other object that only
   supports indexing with `np.asarray` first.
 - **`BsplineSpace1D.insert_knots` and `subdivide` on a periodic space** (issue #159) now refuse

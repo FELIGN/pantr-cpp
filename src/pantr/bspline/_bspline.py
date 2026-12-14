@@ -1147,7 +1147,8 @@ class Bspline:
                 form ``[(lower, upper)]`` given to a 1D B-spline.
             ValueError: If the sequence length does not match ``dim`` (multi-dim).
             ValueError: If all directions are ``None`` or match the full domain.
-            ValueError: If any bound lies outside its direction's domain.
+            ValueError: If any bound lies outside its direction's domain, an integer too large
+                for a float included.
             ValueError: If ``lower >= upper`` in any direction.
             ValueError: If ``lower`` and ``upper``, taken as knots, are within ``tolerance``
                 of each other.
@@ -1894,7 +1895,8 @@ def _bound_pair(bound: Any, direction: int | None) -> tuple[float, float]:  # no
             of at least one dimension; if it holds a ``None``, whatever its length, since
             ``None`` is the "keep this direction" of the multi-dimensional form rather than a
             number too few or too many; or if one of its two entries is not a real number.
-        ValueError: If ``bound`` holds no ``None`` and has other than two entries.
+        ValueError: If ``bound`` holds no ``None`` and has other than two entries, or an entry is
+            an integer beyond the range of a float, which lies outside any domain.
     """
     where = "" if direction is None else f" for direction {direction}"
     expected = f"The bound{where} must be a (lower, upper) pair of real numbers"
@@ -1916,6 +1918,8 @@ def _bound_pair(bound: Any, direction: int | None) -> tuple[float, float]:  # no
         return _real(bound[0]), _real(bound[1])
     except TypeError as error:
         raise TypeError(f"{expected}: {error}.") from error
+    except OverflowError as error:
+        raise ValueError(f"{expected} within the range of a float: {error}.") from error
 
 
 _CONVERT_DEFAULT = -1
