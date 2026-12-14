@@ -127,6 +127,10 @@ std::size_t cp_size_of(const AnyB& b) {
   return std::visit([](const auto& v) { return v.cp_size(); }, b);
 }
 
+int degree_of(const AnyB& b, std::size_t d) {
+  return std::visit([d](const auto& v) { return v.space().spaces()[d].degree(); }, b);
+}
+
 /// The knots of the in-domain classes of a direction other than its two end classes.
 template <class T>
 double interior_knots(const bspline::BsplineSpace1D<T>& s) {
@@ -229,20 +233,16 @@ CompatOps make_compat_ops(std::span<const AnyB> bsplines,
         },
         b);
   }
-  const auto degree_along = [](const AnyB& b, std::size_t a) {
-    return std::visit([a](const auto& v) { return v.space().spaces()[a].degree(); }, b);
-  };
   std::vector<int> tops(dim, 0);
   for (std::size_t a = 0; a < dim; ++a) {
     for (const AnyB& b : bsplines) {
-      tops[a] = (std::max)(tops[a], degree_along(b, a));
+      tops[a] = (std::max)(tops[a], degree_of(b, a));
     }
   }
-  const auto first_refused = std::find_if(
-      bsplines.begin(), bsplines.end(), [dim, &selected, &tops, &degree_along](const AnyB& b) {
+  const auto first_refused =
+      std::find_if(bsplines.begin(), bsplines.end(), [dim, &selected, &tops](const AnyB& b) {
         for (std::size_t a = 0; a < dim; ++a) {
-          if (selected[a] && tops[a] > bspline::elevation_max_degree &&
-              degree_along(b, a) < tops[a]) {
+          if (selected[a] && tops[a] > bspline::elevation_max_degree && degree_of(b, a) < tops[a]) {
             return true;
           }
         }
@@ -250,7 +250,7 @@ CompatOps make_compat_ops(std::span<const AnyB> bsplines,
       });
   for (auto it = bsplines.begin(); it != first_refused; ++it) {
     for (std::size_t a = 0; a < dim; ++a) {
-      const int degree = degree_along(*it, a);
+      const int degree = degree_of(*it, a);
       if (selected[a] && degree < tops[a]) {
         ops += std::visit([a, increment = static_cast<double>(tops[a] - degree)](
                               const auto& v) { return elevation_ops(v, a, increment); },
@@ -423,25 +423,19 @@ double join_ops(const AnyB& b1, const AnyB& b2, long long axis) {
     return compat.ops;
   }
   const auto larger = static_cast<double>((std::max)(size_of(b1), size_of(b2)));
-  const auto degree_along = [axis](const AnyB& b) {
-    return std::visit(
-        [axis](const auto& v) {
-          return v.space().spaces()[static_cast<std::size_t>(axis)].degree();
-        },
-        b);
-  };
-  const int top = (std::max)(degree_along(b1), degree_along(b2));
-  if (top > bspline::elevation_max_degree && (std::min)(degree_along(b1), degree_along(b2)) < top) {
+  const auto along = static_cast<std::size_t>(axis);
+  const int top = (std::max)(degree_of(b1, along), degree_of(b2, along));
+  if (top > bspline::elevation_max_degree &&
+      (std::min)(degree_of(b1, along), degree_of(b2, along)) < top) {
     return compat.ops;
   }
   double elevation = 0.0;
   for (const AnyB* b : std::array<const AnyB*, 2>{&b1, &b2}) {
-    const int degree = degree_along(*b);
+    const int degree = degree_of(*b, along);
     if (degree < top) {
       elevation += std::visit(
-          [axis, top, degree](const auto& v) {
-            return elevation_ops(v, static_cast<std::size_t>(axis),
-                                 static_cast<double>(top - degree));
+          [along, top, degree](const auto& v) {
+            return elevation_ops(v, along, static_cast<double>(top - degree));
           },
           *b);
     }
