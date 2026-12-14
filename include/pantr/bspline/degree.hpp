@@ -786,9 +786,9 @@ inline void check_elevation_degree_limit(long long elevated, std::string_view wh
 ///
 /// Raises:
 ///     value_error: The degree or the net does not match the knots; `increment < 1`;
-///         `degree + increment` exceeds the degree limit of elevation (`bincoeff_max_n`); the knots
-///         are not non-decreasing (a NaN knot included); the knot vector is not clamped; or it
-///         repeats a knot more than `degree + 1` times.
+///         `degree + increment` exceeds `elevation_max_degree`; the knots are not non-decreasing
+///         (a NaN knot included); their span is not finite (an infinite knot included); the knot
+///         vector is not clamped; or it repeats a knot more than `degree + 1` times.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> elevate_degree_1d(int degree, mdview<const T, 2> ctrl,
                                                 std::span<const T> knots, int increment) {
@@ -804,6 +804,14 @@ template <StorageFloat T>
     if (!(knots[i] >= knots[i - 1])) {
       throw value_error("knots must be non-decreasing");
     }
+  }
+  // Every knot difference the kernel forms is at most the span, so a finite span keeps its weights
+  // finite; an infinite knot, or finite knots too far apart, would make a weight `inf / inf`. A
+  // space's knots pass: it refuses an infinite knot and one whose span is not finite.
+  const double span = static_cast<double>(knots.back()) - static_cast<double>(knots.front());
+  if (!std::isfinite(span)) {
+    throw value_error("knots must span a finite length, got knots from " +
+                      py_repr_of<T>(knots.front()) + " to " + py_repr_of<T>(knots.back()));
   }
   check_clamped_knots<T>(knots, degree, "Degree elevation");
   return detail::degree_elevate_kernel<T>(degree, ctrl, knots, increment);
