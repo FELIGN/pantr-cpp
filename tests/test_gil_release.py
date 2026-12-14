@@ -822,7 +822,8 @@ def _join_elevated(intervals: int, *, rank: int) -> _Setup:
 
     def setup() -> Callable[[], object]:
         left, right = _spline(19, [intervals], rank).split(0, 0.5)
-        return lambda: join(left, right.elevate_degree(1), 0)
+        higher = right.elevate_degree(1)
+        return lambda: join(left, higher, 0)
 
     return setup
 

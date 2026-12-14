@@ -190,11 +190,13 @@ about ``6e-5``, spacing about ``8e-6``). One of each pair is a power of 2, which
 exact, and one is not.
 """
 
-RANGE_DEGREES: Final = (7, 10, 15, 31, 60)
+RANGE_DEGREES: Final = (7, 8, 10, 15, 16, 31, 32, 60)
 """The degrees of the range tests.
 
-``p + 1`` is a power of 2 at 7, 15 and 31 and lies between two at 10; 60 is the largest degree
-whose elevation, 61, the library accepts.
+``p + 1`` is a power of 2 at 7, 15 and 31, one past a power of 2 at 8, 16 and 32, and lies between
+two at 10; 60 is the largest degree whose elevation, 61, the library accepts. One past a power of
+2 is where the prescale ``2**-k`` needs its last bit: one bit short there, the weighted sum
+reaches ``(p + 1) 2**-(k - 1) M > M`` and overflows at the top of the range.
 """
 
 TOP_BACKOFF: Final = 2.0**-20
