@@ -603,7 +603,14 @@ def _first_query(cells: int | list[int]) -> _Setup:
 # of the other extents and the coordinates.
 
 
-def _spline(degree: int, intervals: list[int], rank: int, *, periodic: bool = False) -> Bspline:
+type _Spec = tuple[int | list[int], list[int]]
+"""A B-spline of uniform knots: its degree, one for all directions or one for each, and its
+intervals per direction."""
+
+
+def _spline(
+    degree: int | list[int], intervals: list[int], rank: int, *, periodic: bool = False
+) -> Bspline:
     """A B-spline of uniform knots and random control points."""
     space = create_uniform_space(degree, intervals, periodic=periodic)
     return Bspline(space, _rng().random((*space.num_basis, rank)))
@@ -686,6 +693,34 @@ def _refused(setup: _Setup, match: str) -> _Setup:
     return refusing_setup
 
 
+def _refused_after_work(setup: _Setup, match: str) -> _Setup:
+    """Time the call ``setup`` prepares, which does real work and then refuses its arguments.
+
+    The refusal is checked with no Python call after the compiled one returns. ``pytest.raises``
+    makes several, and a held call hands the GIL to the ticker at the first, which has waited for it
+    throughout: the ticker gets one tick in, and while the calling thread waits for the GIL back,
+    probably descheduled, it can get in enough more to pass the held call on a loaded host (seen
+    with the mutant of the break-it runs, not explained). ``match`` is a plain substring of the
+    message, not a pattern.
+    """
+
+    def refusing_setup() -> Callable[[], object]:
+        call = setup()
+
+        def refused() -> object:
+            try:
+                call()
+            except ValueError as error:
+                if match not in error.args[0]:
+                    raise
+                return None
+            raise AssertionError(f"not refused, as it must be (message with {match!r})")
+
+        return refused
+
+    return refusing_setup
+
+
 def _linear_space(intervals: int) -> BsplineSpace1D:
     """A clamped degree-1 space of uniform knots."""
     return BsplineSpace1D(np.concatenate(([0.0], np.linspace(0.0, 1.0, intervals + 1), [1.0])), 1)
@@ -736,11 +771,7 @@ def _subdivision_knots(intervals: int, count: int = 2) -> _Setup:
 
 
 def _make_compat(
-    first: tuple[int, list[int]],
-    second: tuple[int, list[int]],
-    axes: list[int] | None = None,
-    *,
-    rank: int = 3,
+    first: _Spec, second: _Spec, axes: list[int] | None = None, *, rank: int = 3
 ) -> _Setup:
     """Make two B-splines compatible, each given as its degree and its intervals per direction."""
 
@@ -748,6 +779,17 @@ def _make_compat(
         a = _spline(first[0], first[1], rank)
         b = _spline(second[0], second[1], rank)
         return lambda: make_compat(a, b, axes=axes)
+
+    return setup
+
+
+def _join_pair(first: _Spec, second: _Spec, *, rank: int = 3) -> _Setup:
+    """Join two B-splines along direction 0, each given as its degree and its intervals."""
+
+    def setup() -> Callable[[], object]:
+        a = _spline(first[0], first[1], rank)
+        b = _spline(second[0], second[1], rank)
+        return lambda: join(a, b, 0)
 
     return setup
 
@@ -1000,6 +1042,25 @@ SETUPS: dict[str, _Sized] = {
     "make_compat degree 62": lambda s: _make_compat((62, [30_000]), (62, [2]), rank=3 * s),
     # Four times the larger half's net, 50062 * 40 values, as join does at degree 3.
     "join degree 62": lambda s: _join([100_000], rank=40 * s, degree=62),
+    # Calls refused after real work: ``make_compat_ops`` and ``join_ops`` (``bindings/src/cad.cpp``)
+    # count what ran before the refusal. Bug caught: an estimate of 0 for any call that ends in
+    # the refusal, which holds the GIL over that work. Where the refused input comes first nothing
+    # runs before it, and the call is short (SHORT_CALLS).
+    # Spline 0, of degrees 40 and 62 on 40 by 1 intervals, is raised to degree 60 along direction 0;
+    # then spline 1, of degrees 60 and 5, to degree 62 along direction 1: refused. The elevation
+    # counts 189 s * (80 + 20 * 40) + (189 s + 2) * 752406 blends (``elevation_blends``,
+    # ``bindings/src/arrays.hpp``), for 63 * 3 s values per row.
+    "make_compat refused after an elevation": lambda s: _refused_after_work(
+        _make_compat(([40, 62], [40, 1]), ([60, 5], [40, 1]), rank=3 * s), ELEVATION_LIMIT_MSG
+    ),
+    # ``join`` makes the pair compatible along direction 1 first, then raises the degree-0 spline
+    # along direction 0 to degree 62: refused. Neither of 30000 and 30005 uniform intervals holds
+    # the other's knots, so each is refined with the other's, and the estimate counts the five
+    # the first lacks, ``refinement_ops`` for 32 * 3 s values per row: 96 s * ((30003 + 5) * 4 -
+    # 12), above the threshold, with the merge's searches beside it.
+    "join refused after the other axes' compatibility": lambda s: _refused_after_work(
+        _join_pair(([0, 3], [32, 30_000]), ([62, 3], [1, 30_005]), rank=3 * s), ELEVATION_LIMIT_MSG
+    ),
 }
 
 
@@ -1020,6 +1081,43 @@ def test_long_call_lets_other_threads_run(name: str) -> None:
     later tries fall short of the floor tells nothing, and the case grows on.
     """
     _check_case(name, SETUPS[name])
+
+
+def _refusing(message: str) -> Callable[[], object]:
+    """A call that refuses with ``message``."""
+
+    def call() -> object:
+        raise ValueError(message)
+
+    return call
+
+
+def test_a_call_refused_after_work_passes_with_its_message() -> None:
+    """The wrapper of a call refused after work returns once the call refuses with the message."""
+    refused = _refused_after_work(lambda: _refusing("the limit is 61"), "limit is 61")()
+
+    assert refused() is None
+
+
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        pytest.param(lambda: None, AssertionError, id="not refused"),
+        pytest.param(_refusing("another refusal"), ValueError, id="refused with another message"),
+    ],
+)
+def test_a_call_refused_after_work_fails_without_its_refusal(
+    call: Callable[[], object], error: type[Exception]
+) -> None:
+    """The wrapper fails a call that does not refuse, and one that refuses with another message.
+
+    Bug caught: a case that stops refusing, or refuses for another reason, and goes on measuring
+    the GIL of a call that is no longer the one it names.
+    """
+    refused = _refused_after_work(lambda: call, "limit is 61")()
+
+    with pytest.raises(error):
+        refused()
 
 
 def _instant(scale: int) -> _Setup:
