@@ -126,7 +126,7 @@ TINY_EDGE_FACTOR: Final = 16
 """The short interval of ``tiny_edge``, in merge tolerances.
 
 A space keeps two knots apart from 1.5 merge tolerances and merges them at 1 or less (measured at
-degree 9, in both storage types); 16 sits near that edge and leaves room for the knots' own
+degree 9, in both storage types); 16 is a margin above that edge, and leaves room for the knots' own
 rounding. The weights of an insertion are small there, which the ``tiny`` family's interval (far
 above the tolerance) does not reach.
 """
@@ -152,10 +152,10 @@ MIXED_FAMILIES: Final = ("mixed_low", "mixed_descending", "mixed_wide")
 
 ``(m1, m2)`` is ``(2, 3)``, ``(3, 2)`` and ``(p // 2, p // 2 + 1)`` (at least ``(2, 3)``). They hold
 the kernel's bookkeeping where two runs of equal knots meet in one new control point's knots, which
-none of the nine does. The exact oracle must be the elevation on each. It is not where a knot is
-followed by one of at least two more copies, from degree 10, which
-``tests/oracles/degree_elevation_exact.py`` lists as measured: no pair here has ``m2 >= m1 + 2``,
-and ``test_the_exact_oracle_is_the_elevation`` holds the oracle exact on each of them.
+none of the nine does. The exact oracle must be the elevation on each. It is not on some vectors
+where a knot is followed by one of at least two more copies, from degree 10 (measured;
+``tests/oracles/degree_elevation_exact.py`` lists them): no pair here has ``m2 >= m1 + 2``, and
+``test_the_exact_oracle_is_the_elevation`` holds the oracle exact on each of them.
 """
 
 MIXED_DEGREES: Final = (2, 3, 4, 5, 6, 8, 11, 14, 17, 20, 25, 30)
