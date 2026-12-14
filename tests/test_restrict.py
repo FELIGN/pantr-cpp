@@ -1,5 +1,7 @@
 """Tests for Bspline.restrict() and Bezier.restrict()."""
 
+import array
+from collections import deque
 from typing import Any
 
 import numpy as np
@@ -682,20 +684,28 @@ class TestBsplineRestrictBoundShape:
             pytest.param(np.array(0.5), id="0d-array"),
             pytest.param(None, id="none"),
             pytest.param([None], id="list-of-none"),
-            pytest.param("01", id="string"),
+            pytest.param("0.5", id="string"),
+            pytest.param(b"01", id="bytes"),
+            pytest.param(bytearray(b"01"), id="bytearray"),
             pytest.param({0: 0.1, 1: 0.5}, id="dict"),
             pytest.param((0.1, None), id="none-entry"),
+            pytest.param((0.1, 0.5, None), id="none-among-three-entries"),
             pytest.param((0.1, "0.5"), id="string-entry"),
             pytest.param((0.1, 0.5 + 0.1j), id="complex-entry"),
-            pytest.param((0.1, np.complex128(0.5 + 0.1j)), id="numpy-complex-entry"),
+            pytest.param((0.1, np.complex128(0.5 + 0.1j)), id="numpy-complex-upper"),
+            pytest.param((np.complex128(0.1 + 1j), 0.5), id="numpy-complex-lower"),
             pytest.param([(0.1, 0.5), (0.2, 0.6)], id="two-pairs"),
             pytest.param(np.array([[0.1], [0.5]]), id="column-array"),
         ],
     )
     def test_1d_not_a_pair_of_reals_raises_type_error(self, bounds: Any) -> None:
-        """On a 1D spline, a non-sequence or a non-real entry raises TypeError."""
-        with pytest.raises(TypeError, match=self._FORM):
+        """On a 1D spline, a non-sequence or a non-real entry raises TypeError.
+
+        The message names no direction, a 1D spline having only one.
+        """
+        with pytest.raises(TypeError, match=self._FORM) as info:
             self._spline(1).restrict(bounds)
+        assert "direction" not in str(info.value)
 
     @pytest.mark.parametrize("direction", [0, 1])
     @pytest.mark.parametrize(
@@ -707,7 +717,7 @@ class TestBsplineRestrictBoundShape:
             pytest.param((0.1, "0.5"), TypeError, id="string-entry"),
         ],
     )
-    @pytest.mark.parametrize("other", [None, (0.2, 0.6)])
+    @pytest.mark.parametrize("other", [None, (0.2, 0.6)], ids=["other-none", "other-pair"])
     def test_nd_names_the_direction(
         self,
         direction: int,
@@ -721,6 +731,12 @@ class TestBsplineRestrictBoundShape:
         with pytest.raises(error, match=rf"direction {direction}\b.*{self._FORM}"):
             self._spline(2).restrict(bounds)
 
+    @pytest.mark.parametrize("bounds", [0.5, None])
+    def test_nd_bounds_not_a_sequence_raises_type_error(self, bounds: Any) -> None:
+        """On an nD spline, ``bounds`` that cannot be iterated raises TypeError."""
+        with pytest.raises(TypeError, match=self._FORM):
+            self._spline(2).restrict(bounds)
+
     def test_1d_form_on_2d_raises_type_error(self) -> None:
         """The 1D form on a 2D spline, whose length happens to equal ``dim``, raises TypeError."""
         with pytest.raises(TypeError, match=rf"direction 0\b.*{self._FORM}"):
@@ -732,11 +748,13 @@ class TestBsplineRestrictBoundShape:
             pytest.param((0.1, 0.5), id="tuple"),
             pytest.param([0.1, 0.5], id="list"),
             pytest.param(np.array([0.1, 0.5]), id="array"),
+            pytest.param(deque([0.1, 0.5]), id="deque"),
+            pytest.param(array.array("d", [0.1, 0.5]), id="stdlib-array"),
             pytest.param((np.float64(0.1), np.array(0.5)), id="numpy-scalars"),
         ],
     )
     def test_well_formed_pairs_are_kept(self, bounds: Any) -> None:
-        """A tuple, a list or an array of two reals gives the same knots, in 1D and nD.
+        """A tuple, a list, an array or another sequence of two reals gives the same knots.
 
         The expected vector is the clamped one the docstring describes: the bounds, each of
         multiplicity ``degree + 1``, around the parent's knots between them. Knots are copied,
