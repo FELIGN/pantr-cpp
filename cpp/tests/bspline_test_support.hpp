@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -73,6 +74,22 @@ inline std::vector<double> clamped(int degree, const std::vector<double>& interi
   return k;
 }
 
+/// An interior breakpoint of a clamped knot vector: its value and how many times it repeats.
+struct KnotRun {
+  double value;
+  int multiplicity;
+};
+
+/// A knot vector with `degree + 1` copies of 0 and of 1 and, between them, each run of `runs`
+/// (ascending in value) written out as many times as it repeats.
+inline std::vector<double> clamped_runs(int degree, const std::vector<KnotRun>& runs) {
+  std::vector<double> interior;
+  for (const KnotRun& run : runs) {
+    interior.insert(interior.end(), static_cast<std::size_t>(run.multiplicity), run.value);
+  }
+  return clamped(degree, interior);
+}
+
 /// A uniform periodic knot vector of `n` intervals on [0, 1] with the ghost knots, at maximum
 /// regularity (dyadic when `n` is a power of two).
 inline std::vector<double> periodic_knots(int n, int degree) {
@@ -112,6 +129,42 @@ bs::Bspline<T> make_spline(const std::vector<Dir>& dirs, std::size_t rank, bool 
   }
   const std::vector<T> cp = cast_all<T>(flat);
   return bs::Bspline<T>(std::move(space), sp(cp), rational);
+}
+
+/// The spline of `b`'s space whose stored control points are `factor` times those of `b` plus
+/// `offset`, each rounded to the storage type (a rational spline's weights included).
+template <class T>
+bs::Bspline<T> affine(const bs::Bspline<T>& b, double factor, double offset) {
+  std::vector<T> cp;
+  cp.reserve(b.control_points().size());
+  for (const T v : b.control_points()) {
+    cp.push_back(static_cast<T>(factor * static_cast<double>(v) + offset));
+  }
+  return bs::Bspline<T>(b.space(), sp(cp), b.rational());
+}
+
+/// `b` with its net times `factor`.
+///
+/// The nets of `make_spline` are multiples of 1/64, which a dyadic knot vector keeps exact through
+/// many a knot insertion; a factor such as 1/3 takes the net off that grid, so that the weights of
+/// an insertion round.
+template <class T>
+bs::Bspline<T> scaled(const bs::Bspline<T>& b, double factor) {
+  return affine<T>(b, factor, 0.0);
+}
+
+/// `b` with a net of the values of `make_spline` (in [-1, 1]) moved into `[1, 1 + 1/64]`, on the
+/// grid of 2^-13, which every storage type holds exactly; the weights of a rational spline, in
+/// [1, 2], land just above, in `[1 + 1/64, 1 + 3/128]`.
+///
+/// For a storage type of `p` digits the bound of an elevation is about `M 2^-p`, which is half an
+/// ulp of a value just above a power of two: a net sitting at the bottom of its binade makes the
+/// bound as tight as it gets, so that a result rounded one step further than the kernel rounds it
+/// (a blend held in `float`) lies outside it, where on a net of mixed signs and magnitudes the
+/// same error hides below the bound of the largest control point.
+template <class T>
+bs::Bspline<T> near_one(const bs::Bspline<T>& b) {
+  return affine<T>(b, 0x1p-7, 1.0 + 0x1p-7);
 }
 
 /// Insert the given knot values in one direction.
@@ -158,6 +211,87 @@ template <class T>
 double tier_tolerance(const bs::Bspline<T>& b) {
   return static_cast<double>(pantr::tolerance::get_conservative<T>()) *
          (std::max)(1.0, oracle::max_abs_control_point<T>(b));
+}
+
+/// One elevated direction: the degree it starts from and the increment it is raised by.
+struct ElevationStep {
+  int degree;
+  long long increment;
+};
+
+/// The derived bound on how far each stored control point of an elevated spline lies from the
+/// exact elevation of the stored control points of the original, and with it, since the elevated
+/// basis is a partition of unity, on the exact difference of the two curves (`exact_difference`).
+///
+/// Derived (`tests/test_degree_elevation_accuracy.py` carries the argument in full; Higham,
+/// Accuracy and Stability of Numerical Algorithms, 2nd ed., Lemmas 3.1 and 3.3), with
+/// `u = 2^-53`, `gamma_k = k u / (1 - k u)`, the kernel working in `double` for every storage
+/// type. A direction of degree `p` raised by `t` is `t` passes, the one from degree `q` costing
+/// `6 q + 2` roundings per coordinate and each pass's exact map being nonnegative with unit row
+/// sums, so earlier errors pass through unamplified and the counts add up to
+/// `K = 6 p t + 3 t^2 - t`: every coordinate of every new control point is within `gamma_K M` of
+/// the exact elevation, `M` the largest magnitude among the control points handed in.
+///
+/// A narrower storage type (`float`, `u_s = 2^-24`) rounds that result once more, to the stored
+/// value `w` plus the error: within `gamma_K M (1 + u_s) + u_s |w| + h` of `w`, `|w| <= M` and
+/// `h = denorm_min / 2` the absolute rounding error of a subnormal result. Directions compose:
+/// with `a = gamma_K` (or `gamma_K (1 + u_s) + u_s`), the error after a direction is
+/// `E' = E + a (M + E)` (`+ h`), since the control points it starts from are within `M + E` in
+/// magnitude. The operations that make up the bound are evaluated in `double`, whose own rounding
+/// is far below the slack of the inequalities that lead to it.
+///
+/// Args:
+///     steps (std::span<const ElevationStep>): The directions elevated, in the order they are
+///         elevated (the bound does not depend on it); a direction with no increment may be left
+///         out or given with 0.
+///     magnitude (double): `M`, the largest magnitude of a stored control point (of the homogeneous
+///         ones for a rational spline), of every direction's net: a global maximum is valid.
+///
+/// Returns:
+///     double: The bound on the error of every stored coordinate, in the units of the coordinate.
+template <class T>
+double elevation_error_bound(std::span<const ElevationStep> steps, double magnitude) {
+  constexpr double u = 0.5 * std::numeric_limits<double>::epsilon();
+  constexpr bool rounds_again =
+      std::numeric_limits<T>::digits < std::numeric_limits<double>::digits;
+  const double u_storage = 0.5 * static_cast<double>(std::numeric_limits<T>::epsilon());
+  const double subnormal_error = 0.5 * static_cast<double>(std::numeric_limits<T>::denorm_min());
+  double error = 0.0;
+  for (const ElevationStep& s : steps) {
+    if (s.increment == 0) {
+      continue;
+    }
+    const auto p = static_cast<double>(s.degree);
+    const auto t = static_cast<double>(s.increment);
+    const double k = 6.0 * p * t + 3.0 * t * t - t;
+    const double gamma = k * u / (1.0 - k * u);
+    if constexpr (rounds_again) {
+      error += (gamma * (1.0 + u_storage) + u_storage) * (magnitude + error) + subnormal_error;
+    } else {
+      error += gamma * (magnitude + error);
+    }
+  }
+  return error;
+}
+
+/// The bound of `elevation_error_bound` for one direction.
+template <class T>
+double elevation_error_bound(int degree, long long increment, double magnitude) {
+  const std::vector<ElevationStep> one = {{.degree = degree, .increment = increment}};
+  return elevation_error_bound<T>(std::span<const ElevationStep>(one), magnitude);
+}
+
+/// The bound of `elevation_error_bound` for elevating `b` by `increments` (one per direction, as
+/// `elevate_degree` takes them), with `M` the largest magnitude of its stored control points.
+template <class T>
+double elevation_error_bound(const bs::Bspline<T>& b, std::span<const long long> increments) {
+  const auto spaces = b.space().spaces();
+  std::vector<ElevationStep> steps;
+  for (std::size_t d = 0; d < spaces.size(); ++d) {
+    steps.push_back({.degree = spaces[d].degree(), .increment = increments[d]});
+  }
+  return elevation_error_bound<T>(std::span<const ElevationStep>(steps),
+                                  oracle::max_abs_control_point<T>(b));
 }
 
 /// Eight sample points of one direction, `lo + (hi - lo) n / 800` for the `n` below.
