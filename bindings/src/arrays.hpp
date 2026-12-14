@@ -351,13 +351,46 @@ std::vector<std::size_t> interior_runs(const B& b, std::size_t d) {
   return runs;
 }
 
+/// The new control points `bspline::detail::elevate_once` forms by averaging blossom values rather
+/// than copying one, summed over the `increment` steps, from the multiplicities `interior` as
+/// `elevation_blends` takes them. Step `k`, at degree `q = degree + k`, makes `L - q - 2` new
+/// control points from the raised vector `e` of `L = 2 (q + 2) + sum_j (interior[j] + 1 + k)`
+/// knots, one for each `R` (as in `elevation_blends`). One whose `R` holds a single value is
+/// copied. Those `R` lie inside one run of `e`: `n - q` of them in a run of `n >= q + 1` knots, so
+/// `max(0, interior[j] + 1 - degree)` in an interior run, and one in each end run, of `q + 2`
+/// knots, since the first and last knot of `e` belong to no `R`. The others, `q + sum_j interior[j]
+/// + J (1 + k) - sum_j max(0, interior[j] + 1 - degree)` of them, `J` the number of interior runs,
+/// are averaged, and their sum over the steps is returned.
+inline double elevation_averaged_rows(const std::vector<std::size_t>& interior, std::size_t degree,
+                                      std::size_t increment) {
+  double knots = 0.0;
+  double copied = 0.0;
+  for (const std::size_t multiplicity : interior) {
+    knots += static_cast<double>(multiplicity);
+    if (multiplicity + 1 > degree) {
+      copied += static_cast<double>(multiplicity + 1 - degree);
+    }
+  }
+  const auto runs = static_cast<double>(interior.size());
+  const auto steps = static_cast<double>(increment);
+  return steps * (static_cast<double>(degree) + knots + runs - copied) +
+         (runs + 1.0) * steps * (steps - 1.0) / 2.0;
+}
+
 /// Work of elevating direction `d` of `b` by `increment`, for the GIL decision only, a lower bound
-/// for the `rest = b.size() / shape[d]` values the other extents and the coordinates hold: the
-/// elevated direction stores `shape[d] + increment * S` rows of `rest` values, `S` the distinct
-/// knot values less one (`bspline::detail::degree_elevate_kernel` adds `increment` copies of each),
-/// at least the space's `num_intervals`, since the kernel tells knot values apart by bits and the
-/// space groups them into classes; and each of the kernel's blends (`elevation_blends`) is two
-/// divisions and a multiply-add per value, `rest + 2` operations.
+/// on the kernel's for the `rest = b.size() / shape[d]` values the other extents and the
+/// coordinates hold:
+///
+///  - the elevated direction stores `shape[d] + increment * S` rows of `rest` values, `S` the
+///    distinct knot values less one (`bspline::detail::degree_elevate_kernel` adds `increment`
+///    copies of each), at least the space's `num_intervals`, since the kernel tells knot values
+///    apart by bits and the space groups them into classes;
+///  - each blend (`elevation_blends`) is two divisions and a multiply-add per value, `rest + 2`
+///    operations;
+///  - each new control point that is averaged (`elevation_averaged_rows`) is a weighted sum, per
+///    value, of the `upper.size() + 1` blossom values of `elevate_once`, at least two, since
+///    `upper` holds a value above the smallest of `R` where `R` is not a single value: two
+///    operations, one per term, with the weights' products and the division left out.
 template <class B>
 double elevation_ops(const B& b, std::size_t d, double increment) {
   const std::size_t n = b.shape()[d];
@@ -365,10 +398,13 @@ double elevation_ops(const B& b, std::size_t d, double increment) {
   const auto whole = b.space();
   const auto& space = whole.spaces()[d];
   const auto intervals = static_cast<double>(space.num_intervals());
-  const double blends =
-      elevation_blends(interior_runs(b, d), static_cast<std::size_t>(space.degree()),
-                       static_cast<std::size_t>(increment));
-  return rest * (static_cast<double>(n) + increment * intervals) + (rest + 2.0) * blends;
+  const std::vector<std::size_t> interior = interior_runs(b, d);
+  const auto degree = static_cast<std::size_t>(space.degree());
+  const auto steps = static_cast<std::size_t>(increment);
+  const double blends = elevation_blends(interior, degree, steps);
+  const double averaged = elevation_averaged_rows(interior, degree, steps);
+  return rest * (static_cast<double>(n) + increment * intervals) + (rest + 2.0) * blends +
+         2.0 * rest * averaged;
 }
 
 }  // namespace pantr::bindings

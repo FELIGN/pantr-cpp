@@ -969,17 +969,26 @@ SETUPS: dict[str, _Sized] = {
     ),
     # The 4.5e6 + 3 knots, each read for the classes.
     "compute_uniform_subdivision_knots": lambda s: _subdivision_knots(4_500_000 * s),
-    # rest * (n + increment * intervals) + (rest + 2) * blends = 3000 * (1000 + 997) + 3002 * 1992,
-    # the blends ``elevation_blends`` (``bindings/src/arrays.hpp``) counts for a cubic on 997
-    # uniform intervals.
+    # rest * (n + increment * intervals) + (rest + 2) * blends + 2 * rest * averaged = 3000 * (1000
+    # + 997) + 3002 * 1992 + 2 * 3000 * 1995, the blends ``elevation_blends`` and the averaged rows
+    # ``elevation_averaged_rows`` (``bindings/src/arrays.hpp``) count for a cubic on 997 uniform
+    # intervals.
     "elevate_degree": lambda s: _on_spline(
         3, [997, 997], 3 * s, lambda b: b.elevate_degree([1, 0])
     ),
-    # At high degree the blends dominate: 3 s * (220 + 200) + (3 s + 2) * 189468 for a degree-20
-    # curve on 200 uniform intervals. Counting the stored rows alone, 3 s * 420, would keep the GIL
-    # over every scale this case grows to.
+    # At high degree the blends dominate: 3 s * (220 + 200) + (3 s + 2) * 189468 + 2 * 3 s * 418
+    # for a degree-20 curve on 200 uniform intervals. Counting the stored rows alone, 3 s * 420,
+    # would keep the GIL over every scale this case grows to.
     "elevate_degree degree 20": lambda s: _on_spline(
         20, [200], 3 * s, lambda b: b.elevate_degree(1)
+    ),
+    # No blends (``elevation_blends`` counts none while every interior multiplicity exceeds the
+    # degree less 2, as on simple knots at degree 2), so the estimate is the stored rows and the
+    # averaging of the new control points, ``elevation_ops``: 3 s * (4003 + 20 * 4000) + 2 * 3 s *
+    # 920000 for a quadratic on 4000 uniform intervals raised by 20. Counting the rows alone
+    # would keep the GIL over every scale this case grows to.
+    "elevate_degree degree 2": lambda s: _on_spline(
+        2, [4000], 3 * s, lambda b: b.elevate_degree(20)
     ),
     # As elevate_degree degree 20, for the degree-20 hodograph of a degree-21 curve on 200 uniform
     # intervals re-elevated to degree 21: (3 s + 2) * 189468 blends.
@@ -1013,9 +1022,10 @@ SETUPS: dict[str, _Sized] = {
     # comparisons over M >= 499999 entries): 2 * 499999 * 18.
     "make_compat knots": lambda s: _make_compat((1, [500_000 * s]), (1, [500_000 * s])),
     # The quadratic surface is elevated, ``rest * (n + intervals)`` per direction (with no blends
-    # counted: ``elevation_blends`` counts none at degree 2 on simple knots), and the cubic
-    # then receives a copy of each of its 799 interior knots: 2 * (2406 * 1602 + 2409 * (1602 * 4
-    # - 12)), with the merge's searches beside them.
+    # counted: ``elevation_blends`` counts none at degree 2 on simple knots) and the averaging of
+    # its new control points, 2 * 2406 * 1600 per direction, and the cubic then receives a copy of
+    # each of its 799 interior knots: 2 * (2406 * 1602 + 2 * 2406 * 1600 + 2409 * (1602 * 4 - 12)),
+    # with the merge's searches beside them.
     "make_compat elevated": lambda s: _make_compat((3, [800, 800]), (2, [800, 800]), rank=3 * s),
     # make_compat's estimate (above) for surfaces of 500^2 and 501^2 intervals, plus twice their
     # two nets, stacked and copied.
@@ -1034,7 +1044,8 @@ SETUPS: dict[str, _Sized] = {
     # net alone, without the knot removal, is below the threshold.
     "join curves": lambda s: _join([1_200_000], rank=3 * s),
     # As elevate_degree degree 20, for the degree-19 half, of 200 intervals, of a curve on 400
-    # uniform intervals, elevated by one to join the degree-20 half: (3 s + 2) * 163522 blends.
+    # uniform intervals, elevated by one to join the degree-20 half: (3 s + 2) * 163522 blends, and
+    # 2 * 3 s * 417 averaged rows.
     "join elevated": lambda s: _join_elevated(400, rank=3 * s),
     # Two inputs of one degree above the elevation limit are not refused, whatever the degree: no
     # elevation is asked, so each call does its ordinary work, and its estimate counts it.
@@ -1050,7 +1061,8 @@ SETUPS: dict[str, _Sized] = {
     # Spline 0, of degrees 40 and 62 on 40 by 1 intervals, is raised to degree 60 along direction 0;
     # then spline 1, of degrees 60 and 5, to degree 62 along direction 1: refused. The elevation
     # counts 189 s * (80 + 20 * 40) + (189 s + 2) * 752406 blends (``elevation_blends``,
-    # ``bindings/src/arrays.hpp``), for 63 * 3 s values per row.
+    # ``bindings/src/arrays.hpp``) and 2 * 189 s * 9960 for the averaged rows, for 63 * 3 s values
+    # per row.
     "make_compat refused after an elevation": lambda s: _refused_after_work(
         _make_compat(([40, 62], [40, 1]), ([60, 5], [40, 1]), rank=3 * s), ELEVATION_LIMIT_MSG
     ),
@@ -1852,8 +1864,8 @@ SHORT_CALLS: dict[str, _Setup] = {
         _make_compat((3, [500, 500]), (3, [501, 501]), axes=[9]), "out of range"
     ),
     # A degree-0 curve of 20000 intervals against one of degree 62: the elevation to 62 is refused
-    # before any work, and counting its blends would itself hold the GIL: the count walks every
-    # knot at each of the 62 steps, so it grows with the intervals and the square of the increment.
+    # before any work, so the estimate counts none of it, where its averaged rows alone, about 4e7,
+    # would put it above the threshold.
     "make_compat refused above the degree limit": _refused(
         _make_compat((0, [20_000]), (62, [1]), rank=1), ELEVATION_LIMIT_MSG
     ),
