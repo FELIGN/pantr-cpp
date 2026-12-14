@@ -81,7 +81,8 @@ using MaybeKnots = std::optional<In1D<T>>;
 
 /// Work of `elevate_degree`, for the GIL decision only: each elevated direction's
 /// `elevation_ops`. Zero for the increments the call refuses before any work: a count other than
-/// the dimension, a negative one, none positive, or an elevated degree above `bincoeff_max_n`.
+/// the dimension, a negative one, none positive, or an elevated degree above
+/// `bspline::elevation_max_degree`.
 template <class T>
 double elevate_ops(const bspline::Bspline<T>& b, const std::vector<long long>& increments) {
   if (increments.size() != b.dim() ||
@@ -95,7 +96,7 @@ double elevate_ops(const bspline::Bspline<T>& b, const std::vector<long long>& i
     if (t == 0) {
       continue;
     }
-    if (t > bincoeff_max_n - whole.spaces()[d].degree()) {
+    if (t > bspline::elevation_max_degree - whole.spaces()[d].degree()) {
       return 0.0;
     }
     ops += elevation_ops(b, d, static_cast<double>(t));
@@ -206,8 +207,8 @@ double derivative_ops(const bspline::Bspline<T>& b, long long direction) {
 
 /// Work of `derivative_keep_degree`, for the GIL decision only: `derivative_ops`, plus the
 /// hodograph's elevation by one, whose rows store `shape[d] - 1 + S` rows, `S >= num_intervals`
-/// (as `elevation_ops`). Zero where `derivative_ops` is, and for a degree above `bincoeff_max_n`,
-/// which the call refuses before any work.
+/// (as `elevation_ops`). Zero where `derivative_ops` is, and for a degree above
+/// `bspline::elevation_max_degree`, which the call refuses before any work.
 template <class T>
 double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direction) {
   const double hodograph = derivative_ops(b, direction);
@@ -216,7 +217,7 @@ double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direct
   }
   const auto d = static_cast<std::size_t>(direction);
   const bspline::BsplineSpace1D<T> space = b.space().spaces()[d];
-  if (space.degree() > bincoeff_max_n) {
+  if (space.degree() > bspline::elevation_max_degree) {
     return 0.0;
   }
   const std::size_t n = b.shape()[d];

@@ -46,6 +46,13 @@
 
 namespace pantr::bspline {
 
+/// The largest degree B-spline elevation accepts.
+///
+/// A policy limit: the blossom kernel builds no binomial coefficients and has no limit of its own.
+/// It is kept at `bincoeff_max_n`, the limit of the operations that do build them (Bézier
+/// elevation among them), until no operation on a space of higher degree is shown to need them.
+inline constexpr long long elevation_max_degree = bincoeff_max_n;
+
 /// Report which ends of a knot vector carry a run of `degree + 1` equal knots.
 ///
 /// Bit-identity rather than a tolerance, because a run is what the degree kernels find by
@@ -200,55 +207,60 @@ template <StorageFloat T>
 /// `1 + gamma_5` and adds no amplification of its own. Values are held in `double` for both storage
 /// types.
 ///
-/// An insertion mutates the window: it is working storage for `elevate_once`, which copies it to
-/// branch.
+/// An insertion mutates the window: it is working storage for `elevate_once`, which resets one
+/// window per new control point and copies it into a second to branch. Both keep their storage
+/// from one control point to the next, so the kernel allocates nothing per control point.
+///
+/// Attributes:
+///     knots_ (std::vector<T>): The `2 p` window knots `w`.
+///     ctrl_ (std::vector<double>): The `p + 1` control points `c`, row-major `(p + 1, rank)`.
+///     rank_ (std::size_t): The coordinates per control point.
+///     p_ (std::size_t): The degree `p`.
 template <StorageFloat T>
 class PieceWindow {
  public:
   /// Take the window of the piece `[knots[piece], knots[piece + 1]]`.
   ///
   /// Args:
-  ///     knots (std::span<const T>): The knot vector, `piece - degree + 1 >= 0` and
-  ///         `piece + degree < knots.size()`.
+  ///     knots (std::span<const T>): The knot vector, `piece - degree + 1 >= 0`,
+  ///         `piece + degree < knots.size()` and `knots[piece] < knots[piece + 1]`: the piece has
+  ///         positive length.
   ///     ctrl (std::span<const double>): The control points, row-major `(n, rank)`.
   ///     rank (std::size_t): The coordinates per control point.
   ///     piece (std::size_t): The span index `l`, at least `degree`.
   ///     degree (std::size_t): The degree `p`, at least 1.
-  PieceWindow(std::span<const T> knots, std::span<const double> ctrl, std::size_t rank,
-              std::size_t piece, std::size_t degree)
-      : knots_(knots.begin() + static_cast<std::ptrdiff_t>(piece + 1 - degree),
-               knots.begin() + static_cast<std::ptrdiff_t>(piece + degree + 1)),
-        ctrl_(ctrl.begin() + static_cast<std::ptrdiff_t>((piece - degree) * rank),
-              ctrl.begin() + static_cast<std::ptrdiff_t>((piece + 1) * rank)),
-        rank_(rank),
-        p_(degree) {}
-
-  /// Insert a knot at or below the piece's left end, at or above the window's first knot.
-  ///
-  /// Args:
-  ///     x (T): The knot, in `[w[0], w[p - 1]]`.
-  void insert_below(T x) {
-    // `s` is the first window knot above `x`, in `[1, p]` by the precondition. New control point
-    // `q` (`1 .. p + 1`, stored at `q - 1`) is a blend while `x` is among its knots (`q <= s`; its
-    // knots cannot all precede `x`, since `q + p > p >= s`) and `c[q - 1]`, already in place,
-    // after. Ascending order reads `c[q]` before it is overwritten.
-    const auto s = static_cast<std::size_t>(std::upper_bound(knots_.begin(), knots_.end(), x) -
-                                            knots_.begin());
-    for (std::size_t q = 1; q <= s; ++q) {
-      blend(q, q - 1, x);
-    }
-    knots_.erase(knots_.begin());
-    knots_.insert(knots_.begin() + static_cast<std::ptrdiff_t>(s - 1), x);
+  void reset(std::span<const T> knots, std::span<const double> ctrl, std::size_t rank,
+             std::size_t piece, std::size_t degree) {
+    knots_.assign(knots.begin() + static_cast<std::ptrdiff_t>(piece + 1 - degree),
+                  knots.begin() + static_cast<std::ptrdiff_t>(piece + degree + 1));
+    ctrl_.assign(ctrl.begin() + static_cast<std::ptrdiff_t>((piece - degree) * rank),
+                 ctrl.begin() + static_cast<std::ptrdiff_t>((piece + 1) * rank));
+    rank_ = rank;
+    p_ = degree;
   }
 
-  /// Insert a knot at or above the piece's right end.
+  /// Insert one more copy of the piece's left end, `x = w[p - 1]`.
+  ///
+  /// The first window knot above `x` is `w[p]`, since the piece has positive length, so every new
+  /// control point `q` (`1 .. p`, stored at `q - 1`) has `x` among its knots and is a blend.
+  /// Ascending order reads `c[q]` before it is overwritten. The window then drops `w[0]` and holds
+  /// `x` at `w[p - 2]` and `w[p - 1]`.
+  void insert_left_end() {
+    const T x = knots_[p_ - 1];
+    for (std::size_t q = 1; q <= p_; ++q) {
+      blend(q, q - 1, x);
+    }
+    std::copy(knots_.begin() + 1, knots_.begin() + static_cast<std::ptrdiff_t>(p_), knots_.begin());
+  }
+
+  /// Insert a knot above the piece's right end and below the window's last knot.
   ///
   /// Args:
-  ///     x (T): The knot, at least `w[p]`.
+  ///     x (T): The knot, in `[w[p], w[2 p - 1])`.
   void insert_above(T x) {
-    // `s` is the first window knot above `x`, at least `p + 1` by the precondition, so control
-    // point `q <= p` is `c[q]` when `q + p <= s` and a blend otherwise. Descending order reads
-    // `c[q - 1]` before it is overwritten.
+    // `s` is the first window knot above `x`, in `[p + 1, 2 p - 1]` by the precondition, so
+    // control point `q <= p` is `c[q]` when `q + p <= s` and a blend otherwise (`q = p` always
+    // is). Descending order reads `c[q - 1]` before it is overwritten.
     const auto s = static_cast<std::size_t>(std::upper_bound(knots_.begin(), knots_.end(), x) -
                                             knots_.begin());
     for (std::size_t k = 0; k < p_; ++k) {
@@ -258,8 +270,9 @@ class PieceWindow {
       }
       blend(q, q, x);
     }
-    knots_.insert(knots_.begin() + static_cast<std::ptrdiff_t>(s), x);
-    knots_.pop_back();
+    std::copy_backward(knots_.begin() + static_cast<std::ptrdiff_t>(s), knots_.end() - 1,
+                       knots_.end());
+    knots_[s] = x;
   }
 
   /// Get coordinate `c` of local control point `q`.
@@ -291,8 +304,8 @@ class PieceWindow {
 
   std::vector<T> knots_;
   std::vector<double> ctrl_;
-  std::size_t rank_;
-  std::size_t p_;
+  std::size_t rank_{};
+  std::size_t p_{};
 };
 
 /// Elevate the degree of a clamped B-spline by one, in `double`.
@@ -324,7 +337,10 @@ class PieceWindow {
 ///     rank)`.
 ///
 /// Note:
-///     Inputs are assumed to be correct (no validation performed).
+///     Inputs are assumed to be correct (no validation performed): a non-decreasing, NaN-free,
+///     clamped knot vector and a net matching it. The walk over the values of `R` advances by the
+///     copies of each, which a NaN knot (refused, through `detail::equal_knots`) or an unsorted
+///     vector can make zero.
 template <StorageFloat T>
 [[nodiscard]] std::vector<double> elevate_once(int degree, std::span<const T> knots,
                                                std::span<const T> elevated,
@@ -341,6 +357,14 @@ template <StorageFloat T>
   };
   std::vector<Knot> upper;
   std::vector<double> acc(rank);
+  // The window of the current piece, and the refinement taken from it; reused for every control
+  // point.
+  PieceWindow<T> base;
+  PieceWindow<T> w;
+  const auto count = [](std::span<const T> s, T v) {
+    const auto [first, past] = equal_knots<T>(s, v);
+    return past - first;
+  };
   // The weights of a new control point sum to `p + 1`, so its weighted sum reaches `(p + 1) M`
   // before the division, past `DBL_MAX` for `M` above `DBL_MAX / (p + 1)`. Each value therefore
   // enters the sum multiplied by `scale = 2^-k`, `k` the least integer with `2^k >= p + 1`
@@ -349,31 +373,23 @@ template <StorageFloat T>
   // forming `(p + 1) scale`: the count of roundings per coefficient is unchanged.
   const double scale = std::ldexp(1.0, -static_cast<std::int32_t>(std::bit_width(p)));
   const double divisor = static_cast<double>(p + 1) * scale;
-  const auto index_of = [&knots](typename std::span<const T>::iterator it) {
-    return static_cast<std::size_t>(it - knots.begin());
-  };
   for (std::size_t i = 0; i < n_new; ++i) {
     const std::span<const T> run = elevated.subspan(i + 1, p + 1);
     const T lo = run.front();
     const T hi = run.back();
+    const auto [lo_first, lo_past] = equal_knots<T>(knots, lo);
     if (lo == hi) {
       // The support's piece left of `lo` where it has one, else the piece right of it. Its blossom
       // at `p` copies of `lo` is the control point whose interior knots are those copies.
-      const std::size_t src =
-          elevated[i] < lo ? index_of(std::lower_bound(knots.begin(), knots.end(), lo)) - 1
-                           : index_of(std::upper_bound(knots.begin(), knots.end(), lo)) - 1 - p;
+      const std::size_t src = elevated[i] < lo ? lo_first - 1 : lo_past - 1 - p;
       std::copy_n(ctrl.begin() + static_cast<std::ptrdiff_t>(src * rank), rank,
                   out.begin() + static_cast<std::ptrdiff_t>(i * rank));
       continue;
     }
     // The piece `[knots[l], knots[l + 1]]`, `knots[l]` the last copy of `lo`.
-    const std::size_t l = index_of(std::upper_bound(knots.begin(), knots.end(), lo)) - 1;
+    const std::size_t l = lo_past - 1;
     const std::span<const T> lower_half = knots.subspan(l + 1 - p, p);
     const std::span<const T> upper_half = knots.subspan(l + 1, p);
-    const auto count = [](std::span<const T> s, T v) {
-      const auto [a, b] = std::equal_range(s.begin(), s.end(), v);
-      return static_cast<std::size_t>(b - a);
-    };
     const std::size_t lo_in_run = count(run, lo);
     const std::size_t lo_in_window = count(lower_half, lo);
     upper.clear();
@@ -385,35 +401,39 @@ template <StorageFloat T>
       j += copies;
     }
 
-    PieceWindow<T> base(knots, ctrl, rank, l, p);
-    for (std::size_t k = lo_in_window; k < lo_in_run; ++k) {
-      base.insert_below(lo);
+    base.reset(knots, ctrl, rank, l, p);
+    // `R` holds at most `m + 1` copies of `lo`, `m` its multiplicity in `knots`, and at most `p`
+    // (`hi` is above it), while the window's lower half, which ends at the last copy, holds
+    // `min(m, p)`: the window lacks at most one copy.
+    if (lo_in_run > lo_in_window) {
+      base.insert_left_end();
     }
-    // The refinement leaving one copy of `upper[skip]` out, or none for `skip == upper.size()`.
-    const auto refine = [&upper, &base](std::size_t skip) {
-      PieceWindow<T> w = base;
+    // The refinement leaving one copy of `upper[skip]` out, or none for `skip == upper.size()`,
+    // into `w`. Before each insertion of a copy of `x` the window holds fewer knots in `(lo, x]`
+    // than `R`, which holds at most `p` above `lo`, so `x` is below the window's last knot, as
+    // `insert_above` requires.
+    const auto refine = [&upper, &base, &w](std::size_t skip) {
+      w = base;
       for (std::size_t v = 0; v < upper.size(); ++v) {
         const std::size_t inserts = upper[v].missing - (v == skip ? 1 : 0);
         for (std::size_t k = 0; k < inserts; ++k) {
           w.insert_above(upper[v].value);
         }
       }
-      return w;
     };
     // `R` starts at window knot `p - lo_in_run`: leaving out its last knot reads that control
     // point, leaving out its first reads the next, and a blossom leaving out an inner value, of
     // which the window then holds one copy fewer above the piece, reads the same index as the
     // first.
     const std::size_t q0 = p - lo_in_run;
-    const PieceWindow<T> full = refine(upper.size());
+    refine(upper.size());
     const auto lo_weight = static_cast<double>(lo_in_run);
     const auto hi_weight = static_cast<double>(upper.back().in_run);
     for (std::size_t c = 0; c < rank; ++c) {
-      acc[c] =
-          lo_weight * (scale * full.value(q0 + 1, c)) + hi_weight * (scale * full.value(q0, c));
+      acc[c] = lo_weight * (scale * w.value(q0 + 1, c)) + hi_weight * (scale * w.value(q0, c));
     }
     for (std::size_t v = 0; v + 1 < upper.size(); ++v) {
-      const PieceWindow<T> w = refine(v);
+      refine(v);
       const auto weight = static_cast<double>(upper[v].in_run);
       for (std::size_t c = 0; c < rank; ++c) {
         acc[c] += weight * (scale * w.value(q0, c));
@@ -714,16 +734,14 @@ template <StorageFloat T>
   return KnotsAndCtrl<T>{std::move(out_knots), std::move(out_ctrl)};
 }
 
-/// The clause of a refusal naming the degree limit of B-spline elevation.
-///
-/// The limit is `bincoeff_max_n`, kept as a policy limit: the blossom kernel builds no binomial
-/// coefficients, so nothing in it wraps past that degree.
+/// The clause of a refusal naming the degree limit of B-spline elevation,
+/// `elevation_max_degree`.
 ///
 /// Returns:
 ///     std::string: The largest degree B-spline elevation accepts, with its value.
 [[nodiscard]] inline std::string elevation_degree_limit_clause() {
-  return "the largest degree that B-spline elevation accepts, " + std::to_string(bincoeff_max_n) +
-         ", a limit fixed by policy";
+  return "the largest degree that B-spline elevation accepts, " +
+         std::to_string(elevation_max_degree) + ", a limit fixed by policy";
 }
 
 /// Refuse an elevated degree above the limit of B-spline elevation.
@@ -733,9 +751,9 @@ template <StorageFloat T>
 ///     what (std::string_view): Description of the requested operation, for the message.
 ///
 /// Raises:
-///     value_error: `elevated > bincoeff_max_n`.
+///     value_error: `elevated > elevation_max_degree`.
 inline void check_elevation_degree_limit(long long elevated, std::string_view what) {
-  if (elevated > bincoeff_max_n) {
+  if (elevated > elevation_max_degree) {
     throw value_error(std::string(what) + " exceeds " + elevation_degree_limit_clause() + ".");
   }
 }
