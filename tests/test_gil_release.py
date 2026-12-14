@@ -914,9 +914,22 @@ SETUPS: dict[str, _Sized] = {
     ),
     # The 4.5e6 + 3 knots, each read for the classes.
     "compute_uniform_subdivision_knots": lambda s: _subdivision_knots(4_500_000 * s),
-    # rest * (n + increment * intervals) = 3000 * (1000 + 997).
+    # rest * (n + increment * intervals) + (rest + 2) * blends = 3000 * (1000 + 997) + 3002 * 1992,
+    # the blends ``elevation_blends`` (``bindings/src/arrays.hpp``) counts for a cubic on 997
+    # uniform intervals.
     "elevate_degree": lambda s: _on_spline(
         3, [997, 997], 3 * s, lambda b: b.elevate_degree([1, 0])
+    ),
+    # At high degree the blends dominate: 3 s * (220 + 200) + (3 s + 2) * 189468 for a degree-20
+    # curve on 200 uniform intervals. Counting the stored rows alone, 3 s * 420, would keep the GIL
+    # over every scale this case grows to.
+    "elevate_degree degree 20": lambda s: _on_spline(
+        20, [200], 3 * s, lambda b: b.elevate_degree(1)
+    ),
+    # As elevate_degree degree 20, for the degree-20 hodograph of a degree-21 curve on 200 uniform
+    # intervals re-elevated to degree 21: (3 s + 2) * 189468 blends.
+    "derivative keep_degree degree 21": lambda s: _on_spline(
+        21, [200], 3 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
     # rest * (intervals * (q + 1) (p + 1) + removals * (q + intervals)), one forced removal at each
     # of the 214 interior knots: 654 * (215 * 12 + 214 * 217).
@@ -930,6 +943,7 @@ SETUPS: dict[str, _Sized] = {
     # transposed copy) and restores it.
     "derivative": lambda s: _on_spline(3, [1097, 1097], 3 * s, lambda b: b.derivative(1)),
     # As derivative, plus rest * (n - 1 + intervals) for the elevation: 2700 * (2 * 899 + 1796).
+    # ``elevation_blends`` counts no blends for the quadratic hodograph on simple knots.
     "derivative keep_degree": lambda s: _on_spline(
         3, [897, 897], 3 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
@@ -943,7 +957,8 @@ SETUPS: dict[str, _Sized] = {
     # searched for in the union of them all (``std::lower_bound``, at least floor(log2(M + 1))
     # comparisons over M >= 499999 entries): 2 * 499999 * 18.
     "make_compat knots": lambda s: _make_compat((1, [500_000 * s]), (1, [500_000 * s])),
-    # The quadratic surface is elevated, ``rest * (n + intervals)`` per direction, and the cubic
+    # The quadratic surface is elevated, ``rest * (n + intervals)`` per direction (with no blends
+    # counted: ``elevation_blends`` counts none at degree 2 on simple knots), and the cubic
     # then receives a copy of each of its 799 interior knots: 2 * (2406 * 1602 + 2409 * (1602 * 4
     # - 12)), with the merge's searches beside them.
     "make_compat elevated": lambda s: _make_compat((3, [800, 800]), (2, [800, 800]), rank=3 * s),
@@ -1621,7 +1636,7 @@ SHORT_CALLS: dict[str, _Setup] = {
     # out (no space construction releases the GIL), costs several times the merge.
     "insert_knots_space": _inserted_space(20_000, 10_000, periodic=True),
     "compute_uniform_subdivision_knots": _subdivision_knots(100_000),
-    "elevate_degree": _on_spline(3, [197, 197], 3, lambda b: b.elevate_degree([1, 0])),
+    "elevate_degree": _on_spline(3, [140, 140], 3, lambda b: b.elevate_degree([1, 0])),
     "Bspline.reduce_degree": _on_spline(3, [40, 40], 3, lambda b: b.reduce_degree([1, 0])),
     "remove_knots": _remove_knots(97, 4),
     "derivative": _on_spline(3, [197, 197], 3, lambda b: b.derivative(1)),

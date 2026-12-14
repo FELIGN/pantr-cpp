@@ -242,18 +242,104 @@ double refinement_ops(const B& b, std::size_t d, double inserted) {
   return rest * ((static_cast<double>(n) + inserted) * (p + 1.0) - p * (p + 1.0));
 }
 
-/// Work of elevating direction `d` of `b` by `increment`, for the GIL decision only: the elevated
-/// direction has `shape[d] + increment * S` rows, `S` the distinct knot values less one
-/// (`bspline::detail::degree_elevate_kernel` adds `increment` copies of each), and each row stores
-/// its `b.size() / shape[d]` values. `S` is at least the space's `num_intervals`, since the kernel
-/// tells knot values apart by bits and the space groups them into classes. A lower bound: it leaves
-/// out the knot insertions that form each row, which grow with the cube of the degree.
+/// Blends (Boehm combinations, `bspline::detail::PieceWindow`) the elevation kernel forms to raise
+/// a clamped knot vector of degree `degree` by `increment`, a lower bound, from the multiplicities
+/// `interior` of its distinct values strictly inside the domain, in order (each end run is
+/// `degree + 1` knots).
+///
+/// A step at degree `q` raises every multiplicity by one, the ends to `q + 2`, and forms new
+/// control point `i` from the knots `R = e[i + 1 .. i + q + 1]` of the raised vector `e`
+/// (`bspline::detail::elevate_once`). Let `lo` be the smallest value of `R`, `v_1 < ... < v_r` the
+/// others, with `c_j` copies in `R`. Each `v_j`, `j < r`, has all its `m_j + 1` copies in `R` and
+/// `m_j` in the piece's window, so the refinement without a value left out inserts it once, and
+/// that insertion blends `q` control points less the window's knots in `(lo, v_j]`, which leaves at
+/// least the copies in `R` of `lo` and of `v_{j+1} .. v_r`: at least `1 + r - j`. That refinement
+/// takes at least `sum_{j < r} (1 + r - j) = (r - 1) (r + 2) / 2` blends, and each of the `r - 1`
+/// refinements leaving out a copy of one `v_k`, `k < r`, at least as many less `1 + r - k`, the
+/// insertion it skips (the others blend no fewer). So a new control point takes at least
+/// `(r - 1)^2 (r + 2) / 2` blends, none where `r <= 1`; the insertions of `v_r` and of `lo` are
+/// left out. `r` is the run index of `R`'s last knot less that of its first, walked once per step.
+inline double elevation_blends(const std::vector<std::size_t>& interior, std::size_t degree,
+                               std::size_t increment) {
+  double blends = 0.0;
+  std::vector<std::size_t> runs(interior.size() + 2);
+  for (std::size_t q = degree; q < degree + increment; ++q) {
+    runs.front() = q + 2;
+    runs.back() = q + 2;
+    std::size_t length = 2 * (q + 2);
+    for (std::size_t j = 0; j < interior.size(); ++j) {
+      runs[j + 1] = interior[j] + 1 + (q - degree);
+      length += runs[j + 1];
+    }
+    // The run holding knot `first` of `R`, and the run holding its last, `first + q`, each with
+    // the position just past it.
+    std::size_t run_first = 0;
+    std::size_t past_first = runs[0];
+    std::size_t run_last = 0;
+    std::size_t past_last = runs[0];
+    for (std::size_t first = 1; first + q < length - 1; ++first) {
+      while (first >= past_first) {
+        past_first += runs[++run_first];
+      }
+      while (first + q >= past_last) {
+        past_last += runs[++run_last];
+      }
+      const auto r = static_cast<double>(run_last - run_first);
+      if (r > 1.0) {
+        blends += (r - 1.0) * (r - 1.0) * (r + 2.0) / 2.0;
+      }
+    }
+  }
+  return blends;
+}
+
+/// The multiplicities of the distinct values of direction `d` of `b` strictly inside its domain,
+/// told apart by bits as the elevation kernel tells them. They are the interior runs of the knots
+/// the kernel receives for an open direction and for the open form of a periodic one
+/// (`bspline::to_open_1d` keeps the stored knots inside the domain).
+template <class B>
+std::vector<std::size_t> interior_runs(const B& b, std::size_t d) {
+  const auto whole = b.space();
+  const auto& space = whole.spaces()[d];
+  const auto knots = space.knots();
+  const auto p = static_cast<std::size_t>(space.degree());
+  std::vector<std::size_t> runs;
+  if (knots.size() < 2 * p + 2) {
+    return runs;
+  }
+  const auto start = knots[p];
+  const auto end = knots[knots.size() - p - 1];
+  for (std::size_t i = p + 1; i + p + 1 < knots.size(); ++i) {
+    if (knots[i] == start || knots[i] == end) {
+      continue;
+    }
+    if (!runs.empty() && knots[i] == knots[i - 1]) {
+      ++runs.back();
+    } else {
+      runs.push_back(1);
+    }
+  }
+  return runs;
+}
+
+/// Work of elevating direction `d` of `b` by `increment`, for the GIL decision only, a lower bound
+/// for the `rest = b.size() / shape[d]` values the other extents and the coordinates hold: the
+/// elevated direction stores `shape[d] + increment * S` rows of `rest` values, `S` the distinct
+/// knot values less one (`bspline::detail::degree_elevate_kernel` adds `increment` copies of each),
+/// at least the space's `num_intervals`, since the kernel tells knot values apart by bits and the
+/// space groups them into classes; and each of the kernel's blends (`elevation_blends`) is two
+/// divisions and a multiply-add per value, `rest + 2` operations.
 template <class B>
 double elevation_ops(const B& b, std::size_t d, double increment) {
   const std::size_t n = b.shape()[d];
   const auto rest = static_cast<double>(b.size() / n);
-  const auto intervals = static_cast<double>(b.space().spaces()[d].num_intervals());
-  return rest * (static_cast<double>(n) + increment * intervals);
+  const auto whole = b.space();
+  const auto& space = whole.spaces()[d];
+  const auto intervals = static_cast<double>(space.num_intervals());
+  const double blends =
+      elevation_blends(interior_runs(b, d), static_cast<std::size_t>(space.degree()),
+                       static_cast<std::size_t>(increment));
+  return rest * (static_cast<double>(n) + increment * intervals) + (rest + 2.0) * blends;
 }
 
 }  // namespace pantr::bindings

@@ -206,9 +206,11 @@ double derivative_ops(const bspline::Bspline<T>& b, long long direction) {
 }
 
 /// Work of `derivative_keep_degree`, for the GIL decision only: `derivative_ops`, plus the
-/// hodograph's elevation by one, whose rows store `shape[d] - 1 + S` rows, `S >= num_intervals`
-/// (as `elevation_ops`). Zero where `derivative_ops` is, and for a degree above
-/// `bspline::elevation_max_degree`, which the call refuses before any work.
+/// hodograph's elevation by one, as `elevation_ops`: `shape[d] - 1 + S` rows stored,
+/// `S >= num_intervals`, and the blends of raising the hodograph, of degree `p - 1` and the
+/// direction's interior multiplicities, to degree `p` (`elevation_blends`). Zero where
+/// `derivative_ops` is, and for a degree above `bspline::elevation_max_degree`, which the call
+/// refuses before any work.
 template <class T>
 double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direction) {
   const double hodograph = derivative_ops(b, direction);
@@ -221,8 +223,11 @@ double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direct
     return 0.0;
   }
   const std::size_t n = b.shape()[d];
+  const auto rest = static_cast<double>(b.size() / n);
   const auto rows = static_cast<double>(n - 1) + static_cast<double>(space.num_intervals());
-  return hodograph + static_cast<double>(b.size() / n) * rows;
+  const double blends =
+      elevation_blends(interior_runs(b, d), static_cast<std::size_t>(space.degree()) - 1, 1);
+  return hodograph + rest * rows + (rest + 2.0) * blends;
 }
 
 /// The knots of the in-domain classes of direction `d` of `b`.
