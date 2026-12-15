@@ -1036,11 +1036,13 @@ SETUPS: dict[str, _Sized] = {
     "elevate_degree": lambda s: _on_spline(
         3, [997, 997], 3 * s, lambda b: b.elevate_degree([1, 0])
     ),
-    # At high degree the blends dominate: 3 s * (220 + 200) + (3 s + 2) * 189468 + 2 * 3 s * 418
-    # for a degree-20 curve on 200 uniform intervals. Counting the stored rows alone, 3 s * 420,
-    # would keep the GIL over every scale this case grows to.
+    # At high degree the blends dominate: 12 s * (220 + 200) + (12 s + 2) * 189468 + 2 * 12 s * 418
+    # for a degree-20 curve on 200 uniform intervals. Counting the stored rows alone, 12 s * 420,
+    # would keep the GIL over every scale this case grows to. The scale multiplies the coordinates
+    # by 12, not 3: the work that grows with them is small beside the rest, and at 3 the call was
+    # barely long enough to tell at the last doubling.
     "elevate_degree degree 20": lambda s: _on_spline(
-        20, [200], 3 * s, lambda b: b.elevate_degree(1)
+        20, [200], 12 * s, lambda b: b.elevate_degree(1)
     ),
     # No blends (``elevation_blends`` counts none while every interior multiplicity exceeds the
     # degree less 2, as on simple knots at degree 2), so the estimate is the stored rows and the
@@ -1051,9 +1053,9 @@ SETUPS: dict[str, _Sized] = {
         2, [4000], 3 * s, lambda b: b.elevate_degree(20)
     ),
     # As elevate_degree degree 20, for the degree-20 hodograph of a degree-21 curve on 200 uniform
-    # intervals re-elevated to degree 21: (3 s + 2) * 189468 blends.
+    # intervals re-elevated to degree 21: (12 s + 2) * 189468 blends.
     "derivative keep_degree degree 21": lambda s: _on_spline(
-        21, [200], 3 * s, lambda b: b.derivative(0, keep_degree=True)
+        21, [200], 12 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
     # rest * (intervals * (q + 1) (p + 1) + removals * (q + intervals)), one forced removal at each
     # of the 214 interior knots: 654 * (215 * 12 + 214 * 217).
@@ -1104,9 +1106,9 @@ SETUPS: dict[str, _Sized] = {
     # net alone, without the knot removal, is below the threshold.
     "join curves": lambda s: _join([1_200_000], rank=3 * s),
     # As elevate_degree degree 20, for the degree-19 half, of 200 intervals, of a curve on 400
-    # uniform intervals, elevated by one to join the degree-20 half: (3 s + 2) * 163522 blends, and
-    # 2 * 3 s * 417 averaged rows.
-    "join elevated": lambda s: _join_elevated(400, rank=3 * s),
+    # uniform intervals, elevated by one to join the degree-20 half: (12 s + 2) * 163522 blends,
+    # and 2 * 12 s * 417 averaged rows.
+    "join elevated": lambda s: _join_elevated(400, rank=12 * s),
     # Two inputs of one degree above the elevation limit are not refused, whatever the degree: no
     # elevation is asked, so each call does its ordinary work, and its estimate counts it.
     # refinement_ops for the 29998 interior knots the two-interval curve lacks, 3 s * ((64 + 29998)
