@@ -8,10 +8,12 @@ outlives that check is not established, and Python 3.12 and 3.13 free it first. 
 inside the test instead: parametrize over a factory, or over the arguments that build it.
 
 The search covers parametrize values (fixture ``params`` included), mark arguments and the
-attributes of a test's class, its bases' included, nothing else. It enters no module and follows a
-function into its defaults and closure, never its globals: a module-level object does not outlive
-the check (measured), so a compiled object reachable from a test only through a module's globals
-is not found.
+attributes a test's class and the test classes enclosing it hold after import, their bases'
+included, nothing else: an attribute set while tests run (in ``setup_class``, say) is not found,
+nor is a test class pytest collects no test from. It enters no module and follows a function into
+its defaults and closure, never its globals: a module-level object does not outlive the check
+(measured), so a compiled object reachable from a test only through a module's globals is not
+found.
 
 The test suite's ``conftest.py`` calls :func:`tests_holding_compiled_values` after collection.
 """
@@ -109,8 +111,9 @@ def _class_attributes_holding_compiled_values(classes: tuple[type, ...]) -> list
     included, since the base still holds it. The search from an attribute never enters those
     classes: each is searched here already, and many attributes lead back to their class (the
     ``__dict__``, ``__weakref__`` and slot descriptors, a method's ``__class__`` cell for
-    ``super()``, a nested class), which would name them all for the one attribute that holds the
-    object. ``pytestmark`` is skipped: it holds the class's marks, which are searched as marks.
+    ``super()``) or are one of them (a nested test class), which would name them all for the one
+    attribute that holds the object. ``pytestmark`` is skipped: it holds the class's marks, which
+    are searched as marks.
 
     Args:
         classes (tuple[type, ...]): The test classes a collected test sits in, outermost first.
