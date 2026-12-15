@@ -1518,6 +1518,33 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`Bspline.elevate_degree` no longer amplifies rounding** (issue #163). Its kernel, Piegl and
+  Tiller's algorithm A5.9, ended with inverse knot insertions whose weights leave [0, 1], and the
+  error grew with the degree and with the ratios of neighboring knot spans: a degree-15 curve on
+  uniform knots came back about 3e3 machine epsilons off, a degree-6 curve with one short interval
+  off by 0.43, with no warning. At degree 10 and above, on some knot vectors where a knot is
+  followed by one of at least two more copies, it also returned a different function (measured, on
+  vectors of two interior knots: a simple knot before a triple one from degree 10, a triple knot
+  before one of multiplicity 5 to 9 at degree 20; the cause is not traced). Each new control
+  point is now an average of blossom values of one polynomial piece, formed by knot insertions with
+  weights in [0, 1], and lies within `gamma_K * M` of the exact elevation (`K = 6 p t + 3 t^2 - t`
+  for degree `p` and increment `t`, `M` the largest magnitude of the coordinate among the control
+  points, `u = 2^-53`; derived, and tested against an exact elevation on graded, random,
+  multiple-knot and nearly coincident knots), plus `2^-24 (1 + gamma_K) M + 2^-150` per direction
+  for a `float32` result, the second term for a subnormal result. The bound assumes finite data, no
+  overflow, `M` above `2^(k - 1022)` with `2^k >= p + t`, and gradual underflow: under
+  flush-to-zero or denormals-are-zero, which a library built with fast-math can set at run time, it
+  fails at small `M` without an error. A periodic direction's conversions to and from open form are
+  outside it. The fix reaches
+  `Bspline.derivative`'s degree-preserving path and `cad.join`, which elevate through the same
+  kernel. On a space built with snapping, every knot of a non-periodic direction keeps its value bit
+  for bit, its multiplicity raised. The cost is cubic in the degree per control point, and the calls
+  release the GIL from an estimate that counts it.
+  The C++ `elevate_degree_1d` now refuses knots whose span is not finite, for which it returned
+  NaN. The clamped-knot refusal message states its new reason. The refusal of an elevated degree
+  above 61 (and of the degree-preserving derivative above it) is unchanged, but its message no
+  longer says that binomial coefficients would wrap: the kernel computes none, and the message
+  states the limit as the largest degree B-spline elevation accepts.
 - **`BsplineSpace1D.insert_knots` and `subdivide` keep a periodic space periodic** (issue #159).
   They returned a non-periodic space over the merged knots, with more basis functions (11 in place
   of 9 for one knot inserted into a periodic space of degree 2 with 8), and a knot inserted near

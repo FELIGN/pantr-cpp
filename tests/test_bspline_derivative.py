@@ -219,8 +219,8 @@ class TestNonRationalNonOpen1D:
     def test_the_unclamped_degree_preserving_derivative_is_refused(self) -> None:
         """``keep_degree=True`` refuses an unclamped direction; ``False`` still serves it.
 
-        ``keep_degree=True`` re-elevates through Piegl and Tiller A5.9, which assumes a
-        clamped knot vector, and the differentiated vector ``knots[1:-1]`` of an
+        ``keep_degree=True`` re-elevates, which needs a clamped knot vector, and the
+        differentiated vector ``knots[1:-1]`` of an
         unclamped one is unclamped too.  What that used to return was a *different
         function*: no exception, no warning, a well-formed :class:`~pantr.bspline.Bspline`
         whose disagreement with the finite difference was of order one where the
@@ -275,9 +275,9 @@ class TestNonRationalNonOpen1D:
     def test_an_unclamped_degree_1_direction_is_still_served(self) -> None:
         """``keep_degree=True`` on an unclamped **degree-1** direction is not refused.
 
-        The precondition is checked on the vector A5.9 actually receives, which is the
+        The precondition is checked on the vector the elevation actually receives, which is the
         hodograph's -- ``knots[1:-1]`` at degree ``p - 1``.  At ``p == 1`` that is a
-        degree-0 vector, whose domain is the whole vector, so A5.9 asks nothing of its
+        degree-0 vector, whose domain is the whole vector, so elevation asks nothing of its
         ends and re-elevating it is right whatever the original's ends were.  The check
         therefore passes, and it should: this is the one unclamped shape of the
         degree-preserving derivative that was never wrong in the first place.
@@ -862,7 +862,7 @@ class TestKeepDegreeRational:
         at the call site: the quotient rule differentiates the numerator and the weight
         with ``derivative_keep_degree_nonrational``
         (``include/pantr/bspline/derivative_rational.hpp``) whatever ``keep_degree`` says, so a
-        rational field re-elevates through A5.9 either way and inherits its precondition either
+        rational field re-elevates either way and inherits the elevation's precondition either
         way.
 
         Before the precondition landed this call did not return a wrong answer -- it
@@ -1282,7 +1282,7 @@ class TestEdgeCases:
         """``keep_degree=True`` on a discontinuous spline is refused, naming the knot.
 
         A knot of multiplicity ``degree + 1`` makes the hodograph repeat it more than the
-        hodograph's own degree allows, so the degree elevation (A5.9) cannot walk it; the
+        hodograph's own degree allows, so the degree elevation refuses it; the
         previous kernel wrote outside its arrays there, and crashed the process at degree 1.
         The plain derivative of the same spline is fine (the masked control point is zero).
         """

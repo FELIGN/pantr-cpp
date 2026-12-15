@@ -59,8 +59,8 @@ TEST_CASE("binomial: the envelope check passes at the limit and refuses past it,
   CHECK_NOTHROW(pantr::check_bincoeff_envelope(pantr::bincoeff_max_n, "x"));
   CHECK_NOTHROW(pantr::check_bincoeff_envelope(0, "x"));
   CHECK_THROWS_WITH_AS(
-      pantr::check_bincoeff_envelope(62, "Degree elevation to degree 62 in direction 0"),
-      "Degree elevation to degree 62 in direction 0 needs binomial coefficients up to C(62, k), "
+      pantr::check_bincoeff_envelope(62, "The request"),
+      "The request needs binomial coefficients up to C(62, k), "
       "beyond the largest upper index 61 that pantr's exact-integer binomial kernel can compute "
       "without an int64 overflow. Past that the coefficients wrap silently and the result is "
       "corrupted rather than merely inaccurate.",

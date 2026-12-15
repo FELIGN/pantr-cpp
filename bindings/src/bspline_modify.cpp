@@ -81,7 +81,8 @@ using MaybeKnots = std::optional<In1D<T>>;
 
 /// Work of `elevate_degree`, for the GIL decision only: each elevated direction's
 /// `elevation_ops`. Zero for the increments the call refuses before any work: a count other than
-/// the dimension, a negative one, none positive, or an elevated degree above `bincoeff_max_n`.
+/// the dimension, a negative one, none positive, or an elevated degree above
+/// `bspline::elevation_max_degree`.
 template <class T>
 double elevate_ops(const bspline::Bspline<T>& b, const std::vector<long long>& increments) {
   if (increments.size() != b.dim() ||
@@ -95,7 +96,7 @@ double elevate_ops(const bspline::Bspline<T>& b, const std::vector<long long>& i
     if (t == 0) {
       continue;
     }
-    if (t > bincoeff_max_n - whole.spaces()[d].degree()) {
+    if (t > bspline::elevation_max_degree - whole.spaces()[d].degree()) {
       return 0.0;
     }
     ops += elevation_ops(b, d, static_cast<double>(t));
@@ -205,9 +206,13 @@ double derivative_ops(const bspline::Bspline<T>& b, long long direction) {
 }
 
 /// Work of `derivative_keep_degree`, for the GIL decision only: `derivative_ops`, plus the
-/// hodograph's elevation by one, whose rows store `shape[d] - 1 + S` rows, `S >= num_intervals`
-/// (as `elevation_ops`). Zero where `derivative_ops` is, and for a degree above `bincoeff_max_n`,
-/// which the call refuses before any work.
+/// hodograph's elevation by one, as `elevation_ops`: `shape[d] - 1 + S` rows stored,
+/// `S >= num_intervals`, the blends of raising the hodograph, of degree `p - 1` and the
+/// direction's interior multiplicities, to degree `p` (`elevation_blends`), and its averaged
+/// control points (`elevation_averaged_rows`). The walk of the blends is one step, linear in the
+/// knots, the order of the rows it follows, so it is not bounded first as in `elevation_ops`. Zero
+/// where `derivative_ops` is, and for a degree above `bspline::elevation_max_degree`, which the
+/// call refuses before any work.
 template <class T>
 double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direction) {
   const double hodograph = derivative_ops(b, direction);
@@ -216,12 +221,17 @@ double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direct
   }
   const auto d = static_cast<std::size_t>(direction);
   const bspline::BsplineSpace1D<T> space = b.space().spaces()[d];
-  if (space.degree() > bincoeff_max_n) {
+  if (space.degree() > bspline::elevation_max_degree) {
     return 0.0;
   }
   const std::size_t n = b.shape()[d];
+  const auto rest = static_cast<double>(b.size() / n);
   const auto rows = static_cast<double>(n - 1) + static_cast<double>(space.num_intervals());
-  return hodograph + static_cast<double>(b.size() / n) * rows;
+  const std::vector<std::size_t> interior = interior_runs(b, d);
+  const auto degree = static_cast<std::size_t>(space.degree()) - 1;
+  const double blends = elevation_blends(interior, degree, 1);
+  const double averaged = elevation_averaged_rows(interior, degree, 1);
+  return hodograph + rest * rows + (rest + 2.0) * blends + 2.0 * rest * averaged;
 }
 
 /// The knots of the in-domain classes of direction `d` of `b`.

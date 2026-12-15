@@ -119,8 +119,9 @@ so it is legal, and it builds a degenerate space with an empty domain. So is
 _BINCOEFF_SAFE_DEGREE: Final = 61
 """Highest combined degree the exact-integer binomial kernel serves (``bincoeff_max_n``).
 
-Above it the envelope check of ``include/pantr/core/binomial.hpp`` refuses, as
-``Bspline.elevate_degree``, ``Bezier.elevate_degree`` and ``Bezier.compose`` do, so the
+Above it ``Bezier.elevate_degree`` and ``Bezier.compose`` refuse through the envelope check
+of ``include/pantr/core/binomial.hpp``, and ``Bspline.elevate_degree`` refuses at the same
+degree as a policy limit (it uses no binomial coefficients), so the
 degree-elevation probes stay at or below this bound: their job is to find something
 *else*, and a case that only rediscovered the known refusal would drown it.
 """

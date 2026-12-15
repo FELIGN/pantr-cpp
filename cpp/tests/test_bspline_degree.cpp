@@ -7,10 +7,20 @@
 // exact on a spline that is truly of the lower degree, so reducing an elevated spline must give
 // the original mapping and knot vector back; on a spline that is not, the properties the
 // construction guarantees are checked (the end values, the multiplicities, the interpolation of
-// the breakpoints in the Bezier form), not a value. Tolerances are the conservative tier of
-// `pantr::tolerance` times the control-point scale (a long accumulation, or a condition number up
-// to about 1e3): A5.9 ends with inverse knot insertions whose weights leave [0, 1], and the knot
-// spans of the cases below keep that amplification far under a thousand.
+// the breakpoints in the Bezier form), not a value.
+//
+// Tolerances. Elevation of an open direction is held to the bound derived for its kernel
+// (`bspline_test::elevation_error_bound`, `detail::degree_elevate_kernel`): each new control point
+// within `gamma_K M` of the exact elevation, `K = 6 p t + 3 t^2 - t` for degree `p` and increment
+// `t`, which by the partition of unity of the elevated basis bounds the exact difference of the
+// two curves; a `float` result is rounded once more. The nets of `values()` are multiples of 1/64,
+// which dyadic knots keep exact through an insertion, so the cases meant to exercise round-off
+// scale the net by 1/3 or put the knots on thirds and tenths.
+//
+// Everything else keeps the conservative tier of `pantr::tolerance` times the control-point scale
+// (a long accumulation, or a condition number up to about 1e3): reduction, whose accuracy has no
+// derived bound; and a periodic direction, elevated through its open form, whose conversions are
+// not in `K`.
 #include <doctest/doctest.h>
 
 #include "bspline_test_support.hpp"
@@ -21,6 +31,7 @@
 #include <pantr/core/errors.hpp>
 #include <pantr/tolerance.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -35,14 +46,18 @@ namespace bs = pantr::bspline;
 namespace oracle = bspline_oracle;
 using bspline_test::cast_all;
 using bspline_test::clamped;
+using bspline_test::clamped_runs;
 using bspline_test::Dir;
+using bspline_test::elevation_error_bound;
 using bspline_test::exact_difference;
 using bspline_test::knots_of;
 using bspline_test::make_spline;
 using bspline_test::max_difference;
 using bspline_test::message_of;
+using bspline_test::near_one;
 using bspline_test::periodic_knots;
 using bspline_test::same_space;
+using bspline_test::scaled;
 using bspline_test::sp;
 using bspline_test::tier_tolerance;
 using bspline_test::values;
@@ -89,31 +104,184 @@ const std::vector<Case1D> kCases = {
     {{clamped(3, {}), 3}, 2},
 };
 
+// The cases of elevation alone: degrees 7 to 20, a breakpoint of multiplicity 1, floor(p / 2), p or
+// p + 1 (a C^-1 jump), beside a simple knot, increments 1 and 3, and the knots on thirds and
+// tenths, so that no insertion is exact (the knots, ends included, are at least 0.1 apart: none
+// merges, in `float` neither). Reduction keeps `kCases`: its round trip is held to the tier.
+const std::vector<Case1D> kHighDegreeCases = {
+    {{clamped_runs(7, {{0.1, 1}, {0.4, 1}, {0.9, 1}}), 7}, 1},
+    {{clamped_runs(12, {{1.0 / 3.0, 6}}), 12}, 1},
+    {{clamped_runs(15, {{0.2, 15}}), 15}, 1},
+    {{clamped_runs(15, {{0.2, 16}}), 15}, 1},
+    {{clamped_runs(20, {{0.1, 1}, {0.5, 10}, {0.7, 1}}), 20}, 1},
+    {{clamped_runs(20, {{1.0 / 3.0, 1}, {2.0 / 3.0, 20}}), 20}, 1},
+    {{clamped_runs(20, {{0.3, 1}, {0.6, 21}}), 20}, 1},
+    {{clamped_runs(12, {{0.3, 1}, {0.6, 6}}), 12}, 3},
+};
+
+/// Hold the elevation of one direction to the derived bound on the exact curve difference, and
+/// check its degree, its knots and its rationality, on two nets of the case: the one of
+/// `make_spline` times 1/3, of mixed signs, off the dyadic grid so that the weights of an
+/// insertion round; and `near_one`, where the bound is at its tightest for a `float` result.
+template <class T>
+void check_same_mapping(const Case1D& c, bool rational) {
+  for (const bool bottom_of_binade : {false, true}) {
+    CAPTURE(c.dir.degree);
+    CAPTURE(c.increment);
+    CAPTURE(rational);
+    CAPTURE(bottom_of_binade);
+    const bs::Bspline<T> raw =
+        make_spline<T>({c.dir}, 2, rational, 3U + static_cast<unsigned>(c.dir.knots.size()));
+    const bs::Bspline<T> b = bottom_of_binade ? near_one<T>(raw) : scaled<T>(raw, 1.0 / 3.0);
+    const std::vector<long long> inc = {c.increment};
+    const bs::Bspline<T> e = elevate<T>(b, inc);
+
+    REQUIRE(e.degrees()[0] == static_cast<std::size_t>(c.dir.degree + c.increment));
+    CHECK(e.rational() == rational);
+    CHECK(e.cp_size() == b.cp_size());
+
+    // Every multiplicity grows by the increment, and nothing else changes.
+    const auto before = multiplicities<T>(knots_of<T>(b, 0));
+    const auto after = multiplicities<T>(knots_of<T>(e, 0));
+    REQUIRE(after.size() == before.size());
+    for (const auto& [value, mult] : before) {
+      CHECK(after.at(value) == mult + c.increment);
+    }
+
+    const double bound = elevation_error_bound<T>(b, std::span<const long long>(inc));
+    const double error = exact_difference<T>(b, e);
+    CHECK(error <= bound);
+  }
+}
+
 }  // namespace
 
 TEST_CASE_TEMPLATE("degree elevation: the elevated spline is the same mapping", T, double, float) {
   for (const bool rational : {false, true}) {
     for (const Case1D& c : kCases) {
-      CAPTURE(c.dir.degree);
-      CAPTURE(c.increment);
-      CAPTURE(rational);
-      const bs::Bspline<T> b =
-          make_spline<T>({c.dir}, 2, rational, 3U + static_cast<unsigned>(c.dir.knots.size()));
-      const bs::Bspline<T> e = elevate<T>(b, {c.increment});
+      check_same_mapping<T>(c, rational);
+    }
+  }
+}
 
-      REQUIRE(e.degrees()[0] == static_cast<std::size_t>(c.dir.degree + c.increment));
-      CHECK(e.rational() == rational);
-      CHECK(e.cp_size() == b.cp_size());
+TEST_CASE_TEMPLATE("degree elevation: the same mapping at high degree with round-off exercised", T,
+                   double, float) {
+  for (const bool rational : {false, true}) {
+    for (const Case1D& c : kHighDegreeCases) {
+      check_same_mapping<T>(c, rational);
+    }
+  }
+}
 
-      // Every multiplicity grows by the increment, and nothing else changes.
-      const auto before = multiplicities<T>(knots_of<T>(b, 0));
-      const auto after = multiplicities<T>(knots_of<T>(e, 0));
-      REQUIRE(after.size() == before.size());
-      for (const auto& [value, mult] : before) {
-        CHECK(after.at(value) == mult + c.increment);
+TEST_CASE("degree elevation: the same mapping on knots far from the origin") {
+  // The bug it catches: a weight formed from absolute knot values, `x / den - lo / den`, where it
+  // is the knot differences that carry the information. A scale of the knots cannot show it (the
+  // ratio of the two terms stays the same); a shift can: the bound holds at every shift, since a
+  // weight is a ratio of differences of stored knots. A shift by a power of two moves the knots
+  // exactly; 1e6 + 0.1 does not, and the stored sums are the knots. Only `double`: a `float` knot
+  // at that distance is coarser than the merging tolerance of its space.
+  for (const double shift : {0x1p20, 1e6 + 0.1}) {
+    for (const bool rational : {false, true}) {
+      for (const Case1D& c : kHighDegreeCases) {
+        CAPTURE(shift);
+        CAPTURE(rational);
+        CAPTURE(c.dir.degree);
+        Dir shifted = c.dir;
+        for (double& knot : shifted.knots) {
+          knot += shift;
+        }
+        const bs::Bspline<double> b =
+            scaled<double>(make_spline<double>({shifted}, 2, rational,
+                                               3U + static_cast<unsigned>(shifted.knots.size())),
+                           1.0 / 3.0);
+        const std::vector<long long> inc = {c.increment};
+        const bs::Bspline<double> e = elevate<double>(b, inc);
+        const double bound = elevation_error_bound<double>(b, std::span<const long long>(inc));
+        const double error = exact_difference<double>(b, e);
+        CHECK(error <= bound);
       }
+    }
+  }
+}
 
-      CHECK(exact_difference<T>(b, e) <= tier_tolerance(b));
+TEST_CASE_TEMPLATE(
+    "degree elevation: a simple knot before a heavy one at high degree is the same mapping", T,
+    double, float) {
+  // The elevated spline is the same mapping on a clamped vector where an interior knot is followed
+  // by one of at least two more copies, from degree 10 (issue #163). The oracle is the definition
+  // of elevation, not another elevator: the two curves are the same mapping, so their exact
+  // difference is at most the coefficient error, the derived bound. The cases run from degree 10
+  // with multiplicity 3 to degree 20 with a heavy knot of multiplicity 10, and (14, 2, 5) puts a
+  // double knot before the heavy one.
+  struct Region {
+    int degree;
+    int simple;
+    int heavy;
+  };
+  for (const bool rational : {false, true}) {
+    for (const Region& r : {Region{10, 1, 3}, Region{11, 1, 4}, Region{12, 1, 5}, Region{14, 1, 7},
+                            Region{14, 2, 5}, Region{20, 1, 10}}) {
+      CAPTURE(r.degree);
+      CAPTURE(r.simple);
+      CAPTURE(r.heavy);
+      CAPTURE(rational);
+      const std::vector<Dir> dirs = {
+          {clamped_runs(r.degree, {{0.25, r.simple}, {0.5, r.heavy}}), r.degree}};
+      const bs::Bspline<T> b = scaled<T>(
+          make_spline<T>(dirs, 2, rational, 5U + static_cast<unsigned>(r.degree)), 1.0 / 3.0);
+      const std::vector<long long> inc = {1};
+      const bs::Bspline<T> e = elevate<T>(b, inc);
+      const double bound = elevation_error_bound<T>(b, std::span<const long long>(inc));
+      const double error = exact_difference<T>(b, e);
+      CHECK(error <= bound);
+    }
+  }
+}
+
+TEST_CASE("degree elevation: a float net elevates to the double result within both bounds") {
+  // The kernel works in `double` for both storage types and rounds a `float` result once, so each
+  // result is within its own derived bound of the same exact elevation, that of the stored
+  // control points (which a double net holds exactly): the two differ by at most the sum of the
+  // bounds, coefficient by coefficient. Two instances of one kernel is the weakest oracle class,
+  // but the bound is derived, and the check reads the coefficients where the curve difference
+  // averages their errors away. The bug it catches is a blend rounded to the storage type (the
+  // window of a piece held in `float`), whose error stays under the curve bound of a net of mixed
+  // signs, and over the coefficient bound of `near_one`.
+  for (const bool rational : {false, true}) {
+    for (const Case1D& c : kHighDegreeCases) {
+      for (const bool bottom_of_binade : {false, true}) {
+        CAPTURE(c.dir.degree);
+        CAPTURE(c.increment);
+        CAPTURE(rational);
+        CAPTURE(bottom_of_binade);
+        const bs::Bspline<float> raw = make_spline<float>(
+            {c.dir}, 2, rational, 3U + static_cast<unsigned>(c.dir.knots.size()));
+        const bs::Bspline<float> float_net =
+            bottom_of_binade ? near_one<float>(raw) : scaled<float>(raw, 1.0 / 3.0);
+        // The same knots and the same stored values, as doubles: exact.
+        const std::vector<float> float_knots = knots_of<float>(float_net, 0);
+        const std::vector<Dir> double_dirs = {
+            {std::vector<double>(float_knots.begin(), float_knots.end()), c.dir.degree}};
+        const std::vector<double> double_values(float_net.control_points().begin(),
+                                                float_net.control_points().end());
+        const bs::Bspline<double> double_net(bspline_test::space_of<double>(double_dirs),
+                                             sp(double_values), rational);
+
+        const std::vector<long long> inc = {c.increment};
+        const bs::Bspline<float> e_float = elevate<float>(float_net, inc);
+        const bs::Bspline<double> e_double = elevate<double>(double_net, inc);
+        const double bound =
+            elevation_error_bound<float>(float_net, std::span<const long long>(inc)) +
+            elevation_error_bound<double>(double_net, std::span<const long long>(inc));
+        REQUIRE(e_float.control_points().size() == e_double.control_points().size());
+        const std::span<const float> got = e_float.control_points();
+        const std::span<const double> want = e_double.control_points();
+        double worst = 0.0;
+        for (std::size_t i = 0; i < got.size(); ++i) {
+          worst = (std::max)(worst, std::abs(static_cast<double>(got[i]) - want[i]));
+        }
+        CHECK(worst <= bound);
+      }
     }
   }
 }
@@ -122,7 +290,7 @@ TEST_CASE_TEMPLATE("degree elevation: surfaces and volumes, one direction at a t
                    float) {
   const std::vector<Dir> dirs = {{clamped(2, {0.5}), 2}, {clamped(3, {0.25, 0.75}), 3}};
   for (const bool rational : {false, true}) {
-    const bs::Bspline<T> b = make_spline<T>(dirs, 2, rational, 41U);
+    const bs::Bspline<T> b = scaled<T>(make_spline<T>(dirs, 2, rational, 41U), 1.0 / 3.0);
     for (const std::vector<long long>& inc :
          {std::vector<long long>{1, 0}, std::vector<long long>{0, 2},
           std::vector<long long>{1, 1}}) {
@@ -137,14 +305,20 @@ TEST_CASE_TEMPLATE("degree elevation: surfaces and volumes, one direction at a t
           CHECK(same_space(e.space().spaces()[d], b.space().spaces()[d]));
         }
       }
-      CHECK(exact_difference<T>(b, e) <= tier_tolerance(b));
+      // Each elevated direction adds its own error, the bound composing them.
+      const double bound = elevation_error_bound<T>(b, std::span<const long long>(inc));
+      const double error = exact_difference<T>(b, e);
+      CHECK(error <= bound);
     }
   }
   const std::vector<Dir> vol = {
       {clamped(1, {0.5}), 1}, {clamped(2, {0.5}), 2}, {clamped(2, {}), 2}};
-  const bs::Bspline<T> v = make_spline<T>(vol, 1, false, 5U);
-  const bs::Bspline<T> ev = elevate<T>(v, {1, 1, 1});
-  CHECK(exact_difference<T>(v, ev) <= tier_tolerance(v));
+  const bs::Bspline<T> v = scaled<T>(make_spline<T>(vol, 1, false, 5U), 1.0 / 3.0);
+  const std::vector<long long> all = {1, 1, 1};
+  const bs::Bspline<T> ev = elevate<T>(v, all);
+  const double bound = elevation_error_bound<T>(v, std::span<const long long>(all));
+  const double error = exact_difference<T>(v, ev);
+  CHECK(error <= bound);
 }
 
 TEST_CASE_TEMPLATE("degree elevation: a periodic direction is elevated through its open form", T,
@@ -178,14 +352,16 @@ TEST_CASE_TEMPLATE("degree elevation: a periodic direction is elevated through i
   CHECK(exact_difference<T>(b, e) <= tier_tolerance(b));
 }
 
-TEST_CASE("degree elevation: the largest degree the binomial kernel serves, and one past it") {
-  // A quadratic elevated to the envelope of the exact-integer binomial kernel (61) is the same
-  // mapping; one past it is refused, in the direction it names, with the kernel's message.
+TEST_CASE("degree elevation: the largest degree it accepts, and one past it") {
+  // A quadratic elevated to the degree limit of elevation (61) is the same mapping; one past it is
+  // refused, in the direction it names, with the message that states the limit.
   const std::vector<Dir> dirs = {{clamped(2, {}), 2}};
   const bs::Bspline<double> b = make_spline<double>(dirs, 1, false, 2U);
   const bs::Bspline<double> e = elevate<double>(b, {pantr::bincoeff_max_n - 2});
   REQUIRE(e.degrees()[0] == static_cast<std::size_t>(pantr::bincoeff_max_n));
-  CHECK(exact_difference<double>(b, e) <= tier_tolerance(b));
+  CHECK(exact_difference<double>(b, e) <=
+        elevation_error_bound<double>(2, pantr::bincoeff_max_n - 2,
+                                      oracle::max_abs_control_point<double>(b)));
 
   const auto message = [](long long inc) {
     const std::vector<Dir> d = {{clamped(2, {}), 2}};
@@ -193,28 +369,25 @@ TEST_CASE("degree elevation: the largest degree the binomial kernel serves, and 
     return message_of([&] { static_cast<void>(elevate<double>(s, {inc})); });
   };
   const std::string tail =
-      " needs binomial coefficients up to C(62, k), beyond the largest upper index 61 that pantr's "
-      "exact-integer binomial kernel can compute without an int64 overflow. Past that the "
-      "coefficients wrap silently and the result is corrupted rather than merely inaccurate.";
+      " exceeds the largest degree that B-spline elevation accepts, 61, a limit fixed by policy.";
   CHECK(message(pantr::bincoeff_max_n - 1) ==
         "Degree elevation to degree 62 in direction 0" + tail);
   // A degree that is exactly the largest `long long` is refused with that number, which is true.
   constexpr long long top = (std::numeric_limits<long long>::max)();
   CHECK(message(top - 2).find("Degree elevation to degree 9223372036854775807 in direction 0 "
-                              "needs binomial coefficients") == 0);
+                              "exceeds the largest degree") == 0);
   // An increment past what a degree can hold is refused, not wrapped, and the message states the
   // bound the request exceeds and not a degree it is not: `2 + top` is not `top`.
   CHECK(message(top) ==
         "Degree elevation to a degree above 9223372036854775807 in direction 0 is far beyond the "
-        "largest degree, 61, that pantr's exact-integer binomial kernel can serve without an int64 "
-        "overflow.");
+        "largest degree that B-spline elevation accepts, 61, a limit fixed by policy.");
 
   // The direction is named: the second of two.
   const std::vector<Dir> two = {{clamped(2, {}), 2}, {clamped(2, {}), 2}};
   const bs::Bspline<double> s = make_spline<double>(two, 1, false, 2U);
   CHECK(message_of([&] {
           static_cast<void>(elevate<double>(s, {0, pantr::bincoeff_max_n - 1}));
-        }).find("Degree elevation to degree 62 in direction 1 needs") == 0);
+        }).find("Degree elevation to degree 62 in direction 1 exceeds") == 0);
 }
 
 TEST_CASE("degree elevation: refusals and their messages") {
@@ -234,8 +407,8 @@ TEST_CASE("degree elevation: refusals and their messages") {
         "<no exception>");
   const std::string got =
       message_of([&] { static_cast<void>(elevate<double>(unclamped, {0, 1})); });
-  CHECK(got.find("Degree elevation in direction 1 needs a clamped knot vector: A5.9 takes the "
-                 "first 3 coefficients as the first Bézier segment") == 0);
+  CHECK(got.find("Degree elevation in direction 1 needs a clamped knot vector: elevation raises "
+                 "the multiplicity of every knot, the end knots included") == 0);
   CHECK(got.find("this vector does not open or close with one.") != std::string::npos);
   const std::vector<Dir> half = {{{0, 0, 0, 0.5, 1, 2, 3}, 2}};
   const bs::Bspline<double> half_open = make_spline<double>(half, 1, false, 1U);
@@ -271,6 +444,165 @@ TEST_CASE("degree elevation: refusals and their messages") {
         }) ==
         "Degree elevation cannot walk a knot vector that repeats the knot 0.1 4 times at "
         "degree 2: a knot may repeat at most degree + 1 = 3 times.");
+}
+
+namespace {
+
+/// What the raw 1D elevation entry says to `knots` at `degree` over a net of ones of the matching
+/// number of rows (so that only the knots can be refused), or the marker of no refusal.
+template <class T>
+std::string raw_elevation_message(const std::vector<T>& knots, int degree) {
+  const std::size_t rows = knots.size() - static_cast<std::size_t>(degree) - 1;
+  const std::vector<T> ctrl(rows, T{1});
+  return message_of([&] {
+    static_cast<void>(bs::elevate_degree_1d<T>(
+        degree, pantr::mdview<const T, 2>(ctrl.data(), rows, 1), sp(knots), 1));
+  });
+}
+
+/// A knot vector a raw call can be handed, with a name for the failure message.
+struct RawKnots {
+  std::string name;
+  std::vector<double> knots;
+  int degree;
+};
+
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("raw degree elevation: unsorted knots and NaN are refused", T, double, float) {
+  // The kernel finds pieces by binary search, which an unsorted vector (one no space holds) sends
+  // the wrong way, and a NaN knot ends every ordering. Each vector below is clamped and of a size
+  // that matches its net, so only the order check can refuse it; the same vector sorted, the
+  // control, is accepted.
+  const std::string message = "knots must be non-decreasing";
+  for (const RawKnots& c : {RawKnots{"decreasing interior", {0, 0, 0, 0.75, 0.5, 1, 1, 1}, 2},
+                            RawKnots{"NaN interior", {0, 0, 0, 0.25, kNaN, 1, 1, 1}, 2},
+                            RawKnots{"NaN first", {kNaN, 0, 0, 0.5, 0.75, 1, 1, 1}, 2},
+                            RawKnots{"NaN last", {0, 0, 0, 0.5, 0.75, 1, 1, kNaN}, 2}}) {
+    CAPTURE(c.name);
+    CHECK(raw_elevation_message<T>(cast_all<T>(c.knots), c.degree) == message);
+  }
+  const std::vector<T> sorted = cast_all<T>({0, 0, 0, 0.5, 0.75, 1, 1, 1});
+  CHECK(raw_elevation_message<T>(sorted, 2) == "<no exception>");
+}
+
+TEST_CASE_TEMPLATE("raw degree elevation: knots that span no finite length are refused", T, double,
+                   float) {
+  // An infinite knot ends in a weight `inf / inf`, a NaN that then spreads over the new control
+  // points; the vectors are sorted and clamped, so only the span check can refuse them.
+  const std::string prefix = "knots must span a finite length";
+  for (const RawKnots& c :
+       {RawKnots{"+inf last run", {0, 0, 0, 0.5, kInf, kInf, kInf}, 2},
+        RawKnots{"-inf first run", {-kInf, -kInf, -kInf, 0, 1, 1, 1}, 2},
+        RawKnots{"both ends infinite", {-kInf, -kInf, -kInf, 0, kInf, kInf, kInf}, 2}}) {
+    CAPTURE(c.name);
+    CHECK(raw_elevation_message<T>(cast_all<T>(c.knots), c.degree).find(prefix) == 0);
+  }
+}
+
+TEST_CASE(
+    "raw degree elevation: a span past the double range is refused and one inside it is not") {
+  // Every knot is finite and the vector is sorted and clamped, yet `back - front` overflows to
+  // infinity, a denominator no weight survives (issue #163). A span of 1.4e308, which
+  // is finite, is elevated: the net of ones stays ones, the exact elevation of a constant.
+  const std::vector<double> past = {-1.5e308, -1.5e308, -1.5e308, -1.5e308, 5e307,
+                                    1e308,    1.5e308,  1.5e308,  1.5e308,  1.5e308};
+  CHECK(raw_elevation_message<double>(past, 3).find("knots must span a finite length") == 0);
+
+  const std::vector<double> inside = {-7e307, -7e307, -7e307, -7e307, 2.5e307,
+                                      5e307,  7e307,  7e307,  7e307,  7e307};
+  CHECK(raw_elevation_message<double>(inside, 3) == "<no exception>");
+  const std::vector<double> ones(6, 1.0);
+  const bs::KnotsAndCtrl<double> res = bs::elevate_degree_1d<double>(
+      3, pantr::mdview<const double, 2>(ones.data(), 6, 1), sp(inside), 1);
+  const double bound = elevation_error_bound<double>(3, 1, 1.0);
+  for (std::size_t i = 0; i < res.ctrl.size(); ++i) {
+    CHECK(std::abs(res.ctrl.data()[i] - 1.0) <= bound);
+  }
+}
+
+TEST_CASE_TEMPLATE("raw degree elevation: a high-degree elevation within the derived bound", T,
+                   double, float) {
+  // The raw entry returns knots and control points, which are read back as a spline and compared
+  // with the original in exact arithmetic, as the checks of `elevate_degree` are.
+  struct Raw {
+    int degree;
+    std::vector<bspline_test::KnotRun> runs;
+    int increment;
+  };
+  for (const Raw& c : {Raw{16, {{0.3, 1}, {0.6, 8}}, 1}, Raw{15, {{0.2, 15}}, 2}}) {
+    CAPTURE(c.degree);
+    CAPTURE(c.increment);
+    const std::vector<Dir> dirs = {{clamped_runs(c.degree, c.runs), c.degree}};
+    const bs::Bspline<T> b = scaled<T>(make_spline<T>(dirs, 2, false, 71U), 1.0 / 3.0);
+    const std::span<const T> net = b.control_points();
+    const bs::KnotsAndCtrl<T> res =
+        bs::elevate_degree_1d<T>(c.degree, pantr::mdview<const T, 2>(net.data(), b.shape()[0], 2),
+                                 b.space().spaces()[0].knots(), c.increment);
+
+    // Every multiplicity grew by the increment.
+    const auto before = multiplicities<T>(knots_of<T>(b, 0));
+    const auto after = multiplicities<T>(res.knots);
+    REQUIRE(after.size() == before.size());
+    for (const auto& [value, mult] : before) {
+      CHECK(after.at(value) == mult + c.increment);
+    }
+
+    const std::vector<Dir> elevated_dirs = {
+        {std::vector<double>(res.knots.begin(), res.knots.end()), c.degree + c.increment}};
+    const bs::Bspline<T> e(bspline_test::space_of<T>(elevated_dirs),
+                           std::span<const T>(res.ctrl.data(), res.ctrl.size()), false);
+    const double bound =
+        elevation_error_bound<T>(c.degree, c.increment, oracle::max_abs_control_point<T>(b));
+    const double error = exact_difference<T>(b, e);
+    CHECK(error <= bound);
+  }
+}
+
+TEST_CASE("degree elevation bound: the counts of its derivation evaluated exactly") {
+  // The helper that every elevation test above is held to is itself held to the closed forms of
+  // its derivation, in exact rationals: `gamma_K` for `K = 6 p t + 3 t^2 - t` (the counts below
+  // are those of the derivation, 20 for (3, 1), 46 for (3, 2), 114 for (5, 3), 11092 for (2, 59)),
+  // and for two directions `(1 + gamma_K1) (1 + gamma_K2) - 1`. The helper evaluates in `double`
+  // with a few chained operations, each within `u` relative: eight `u` bound the whole.
+  const oracle::Rational u(oracle::Integer(1), oracle::power_of_two(53));
+  const auto gamma = [&u](long long k) {
+    return oracle::Rational(k) * u / (1 - oracle::Rational(k) * u);
+  };
+  const double slack = 8.0 * 0x1p-53;
+  struct Counts {
+    int degree;
+    long long increment;
+    long long k;
+  };
+  for (const Counts& c :
+       {Counts{3, 1, 20}, Counts{3, 2, 46}, Counts{5, 3, 114}, Counts{2, 59, 11092}}) {
+    CAPTURE(c.degree);
+    CAPTURE(c.increment);
+    const oracle::Rational want = gamma(c.k);
+    CHECK(oracle::within(elevation_error_bound<double>(c.degree, c.increment, 1.0), want,
+                         slack * static_cast<double>(want)));
+  }
+  // Two directions: the second starts from control points within `1 + E` of the first.
+  const std::vector<bspline_test::ElevationStep> two = {{.degree = 3, .increment = 1},
+                                                        {.degree = 3, .increment = 2}};
+  const oracle::Rational both = (1 + gamma(20)) * (1 + gamma(46)) - 1;
+  CHECK(oracle::within(
+      elevation_error_bound<double>(std::span<const bspline_test::ElevationStep>(two), 1.0), both,
+      slack * static_cast<double>(both)));
+  // `float` rounds once more: `gamma_K (1 + u32) + u32`, and half the smallest subnormal.
+  const oracle::Rational u32(oracle::Integer(1), oracle::power_of_two(24));
+  const oracle::Rational half_subnormal(oracle::Integer(1), oracle::power_of_two(150));
+  const oracle::Rational single = gamma(20) * (1 + u32) + u32 + half_subnormal;
+  CHECK(oracle::within(elevation_error_bound<float>(3, 1, 1.0), single,
+                       slack * static_cast<double>(single)));
+  // The bound scales with `M`, and a direction left alone costs nothing.
+  CHECK(elevation_error_bound<double>(3, 0, 1.0) == 0.0);
+  CHECK(oracle::within(elevation_error_bound<double>(3, 1, 4.0), 4 * gamma(20),
+                       slack * 4.0 * static_cast<double>(gamma(20))));
 }
 
 TEST_CASE_TEMPLATE("degree reduction: an elevated spline reduces back to the original", T, double,
@@ -588,10 +920,12 @@ TEST_CASE_TEMPLATE("degree elevation and reduction: random knot vectors, every m
     CAPTURE(c.increment);
     const bs::Bspline<T> b =
         make_spline<T>({{c.knots, c.degree}}, 2, (n % 3) == 0, static_cast<unsigned>(n));
-    const bs::Bspline<T> e = elevate<T>(b, {c.increment});
+    const std::vector<long long> inc = {c.increment};
+    const bs::Bspline<T> e = elevate<T>(b, inc);
     REQUIRE(e.control_points().size() ==
             static_cast<std::size_t>(e.space().spaces()[0].num_basis()) * e.cp_size());
-    CHECK(exact_difference<T>(b, e) <= tier_tolerance(b));
+    CHECK(exact_difference<T>(b, e) <=
+          elevation_error_bound<T>(b, std::span<const long long>(inc)));
     if (c.degree >= 1) {
       const bs::Bspline<T> back = reduce<T>(e, {c.increment});
       CHECK(knots_of<T>(back, 0) == knots_of<T>(b, 0));

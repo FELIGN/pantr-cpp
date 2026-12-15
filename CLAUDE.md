@@ -81,6 +81,13 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 > out does not clear it: pass `-DFETCHCONTENT_FULLY_DISCONNECTED=OFF` in `CPP_CMAKE_ARGS`. This
 > checkout's own extension is whatever its last `make ext` built, not
 > necessarily `main`: to learn what `main` does, build a worktree of `main` the same way.
+> The stale-source check reads mtimes, not content: a comment-only header edit, or a `git
+> checkout` that restores a header in such a worktree, stops the next pytest until `make ext`.
+
+> **A GIL estimate counts the kernel's work, not its output.** `ReleaseIfLong` reads the `*_ops`
+> estimate in `bindings/src`; one counting output scalars (as degree elevation's once did) holds
+> the GIL through a kernel cubic in the degree. A long case in `tests/test_gil_release.py` at a
+> high degree, seen failing first, is what catches it.
 
 > **A test filter that matches nothing passes.** doctest's `-tc` splits its argument on commas, so
 > a test name containing one selects nothing; `ctest -R` is a case-sensitive regex (`-R thb` skips

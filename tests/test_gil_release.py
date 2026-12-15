@@ -88,6 +88,7 @@ from pantr._testing import oslo_rows, reduction_cache_clear
 from pantr.bezier import Bezier, fit_bezier
 from pantr.bspline import (
     Bspline,
+    BsplineSpace,
     BsplineSpace1D,
     create_uniform_space,
     fit_bspline,
@@ -104,6 +105,7 @@ from pantr.cad import (
 from pantr.geometry import AABB
 from pantr.grid import cell_quadrature, partition_grid, uniform_grid
 from pantr.quad import gauss_legendre_quadrature
+from tests.test_bincoeff_envelope import ELEVATION_LIMIT_MSG
 
 _WAKE_PERIOD = 0.001
 _MIN_DURATION = 0.02  # the floor never goes under this: a shorter call is within a few wakes
@@ -602,7 +604,14 @@ def _first_query(cells: int | list[int]) -> _Setup:
 # of the other extents and the coordinates.
 
 
-def _spline(degree: int, intervals: list[int], rank: int, *, periodic: bool = False) -> Bspline:
+type _Spec = tuple[int | list[int], list[int]]
+"""A B-spline of uniform knots: its degree, one for all directions or one for each, and its
+intervals per direction."""
+
+
+def _spline(
+    degree: int | list[int], intervals: list[int], rank: int, *, periodic: bool = False
+) -> Bspline:
     """A B-spline of uniform knots and random control points."""
     space = create_uniform_space(degree, intervals, periodic=periodic)
     return Bspline(space, _rng().random((*space.num_basis, rank)))
@@ -685,6 +694,34 @@ def _refused(setup: _Setup, match: str) -> _Setup:
     return refusing_setup
 
 
+def _refused_after_work(setup: _Setup, match: str) -> _Setup:
+    """Time the call ``setup`` prepares, which does real work and then refuses its arguments.
+
+    The refusal is checked with no Python call after the compiled one returns. ``pytest.raises``
+    makes several, and a held call hands the GIL to the ticker at the first, which has waited for it
+    throughout: the ticker gets one tick in, and while the calling thread waits for the GIL back,
+    probably descheduled, it can get in enough more to pass the held call on a loaded host (seen
+    with the mutant of the break-it runs, not explained). ``match`` is a plain substring of the
+    message, not a pattern.
+    """
+
+    def refusing_setup() -> Callable[[], object]:
+        call = setup()
+
+        def refused() -> object:
+            try:
+                call()
+            except ValueError as error:
+                if match not in error.args[0]:
+                    raise
+                return None
+            raise AssertionError(f"not refused, as it must be (message with {match!r})")
+
+        return refused
+
+    return refusing_setup
+
+
 def _linear_space(intervals: int) -> BsplineSpace1D:
     """A clamped degree-1 space of uniform knots."""
     return BsplineSpace1D(np.concatenate(([0.0], np.linspace(0.0, 1.0, intervals + 1), [1.0])), 1)
@@ -735,11 +772,7 @@ def _subdivision_knots(intervals: int, count: int = 2) -> _Setup:
 
 
 def _make_compat(
-    first: tuple[int, list[int]],
-    second: tuple[int, list[int]],
-    axes: list[int] | None = None,
-    *,
-    rank: int = 3,
+    first: _Spec, second: _Spec, axes: list[int] | None = None, *, rank: int = 3
 ) -> _Setup:
     """Make two B-splines compatible, each given as its degree and its intervals per direction."""
 
@@ -751,15 +784,31 @@ def _make_compat(
     return setup
 
 
-def _ruled(intervals: int, more: int, *, rank: int = 3) -> _Setup:
-    """The ruled volume between cubic surfaces of ``intervals`` and ``intervals + more``."""
+def _join_pair(first: _Spec, second: _Spec, *, axis: int = 0, rank: int = 3) -> _Setup:
+    """Join two B-splines along direction ``axis``, each given as its degree and its intervals."""
 
     def setup() -> Callable[[], object]:
-        a = _spline(3, [intervals, intervals], rank)
-        b = _spline(3, [intervals + more, intervals + more], rank)
+        a = _spline(first[0], first[1], rank)
+        b = _spline(second[0], second[1], rank)
+        return lambda: join(a, b, axis)
+
+    return setup
+
+
+def _ruled_pair(first: _Spec, second: _Spec, *, rank: int = 3) -> _Setup:
+    """Ruled construction between two B-splines, each given as its degree and its intervals."""
+
+    def setup() -> Callable[[], object]:
+        a = _spline(first[0], first[1], rank)
+        b = _spline(second[0], second[1], rank)
         return lambda: create_ruled(a, b)
 
     return setup
+
+
+def _ruled(intervals: int, more: int, *, rank: int = 3) -> _Setup:
+    """The ruled volume between cubic surfaces of ``intervals`` and ``intervals + more``."""
+    return _ruled_pair((3, [intervals] * 2), (3, [intervals + more] * 2), rank=rank)
 
 
 def _revolution(intervals: int, *, stretch: int = 1) -> _Setup:
@@ -807,12 +856,23 @@ def _volume_and_faces(intervals: int) -> list[Any]:
     return [v._h, *(cast("Bspline", v.boundary(a, side))._h for a, side in sides)]
 
 
-def _join(intervals: list[int], *, rank: int = 3) -> _Setup:
-    """Join the two halves of a random cubic B-spline split along direction 0."""
+def _join(intervals: list[int], *, rank: int = 3, degree: int = 3) -> _Setup:
+    """Join the two halves of a random B-spline split along direction 0, a cubic by default."""
 
     def setup() -> Callable[[], object]:
-        left, right = _spline(3, intervals, rank).split(0, 0.5)
+        left, right = _spline(degree, intervals, rank).split(0, 0.5)
         return lambda: join(left, right, 0)
+
+    return setup
+
+
+def _join_elevated(intervals: int, *, rank: int) -> _Setup:
+    """Join a degree-19 curve to a degree-20 one, which elevates the first inside the call."""
+
+    def setup() -> Callable[[], object]:
+        left, right = _spline(19, [intervals], rank).split(0, 0.5)
+        higher = right.elevate_degree(1)
+        return lambda: join(left, higher, 0)
 
     return setup
 
@@ -914,9 +974,35 @@ SETUPS: dict[str, _Sized] = {
     ),
     # The 4.5e6 + 3 knots, each read for the classes.
     "compute_uniform_subdivision_knots": lambda s: _subdivision_knots(4_500_000 * s),
-    # rest * (n + increment * intervals) = 3000 * (1000 + 997).
+    # rest * (n + increment * intervals) + (rest + 2) * blends + 2 * rest * averaged = 3000 * (1000
+    # + 997) + 3002 * 1992 + 2 * 3000 * 1995, the blends ``elevation_blends`` and the averaged rows
+    # ``elevation_averaged_rows`` (``bindings/src/arrays.hpp``) count for a cubic on 997 uniform
+    # intervals.
     "elevate_degree": lambda s: _on_spline(
         3, [997, 997], 3 * s, lambda b: b.elevate_degree([1, 0])
+    ),
+    # At high degree the blends dominate: 32 s * (220 + 200) + (32 s + 2) * 189468 + 2 * 32 s * 418
+    # for a degree-20 curve on 200 uniform intervals. Counting the stored rows alone, 32 s * 420,
+    # would keep the GIL over every scale this case grows to. The scale multiplies the coordinates
+    # by 32: the blends' count does not grow with them, so 2^22 operations (``gil_release_min_ops``)
+    # take 21 or more, and at s = 1 the estimate is 6482104, 1.55 times 2^22. At fewer, a build that
+    # reaches the floor at s = 1, a sanitized one, holds the GIL through the call.
+    "elevate_degree degree 20": lambda s: _on_spline(
+        20, [200], 32 * s, lambda b: b.elevate_degree(1)
+    ),
+    # No blends (``elevation_blends`` counts none while every interior multiplicity exceeds the
+    # degree less 2, as on simple knots at degree 2), so the estimate is the stored rows and the
+    # averaging of the new control points, ``elevation_ops``: 3 s * (4003 + 20 * 4000) + 2 * 3 s *
+    # 920000 for a quadratic on 4000 uniform intervals raised by 20. Counting the rows alone
+    # would keep the GIL over every scale this case grows to.
+    "elevate_degree degree 2": lambda s: _on_spline(
+        2, [4000], 3 * s, lambda b: b.elevate_degree(20)
+    ),
+    # As elevate_degree degree 20, for the degree-20 hodograph of a degree-21 curve on 200 uniform
+    # intervals re-elevated to degree 21: 2 * 32 s * 220 + 32 s * 420 + (32 s + 2) * 189468 blends +
+    # 2 * 32 s * 418. At s = 1 the estimate is 6496184, 1.55 times 2^22.
+    "derivative keep_degree degree 21": lambda s: _on_spline(
+        21, [200], 32 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
     # rest * (intervals * (q + 1) (p + 1) + removals * (q + intervals)), one forced removal at each
     # of the 214 interior knots: 654 * (215 * 12 + 214 * 217).
@@ -930,6 +1016,7 @@ SETUPS: dict[str, _Sized] = {
     # transposed copy) and restores it.
     "derivative": lambda s: _on_spline(3, [1097, 1097], 3 * s, lambda b: b.derivative(1)),
     # As derivative, plus rest * (n - 1 + intervals) for the elevation: 2700 * (2 * 899 + 1796).
+    # ``elevation_blends`` counts no blends for the quadratic hodograph on simple knots.
     "derivative keep_degree": lambda s: _on_spline(
         3, [897, 897], 3 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
@@ -943,9 +1030,11 @@ SETUPS: dict[str, _Sized] = {
     # searched for in the union of them all (``std::lower_bound``, at least floor(log2(M + 1))
     # comparisons over M >= 499999 entries): 2 * 499999 * 18.
     "make_compat knots": lambda s: _make_compat((1, [500_000 * s]), (1, [500_000 * s])),
-    # The quadratic surface is elevated, ``rest * (n + intervals)`` per direction, and the cubic
-    # then receives a copy of each of its 799 interior knots: 2 * (2406 * 1602 + 2409 * (1602 * 4
-    # - 12)), with the merge's searches beside them.
+    # The quadratic surface is elevated, ``rest * (n + intervals)`` per direction (with no blends
+    # counted: ``elevation_blends`` counts none at degree 2 on simple knots) and the averaging of
+    # its new control points, 2 * 2406 * 1600 per direction, and the cubic then receives a copy of
+    # each of its 799 interior knots: 2 * (2406 * 1602 + 2 * 2406 * 1600 + 2409 * (1602 * 4 - 12)),
+    # with the merge's searches beside them.
     "make_compat elevated": lambda s: _make_compat((3, [800, 800]), (2, [800, 800]), rank=3 * s),
     # make_compat's estimate (above) for surfaces of 500^2 and 501^2 intervals, plus twice their
     # two nets, stacked and copied.
@@ -963,6 +1052,52 @@ SETUPS: dict[str, _Sized] = {
     # As join, for the two halves of a curve of 1.2e6 intervals: 4 * 600003 * 3, where the joined
     # net alone, without the knot removal, is below the threshold.
     "join curves": lambda s: _join([1_200_000], rank=3 * s),
+    # As elevate_degree degree 20, for the degree-19 half, of 200 intervals, of a curve on 400
+    # uniform intervals, elevated by one to join the degree-20 half: 32 s * (219 + 200) + (32 s + 2)
+    # * 163522 blends + 2 * 32 s * 417 averaged rows, and 4 * 32 s * 220 for the joined net.
+    # At s = 1 the estimate is 5628004, 1.34 times 2^22.
+    "join elevated": lambda s: _join_elevated(400, rank=32 * s),
+    # Two inputs of one degree above the elevation limit are not refused, whatever the degree: no
+    # elevation is asked, so each call does its ordinary work, and its estimate counts it.
+    # refinement_ops for the 29998 interior knots the two-interval curve lacks, 3 s * ((64 + 29998)
+    # * 63 - 3906), with the merge's searches beside it.
+    "make_compat degree 62": lambda s: _make_compat((62, [30_000]), (62, [2]), rank=3 * s),
+    # Four times the larger half's net, 50062 * 40 values, as join does at degree 3.
+    "join degree 62": lambda s: _join([100_000], rank=40 * s, degree=62),
+    # Calls refused after real work: ``make_compat_ops`` and ``join_ops`` (``bindings/src/cad.cpp``)
+    # count what ran before the refusal. Bug caught: an estimate of 0 for any call that ends in
+    # the refusal, which holds the GIL over that work. Where the refused input comes first nothing
+    # runs before it, and the call is short (SHORT_CALLS).
+    # Spline 0, of degrees 40 and 62 on 40 by 1 intervals, is raised to degree 60 along direction 0;
+    # then spline 1, of degrees 60 and 5, to degree 62 along direction 1: refused. The elevation
+    # counts 189 s * (80 + 20 * 40) + (189 s + 2) * 752406 blends (``elevation_blends``,
+    # ``bindings/src/arrays.hpp``) and 2 * 189 s * 9960 for the averaged rows, for 63 * 3 s values
+    # per row.
+    "make_compat refused after an elevation": lambda s: _refused_after_work(
+        _make_compat(([40, 62], [40, 1]), ([60, 5], [40, 1]), rank=3 * s), ELEVATION_LIMIT_MSG
+    ),
+    # ``join`` makes the pair compatible along direction 1 first, then raises the degree-0 spline
+    # along direction 0 to degree 62: refused. Neither of 30000 and 30005 uniform intervals holds
+    # the other's knots, so each is refined with the other's, and the estimate counts the five
+    # the first lacks, ``refinement_ops`` for 32 * 3 s values per row: 96 s * ((30003 + 5) * 4 -
+    # 12), above the threshold, with the merge's searches beside it.
+    "join refused after the other axes' compatibility": lambda s: _refused_after_work(
+        _join_pair(([0, 3], [32, 30_000]), ([62, 3], [1, 30_005]), rank=3 * s), ELEVATION_LIMIT_MSG
+    ),
+    # A 3D join along direction 2 makes the pair compatible along directions 0 and 1 first
+    # (``join_ops``' first refusal): spline 0, of degrees 40 and 62 there, is raised to degree 60
+    # along direction 0, then spline 1, of degrees 60 and 5, to degree 62 along direction 1:
+    # refused. The elevation counts 378 s * (80 + 20 * 40) + (378 s + 2) * 752406 blends + 2 * 378
+    # s * 9960 averaged rows, for 63 * 2 * 3 s values per row.
+    "join refused after the compatibility of three directions": lambda s: _refused_after_work(
+        _join_pair(([40, 62, 1], [40, 1, 1]), ([60, 5, 1], [40, 1, 1]), axis=2, rank=3 * s),
+        ELEVATION_LIMIT_MSG,
+    ),
+    # ``create_ruled`` makes its pair compatible, which is refused as in ``make_compat refused
+    # after an elevation``, whose estimate ``ruled_ops`` returns without the stacked net.
+    "create_ruled refused after an elevation": lambda s: _refused_after_work(
+        _ruled_pair(([40, 62], [40, 1]), ([60, 5], [40, 1]), rank=3 * s), ELEVATION_LIMIT_MSG
+    ),
 }
 
 
@@ -983,6 +1118,43 @@ def test_long_call_lets_other_threads_run(name: str) -> None:
     later tries fall short of the floor tells nothing, and the case grows on.
     """
     _check_case(name, SETUPS[name])
+
+
+def _refusing(message: str) -> Callable[[], object]:
+    """A call that refuses with ``message``."""
+
+    def call() -> object:
+        raise ValueError(message)
+
+    return call
+
+
+def test_a_call_refused_after_work_passes_with_its_message() -> None:
+    """The wrapper of a call refused after work returns once the call refuses with the message."""
+    refused = _refused_after_work(lambda: _refusing("the limit is 61"), "limit is 61")()
+
+    assert refused() is None
+
+
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        pytest.param(lambda: None, AssertionError, id="not refused"),
+        pytest.param(_refusing("another refusal"), ValueError, id="refused with another message"),
+    ],
+)
+def test_a_call_refused_after_work_fails_without_its_refusal(
+    call: Callable[[], object], error: type[Exception]
+) -> None:
+    """The wrapper fails a call that does not refuse, and one that refuses with another message.
+
+    Bug caught: a case that stops refusing, or refuses for another reason, and goes on measuring
+    the GIL of a call that is no longer the one it names.
+    """
+    refused = _refused_after_work(lambda: call, "limit is 61")()
+
+    with pytest.raises(error):
+        refused()
 
 
 def _instant(scale: int) -> _Setup:
@@ -1237,6 +1409,18 @@ def _holding(scale: int) -> object:
     return sum(range(scale * 1_000_000))
 
 
+# The two meta-tests below tell a held call by the ticks that get in behind it. On a loaded host the
+# descheduled caller lets in more, and under eight xdist workers a held call passed. They run alone,
+# in the serial coverage run, as the pool-call test below does. An ``xdist_group`` would not serve:
+# it keeps the group on one worker, and the other workers go on running the long cases beside it.
+_ALONE = pytest.mark.skipif(
+    "PYTEST_XDIST_WORKER" in os.environ,
+    reason="the ticks a held call shows depend on the load of the host, which the other xdist "
+    "workers raise; the serial run, `make coverage`, runs this test alone",
+)
+
+
+@_ALONE
 def test_a_compiled_call_that_holds_the_gil_fails() -> None:
     """A case whose compiled call keeps the GIL for its whole duration fails the judgement.
 
@@ -1247,6 +1431,7 @@ def test_a_compiled_call_that_holds_the_gil_fails() -> None:
         _check_case("holding", _untimed(_holding))
 
 
+@_ALONE
 def test_a_held_compiled_call_leaves_the_ticker_short_of_a_pass() -> None:
     """A call that keeps the GIL through compiled code shows fewer than ``_N_MIN`` ticks.
 
@@ -1621,7 +1806,7 @@ SHORT_CALLS: dict[str, _Setup] = {
     # out (no space construction releases the GIL), costs several times the merge.
     "insert_knots_space": _inserted_space(20_000, 10_000, periodic=True),
     "compute_uniform_subdivision_knots": _subdivision_knots(100_000),
-    "elevate_degree": _on_spline(3, [197, 197], 3, lambda b: b.elevate_degree([1, 0])),
+    "elevate_degree": _on_spline(3, [140, 140], 3, lambda b: b.elevate_degree([1, 0])),
     "Bspline.reduce_degree": _on_spline(3, [40, 40], 3, lambda b: b.reduce_degree([1, 0])),
     "remove_knots": _remove_knots(97, 4),
     "derivative": _on_spline(3, [197, 197], 3, lambda b: b.derivative(1)),
@@ -1681,7 +1866,8 @@ SHORT_CALLS: dict[str, _Setup] = {
         _subdivision_knots(4_500_000, count=1), "must be >= 2"
     ),
     "elevate_degree refused": _refused(
-        _on_spline(3, [997, 997], 3, lambda b: b.elevate_degree([59, 0])), "binomial"
+        _on_spline(3, [997, 997], 3, lambda b: b.elevate_degree([59, 0])),
+        "B-spline elevation accepts",
     ),
     # The first direction refused, the second reducible: unmirrored, the second would count.
     "Bspline.reduce_degree refused": _refused(
@@ -1713,6 +1899,32 @@ SHORT_CALLS: dict[str, _Setup] = {
     ),
     "make_compat refused": _refused(
         _make_compat((3, [500, 500]), (3, [501, 501]), axes=[9]), "out of range"
+    ),
+    # A degree-0 curve of 20000 intervals against one of degree 62: the elevation to 62 is refused
+    # before any work, so the estimate counts none of it, where its averaged rows alone, about 4e7,
+    # would put it above the threshold.
+    "make_compat refused above the degree limit": _refused(
+        _make_compat((0, [20_000]), (62, [1]), rank=1), ELEVATION_LIMIT_MSG
+    ),
+    "join refused above the degree limit": _refused(
+        _prepared(
+            lambda: (_spline(0, [20_000], 1), _spline(62, [1], 1)), lambda pair: join(*pair, 0)
+        ),
+        ELEVATION_LIMIT_MSG,
+    ),
+    # A 2D join along direction 0, refused in direction 1 at its first input, a degree-0 surface of
+    # 1100 by 1500 intervals against a degree-62 one: nothing runs before the refusal, so the
+    # estimate is zero. An estimate that went on past it, to four times the larger half's net (both
+    # are cubic along the axis: no elevation there), 4 * 1103 * 1500 values, about 6.6e6, would be
+    # above the threshold.
+    "join refused above the degree limit in the other direction": _refused(
+        _join_pair(([3, 0], [1100, 1500]), ([3, 62], [1, 1]), rank=1), ELEVATION_LIMIT_MSG
+    ),
+    # A degree-0 surface of 1600^2 intervals against a degree-62 one: refused at the first, before
+    # any work, so the estimate is zero. An estimate that went on to the stacked net, 2 * (1600^2 +
+    # 63^2) values, about 5.1e6, would be above the threshold.
+    "create_ruled refused above the degree limit": _refused(
+        _ruled_pair((0, [1600, 1600]), (62, [1, 1]), rank=1), ELEVATION_LIMIT_MSG
     ),
     # Two cubic volumes of 73^3 points: twice their nets alone is above the threshold.
     "create_ruled refused": _refused(
@@ -1800,6 +2012,45 @@ def test_short_call_keeps_the_gil(name: str) -> None:
     setup = SHORT_CALLS[name]
     fastest = min(_fastest_under_contention(setup()) for _ in range(3))
     assert fastest < 0.5 * _SWITCH_INTERVAL, f"{name}: fastest {fastest:.4f} s under contention"
+
+
+# How many times as long as the refusal of an elevation by one the refusal of the largest increment
+# may take: a heuristic margin, not derived. The refusal reads the knots once whatever the
+# increment, so the two differ by the noise of one call, where an estimate that walks the knots at
+# each step takes about the square of the increment times as long.
+_INCREMENT_FACTOR = 10
+
+
+def _refusal_time(b: Bspline, increment: int) -> float:
+    """The fastest of ``_SHORT_TRIES`` refusals of ``b.elevate_degree(increment)``, in seconds."""
+    fastest = math.inf
+    for _ in range(_SHORT_TRIES):
+        t0 = time.perf_counter()
+        with pytest.raises(ValueError, match="needs a clamped knot vector"):
+            b.elevate_degree(increment)
+        fastest = min(fastest, time.perf_counter() - t0)
+    return fastest
+
+
+def test_the_estimate_of_an_elevation_does_not_walk_the_knots_at_every_step() -> None:
+    """A refusal after the estimate takes as long at the largest increment as at one.
+
+    A quadratic of 200000 uniform intervals on unclamped knots is refused in one pass over its
+    knots, after the estimate, which runs first and holds the GIL. Its interior knots are simple,
+    so each multiplicity exceeds the degree less 2 and no blend is counted at any increment: the
+    estimate must not walk the knots to find that out. Oracle: the call's own duration at an
+    increment of 1, where the estimate walks one step. Bug caught: a walk of the knots at each of
+    the 59 steps, which holds the GIL for as long as the refusal takes.
+    """
+    p = 2
+    knots = np.arange(-p, 200_000 + p + 1, dtype=np.float64) / 200_000
+    space = BsplineSpace1D(knots, p)
+    b = Bspline(BsplineSpace([space]), _rng().random((space.num_basis, 1)))
+
+    largest = 61 - p
+    one, many = _refusal_time(b, 1), _refusal_time(b, largest)
+
+    assert many < _INCREMENT_FACTOR * one, f"{many:.4f} s at {largest}, {one:.4f} s at 1"
 
 
 # Batches of the pool-call test, each with its own spinner. Every counted batch must show the
