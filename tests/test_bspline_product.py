@@ -1191,16 +1191,17 @@ def _uniform_open_bspline(degree: int) -> Bspline:
 
 
 def _fastest_product_seconds(f: Bspline, repeats: int) -> float:
-    """Return the fastest of ``repeats`` timings of ``f.multiply(f)``, in seconds.
+    """Return the fastest of ``repeats`` timings of ``f.multiply(f)``, in CPU seconds.
 
-    The minimum, not the mean: on a shared host every other process only adds time, so the
-    fastest run is the one closest to the call's own cost.
+    CPU time of this process, not wall time: at these sizes the product runs on one thread, so
+    the CPU time is its cost, and a busy host that delays the call does not add to it. The
+    minimum, not the mean, because what a shared host adds is never negative.
     """
     best = float("inf")
     for _ in range(repeats):
-        start = time.perf_counter()
+        start = time.process_time()
         f.multiply(f)
-        best = min(best, time.perf_counter() - start)
+        best = min(best, time.process_time() - start)
     return best
 
 
@@ -1220,8 +1221,12 @@ class TestHighDegreeProduct:
         low = _uniform_open_bspline(32)
         high = _uniform_open_bspline(40)
         repeats = 3
-        ratio = _fastest_product_seconds(high, repeats) / _fastest_product_seconds(low, repeats)
-        assert ratio <= 10.0, f"degree 40 took {ratio:.1f}x the time of degree 32"
+        t_low = _fastest_product_seconds(low, repeats)
+        t_high = _fastest_product_seconds(high, repeats)
+        ratio = t_high / t_low
+        assert ratio <= 10.0, (
+            f"degree 40 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s (bar 10x)"
+        )
 
     @pytest.mark.parametrize("degree", [20, 40])
     def test_values_are_the_pointwise_product(self, degree: int) -> None:
@@ -1235,4 +1240,4 @@ class TestHighDegreeProduct:
         h = f.multiply(f)
         assert h.degree == (2 * degree,)
         pts = np.linspace(0.0, 1.0, 101)
-        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) ** 2, atol=1e-11)
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) ** 2, rtol=1e-11, atol=1e-11)
