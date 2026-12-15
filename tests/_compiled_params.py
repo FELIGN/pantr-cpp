@@ -1,14 +1,17 @@
-"""Find tests whose parametrize values or mark arguments reach a compiled (nanobind) object.
+"""Find tests whose parameters, marks or class attributes reach a compiled (nanobind) object.
 
 Such an object is built when the test module is imported and stays reachable from the module's
-marks and from every collected item. With Python 3.14 and pytest 8 it is still alive when nanobind
-checks for leaks at interpreter exit, so the run ends with a ``nanobind: leaked`` report that would
-hide a real reference leak (issue #160); why it outlives that check is not established, and Python
-3.12 and 3.13 free it first. Build the object inside the test instead: parametrize over a factory,
-or over the arguments that build it.
+marks, from the test class and from every collected item. With Python 3.14 and pytest 8 it is
+still alive when nanobind checks for leaks at interpreter exit, so the run ends with a
+``nanobind: leaked`` report that would hide a real reference leak (issues #160 and #172); why it
+outlives that check is not established, and Python 3.12 and 3.13 free it first. Build the object
+inside the test instead: parametrize over a factory, or over the arguments that build it.
 
-The search covers parametrize values (fixture ``params`` included) and mark arguments, nothing
-else: a compiled object held as a test class's attribute, say, is not found.
+The search covers parametrize values (fixture ``params`` included), mark arguments and the
+attributes of a test's class, its bases' included, nothing else. It enters no module and follows a
+function into its defaults and closure, never its globals: a module-level object does not outlive
+the check (measured), so a compiled object reachable from a test only through a module's globals
+is not found.
 
 The test suite's ``conftest.py`` calls :func:`tests_holding_compiled_values` after collection.
 """
@@ -96,17 +99,47 @@ def reaches_compiled_value(value: object) -> bool:
     return False
 
 
+def _class_attributes_holding_compiled_values(cls: type) -> list[str]:
+    """Return the attributes of a test class, its bases' included, that reach a compiled object.
+
+    Each name is read from the first class of the method resolution order that defines it, as
+    attribute lookup reads it. Dunder names are skipped: they are Python's own machinery, and the
+    ``__dict__`` descriptor reaches the class itself, so it would report every attribute again.
+    ``pytestmark`` is skipped too: it holds the class's marks, which are searched as marks.
+
+    Args:
+        cls (type): The class a collected test is defined in.
+
+    Returns:
+        list[str]: ``"class attribute <name>"`` per such attribute, in resolution order.
+    """
+    seen: set[str] = set()
+    held: list[str] = []
+    for klass in cls.__mro__:
+        for name, value in vars(klass).items():
+            if name in seen:
+                continue
+            seen.add(name)
+            if (name.startswith("__") and name.endswith("__")) or name == "pytestmark":
+                continue
+            if reaches_compiled_value(value):
+                held.append(f"class attribute {name}")
+    return held
+
+
 def tests_holding_compiled_values(items: Iterable[pytest.Item]) -> list[str]:
-    """Return one line per test function whose parametrize values or marks reach a compiled object.
+    """Return one line per test function whose parameters, marks or class reach a compiled object.
 
     Args:
         items (Iterable[pytest.Item]): The collected items.
 
     Returns:
         list[str]: ``"<node id without parameters> (<sources>)"`` per offending function, in
-        collection order, its sources the argument names and ``mark <name>`` entries involved.
+        collection order, its sources the argument names, ``mark <name>`` and
+        ``class attribute <name>`` entries involved.
     """
     sources: dict[str, list[str]] = {}
+    by_class: dict[type, list[str]] = {}  # a class's tests share its search
     for item in items:
         held: list[str] = []
         # Only a parametrized function carries a callspec.
@@ -118,6 +151,11 @@ def tests_holding_compiled_values(items: Iterable[pytest.Item]) -> list[str]:
                 continue
             if any(reaches_compiled_value(a) for a in (*mark.args, *mark.kwargs.values())):
                 held.append(f"mark {mark.name}")
+        cls = item.cls if isinstance(item, pytest.Function) else None
+        if cls is not None:
+            if cls not in by_class:
+                by_class[cls] = _class_attributes_holding_compiled_values(cls)
+            held += by_class[cls]
         if held:
             entry = sources.setdefault(item.nodeid.split("[", 1)[0], [])
             entry += [name for name in held if name not in entry]
