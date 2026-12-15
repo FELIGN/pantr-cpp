@@ -1208,9 +1208,6 @@ class TestHighDegreeProduct:
     """Issue #164: the open product's projection at high degree, its cost and its accuracy."""
 
     @pytest.mark.slow
-    @pytest.mark.xfail(
-        strict=True, reason="issue #164: the projection falls to a dense SVD past degree 32"
-    )
     def test_cost_grows_with_the_size_not_past_a_conditioning_cliff(self) -> None:
         """Degree 40 over 41 intervals costs within 10x of degree 32 over 33.
 

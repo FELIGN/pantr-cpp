@@ -2416,6 +2416,47 @@ TEST_CASE_TEMPLATE("lstsq_min_norm_banded: where it cannot certify full rank it 
   }
 }
 
+TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: a full-rank system the certificate declines", T,
+                   double, float) {
+  // Oracle: a solution fixed by construction, X = (1, 2), B = A X. The singular values of A are 1
+  // and 1e-10: full rank, so the SVD keeps both (its cutoff is 3 eps), while the rank certificate's
+  // margin sqrt(eps) declines it. The QR answers it, and agrees with the SVD; kappa_2 = 1e10.
+  const la::RowMatrix<T> a = matrix_of<T>(3, 2, {1, 0, 0, 1e-10, 0, 0});
+  const la::RowMatrix<T> b = matrix_of<T>(3, 1, {1, 2e-10, 0});
+  REQUIRE_FALSE(la::try_lstsq_banded<T>(a, b).has_value());
+  const std::optional<pantr::NdArray<T>> got = la::try_lstsq_banded_known_rank<T>(a, b);
+  REQUIRE(got.has_value());
+  const double tol = solve_tolerance<T>(2, 1e10, 2.0);
+  CHECK(solution_matches<T>(*got, 2, 1, {1, 2}, tol));
+  CHECK(solution_matches<T>(la::lstsq_known_rank_banded<T>(a, b), 2, 1, {1, 2}, tol));
+  CHECK(solution_matches<T>(la::lstsq_min_norm<T>(a, b), 2, 1, {1, 2}, tol));
+}
+
+TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: where it gives no answer it is the SVD", T, double,
+                   float) {
+  // Oracle: `lstsq_min_norm` itself, bit for bit, on each input the documented refusals name: a
+  // zero column (rank-deficient whatever the caller believed), a non-finite right-hand side, and
+  // more columns than rows.
+  const T nan = std::numeric_limits<T>::quiet_NaN();
+  struct Refusal {
+    const char* what;
+    la::RowMatrix<T> a;
+    la::RowMatrix<T> b;
+  };
+  la::RowMatrix<T> b_nan = matrix_of<T>(3, 1, {1, 2, 3});
+  b_nan(1, 0) = nan;
+  const std::vector<Refusal> cases = {
+      {"zero column", matrix_of<T>(3, 2, {1, 0, 2, 0, 3, 0}), matrix_of<T>(3, 1, {1, 0, 1})},
+      {"non-finite b", matrix_of<T>(3, 2, {2, 1, 0, 2, 1, 0}), b_nan},
+      {"wide", matrix_of<T>(2, 3, {1, 0, 1, 0, 1, 1}), matrix_of<T>(2, 1, {1, 2})},
+  };
+  for (const Refusal& c : cases) {
+    CAPTURE(c.what);
+    CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(c.a, c.b).has_value());
+    CHECK(same_bits<T>(la::lstsq_known_rank_banded<T>(c.a, c.b), la::lstsq_min_norm<T>(c.a, c.b)));
+  }
+}
+
 TEST_CASE_TEMPLATE("lstsq_min_norm: a non-finite entry of the matrix is refused", T, double,
                    float) {
   // Oracle: the documented refusal, with numpy's message. Eigen's SVD would return NaN singular
