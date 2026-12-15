@@ -1380,6 +1380,21 @@ class Bspline:
         zero basis functions: the product has fewer control points and the same
         values.
 
+        No degree or size limit is imposed. The cost is that of three steps. Each
+        element's Bernstein product multiplies every coefficient of one operand by
+        every coefficient of the other: ``prod_d (p_d + 1) (q_d + 1)`` products per
+        element and component. Each direction whose minimal knots differ from the
+        Bezier ones is then projected onto them by a banded least-squares solve
+        costing ``O(m_d r_d (r_d + c_d))``. Here ``r_d = p_d + q_d``, ``m_d`` is the
+        number of Bezier coefficients in the direction, and ``c_d`` is the number of
+        coefficients of the other directions times the components. Last, a direction
+        that is not open is converted to its periodic or unclamped form by a banded
+        solve that is kept where a rank certificate holds. Elsewhere it is a dense
+        SVD costing ``O(m_d n_d^2)``, with ``n_d`` the direction's control points.
+        That certificate fails as the conversion's conditioning grows with the
+        degree, so at high degree this last step dominates for periodic and
+        unclamped products.
+
         Args:
             other (Bspline): The second B-spline operand. Must have the
                 same dimension, dtype, rank, and parametric domain as ``self``.
