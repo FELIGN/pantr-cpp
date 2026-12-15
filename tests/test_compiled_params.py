@@ -1,9 +1,9 @@
-"""The session refuses a test whose parametrize values reach a compiled object (issue #160).
+"""The session refuses a test whose parameters, marks or class reach a compiled object.
 
 Such an object can outlive nanobind's leak check at interpreter exit, so the run ends with a
-``nanobind: leaked`` report. The end-to-end tests run pytest in a subprocess on a throwaway test
-file, with and without this suite's ``conftest.py`` loaded as a plugin, under an ini that turns
-warnings into errors as the suite's own ``pytest.ini`` does.
+``nanobind: leaked`` report (issues #160 and #172). The end-to-end tests run pytest in a
+subprocess on a throwaway test file, with and without this suite's ``conftest.py`` loaded as a
+plugin, under an ini that turns warnings into errors as the suite's own ``pytest.ini`` does.
 """
 
 from __future__ import annotations
@@ -47,6 +47,22 @@ def test_x(space): assert space.degree == 1
 """
 """The reproduction from issue #160: a space built in a parametrize list at import."""
 
+_CLASS_ATTRIBUTE_SPACE = """\
+from pantr.bspline import BsplineSpace1D
+class TestHolder:
+    space = BsplineSpace1D([0, 0, 1, 1], 1)
+    def test_degree(self): assert self.space.degree == 1
+"""
+"""The reproduction from issue #172: a space held as a test class's attribute."""
+
+_NON_TEST_CLASS_SPACE = """\
+from pantr.bspline import BsplineSpace1D
+class Holder:
+    space = BsplineSpace1D([0, 0, 1, 1], 1)
+def test_degree(): assert Holder.space.degree == 1
+"""
+"""The control from issue #172: the same space held by a class pytest does not collect."""
+
 _PARAMETRIZED_FACTORY = """\
 import pytest
 from pantr.bspline import BsplineSpace1D
@@ -85,11 +101,19 @@ def test_shared_a(s): pass
 def test_shared_b(s): pass
 @pytest.mark.parametrize("x", [[1], [_space()]])
 def test_same_type(x): pass
+class _Base:
+    space = _space()
+class TestAttr(_Base):
+    @pytest.mark.parametrize("n", [1, 2])
+    def test_attr_pair(self, n): pass
+    def test_attr_plain(self): pass
 """
-"""Nine offending test functions and three innocent ones, the first collected a skipped one.
+"""Eleven offending test functions and three innocent ones, the first collected a skipped one.
 
 ``test_union`` offends through a different argument in each case, ``test_shared_a`` and
 ``test_shared_b`` hold one object, and ``test_same_type`` has one innocent list and one not.
+``TestHeld`` holds its object in its ``pytestmark``, which is named as the mark alone, and
+``TestAttr`` inherits its object from a base that is not a test class.
 """
 
 _REFUSED_LINES = [
@@ -102,6 +126,8 @@ _REFUSED_LINES = [
     "test_param.py::test_shared_a (s)",
     "test_param.py::test_shared_b (s)",
     "test_param.py::test_same_type (x)",
+    "test_param.py::TestAttr::test_attr_pair (class attribute space)",
+    "test_param.py::TestAttr::test_attr_plain (class attribute space)",
 ]
 """How the guard names the offenders of :data:`_SEVERAL_OFFENDERS`, in collection order."""
 
@@ -367,8 +393,24 @@ def test_the_guard_refuses_a_compiled_parametrize_value(tmp_path: Path) -> None:
     assert "test_param.py::test_x (space)" in proc.stderr
 
 
+def test_the_guard_refuses_a_compiled_class_attribute(tmp_path: Path) -> None:
+    """With the guard, a test class holding a space stops the session, naming the attribute."""
+    proc = _run_pytest(tmp_path, _CLASS_ATTRIBUTE_SPACE, "-p", "tests.conftest")
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, proc.stdout + proc.stderr
+    assert "INTERNALERROR" not in proc.stdout + proc.stderr
+    assert "test_param.py::TestHolder::test_degree (class attribute space)" in proc.stderr
+
+
+def test_the_guard_passes_a_class_pytest_does_not_collect(tmp_path: Path) -> None:
+    """A non-test class holding a space, read by a module-level test, is not refused."""
+    proc = _run_pytest(tmp_path, _NON_TEST_CLASS_SPACE, "-p", "tests.conftest")
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == pytest.ExitCode.OK, output
+    assert "1 passed" in output
+
+
 def test_the_guard_names_each_offending_function_once(tmp_path: Path) -> None:
-    """Several offenders: each function once, with exactly its offending arguments or marks."""
+    """Several offenders: each function once, with exactly its offending sources."""
     proc = _run_pytest(tmp_path, _SEVERAL_OFFENDERS, "-p", "tests.conftest")
     assert proc.returncode == pytest.ExitCode.USAGE_ERROR, proc.stdout + proc.stderr
     listed = [line.strip() for line in proc.stderr.splitlines() if "test_param.py::" in line]
