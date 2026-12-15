@@ -107,13 +107,25 @@ class TestAttr(_Base):
     @pytest.mark.parametrize("n", [1, 2])
     def test_attr_pair(self, n): pass
     def test_attr_plain(self): pass
+class TestShadow(_Base):
+    __slots__ = ("slot",)
+    space = None
+    def helper(self): return super().__repr__()
+    def test_shadow(self): pass
+class TestOuter:
+    space = _space()
+    class TestInner:
+        def test_nested(self): pass
 """
-"""Eleven offending test functions and three innocent ones, the first collected a skipped one.
+"""Thirteen offending test functions and three innocent ones, the first collected a skipped one.
 
 ``test_union`` offends through a different argument in each case, ``test_shared_a`` and
 ``test_shared_b`` hold one object, and ``test_same_type`` has one innocent list and one not.
 ``TestHeld`` holds its object in its ``pytestmark``, which is named as the mark alone, and
-``TestAttr`` inherits its object from a base that is not a test class.
+``TestAttr`` inherits its object from a base that is not a test class. ``TestShadow`` shadows
+that attribute, which its base still holds, and has a slot and a ``super()`` method, each of which
+leads back to the class: only the attribute holding the object is named. ``TestInner`` holds
+nothing itself, and is named for the attribute of the class enclosing it.
 """
 
 _REFUSED_LINES = [
@@ -128,6 +140,8 @@ _REFUSED_LINES = [
     "test_param.py::test_same_type (x)",
     "test_param.py::TestAttr::test_attr_pair (class attribute space)",
     "test_param.py::TestAttr::test_attr_plain (class attribute space)",
+    "test_param.py::TestShadow::test_shadow (class attribute space)",
+    "test_param.py::TestOuter::TestInner::test_nested (class attribute space)",
 ]
 """How the guard names the offenders of :data:`_SEVERAL_OFFENDERS`, in collection order."""
 
