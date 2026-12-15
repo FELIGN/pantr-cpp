@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 import numpy as np
 from numpy import typing as npt
 
+from .._bounds import _real, _restrict_bounds
 from .._ext import ext
 from ._bspline_derivative import _derivative_bspline
 from ._bspline_eval import _evaluate_Bspline, _evaluate_Bspline_deriv
@@ -1189,25 +1190,7 @@ class Bspline:
             ValueError: As :meth:`to_open_bspline`, for a periodic direction, which is converted
                 to open form first.
         """
-        pairs: list[tuple[float, float] | None]
-        if self.dim == 1:
-            pairs = [_bound_pair(bounds, None)]
-        else:
-            try:
-                entries = iter(bounds)
-            except TypeError as error:
-                raise TypeError(
-                    "bounds must be a sequence of one (lower, upper) pair or None per direction, "
-                    f"got {type(bounds).__name__}."
-                ) from error
-            seq = list(entries)
-            if len(seq) != self.dim:
-                raise ValueError(
-                    f"bounds sequence length ({len(seq)}) must match dim ({self.dim})."
-                )
-            pairs = [None if b is None else _bound_pair(b, i) for i, b in enumerate(seq)]
-
-        return self._from_result(self._h.restrict(pairs))
+        return self._from_result(self._h.restrict(_restrict_bounds(bounds, self.dim)))
 
     def split(self, direction: int, value: float) -> tuple[Bspline, Bspline]:
         """Split the B-spline into two at a parameter value in one direction.
@@ -1915,66 +1898,6 @@ def _index(x: Any) -> int:  # noqa: ANN401
         TypeError: If ``x`` has no ``__index__`` (a float, for instance).
     """
     return max(-_I64_MAX - 1, min(operator.index(x), _I64_MAX))
-
-
-def _real(x: Any) -> float:  # noqa: ANN401
-    """Get a real-number argument as a Python float.
-
-    Args:
-        x (Any): A Python or NumPy real number (a 0-d array too).
-
-    Returns:
-        float: ``x`` as a float.
-
-    Raises:
-        TypeError: If ``x`` is a string or bytes (``float()`` would parse it).
-    """
-    if isinstance(x, str | bytes):
-        raise TypeError(f"expected a real number, got {type(x).__name__}")
-    return float(x)
-
-
-def _bound_pair(bound: Any, direction: int | None) -> tuple[float, float]:  # noqa: ANN401
-    """Get the bound of one direction, given to :meth:`Bspline.restrict`, as two floats.
-
-    Args:
-        bound (Any): The bound as the caller gave it.
-        direction (int | None): The direction the messages name, or ``None`` for a 1D
-            B-spline, whose messages name none.
-
-    Returns:
-        tuple[float, float]: ``(lower, upper)``.
-
-    Raises:
-        TypeError: If ``bound`` is not a sequence (text and bytes do not count as one) or an array
-            of at least one dimension; if it holds a ``None``, whatever its length, since
-            ``None`` is the "keep this direction" of the multi-dimensional form rather than a
-            number too few or too many; or if one of its two entries is not a real number.
-        ValueError: If ``bound`` holds no ``None`` and has other than two entries, or an entry is
-            an integer beyond the range of a float, which lies outside any domain.
-    """
-    where = "" if direction is None else f" for direction {direction}"
-    expected = f"The bound{where} must be a (lower, upper) pair of real numbers"
-    is_sequence = isinstance(bound, Sequence) and not isinstance(bound, str | bytes | bytearray)
-    if not is_sequence and not (isinstance(bound, np.ndarray) and bound.ndim > 0):
-        raise TypeError(f"{expected}, got {type(bound).__name__}.")
-    if any(entry is None for entry in bound):
-        raise TypeError(f"{expected}, got a None entry.")
-    if len(bound) != 2:  # noqa: PLR2004
-        raise ValueError(f"{expected}, got a sequence of length {len(bound)}.")
-    for entry in bound:
-        # `float` drops the imaginary part of a NumPy complex number, and in some NumPy versions
-        # converts an array of one entry.
-        if isinstance(entry, np.ndarray | np.generic) and (
-            entry.ndim > 0 or entry.dtype.kind == "c"
-        ):
-            raise TypeError(f"{expected}, got an entry of type {type(entry).__name__}.")
-    try:
-        return _real(bound[0]), _real(bound[1])
-    except TypeError as error:
-        raise TypeError(f"{expected}: {error}.") from error
-    except OverflowError as error:
-        raise ValueError(f"{expected} within the range of a float: {error}.") from error
 
 
 _CONVERT_DEFAULT = -1
