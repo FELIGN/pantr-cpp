@@ -270,10 +270,12 @@ double refinement_ops(const B& b, std::size_t d, double inserted) {
 /// `q - 1` where `interior[j] + 2 <= degree`, whatever `k`: the multiplicities and the degree both
 /// grow by one per step, and the input alone settles whether any step counts a blend.
 ///
-/// Where some run qualifies the walk takes `O(runs * increment^2)`, the knots of the raised
-/// vector at each of the steps, and stops early only through the saturation below: a shape with
-/// few qualifying runs among many that do not counts blends too slowly to saturate, and walks in
-/// full.
+/// Where some run qualifies the walk visits `W = t (degree + 2 + S + J) + (J + 1) t (t - 1) / 2`
+/// positions, one per new control point of each step (`elevation_averaged_rows`), for `t` the
+/// increment, `S` the sum of `interior` and `J` its size, and costs `O(W + J t)`. It stops early
+/// only through the saturation below: a shape with few qualifying runs among many that do not
+/// counts blends too slowly to saturate, and walks in full, so a caller that must keep the walk
+/// short bounds `W` first, as `elevation_ops` does.
 ///
 /// Saturated: the walk stops as soon as the running total reaches `gil_release_min_ops` and returns
 /// it, a partial sum of the count above and so still a lower bound on it; below the threshold it is
@@ -361,6 +363,15 @@ std::vector<std::size_t> interior_runs(const B& b, std::size_t d) {
 /// knots, since the first and last knot of `e` belong to no `R`. The others, `q + sum_j interior[j]
 /// + J (1 + k) - sum_j max(0, interior[j] + 1 - degree)` of them, `J` the number of interior runs,
 /// are averaged, and their sum over the steps is returned.
+///
+/// The walk of `elevation_blends` visits one position per new control point, `n_k` at step `k`, and
+/// it runs only at `degree >= 3`. With `c = sum_j max(0, interior[j] + 1 - degree)` and
+/// `averaged_k` the step's term of the sum above, `n_k = averaged_k + c + 2`. A run of
+/// `m <= degree + 2` knots (a space's are at most `degree + 1`; the hodograph of
+/// `derivative_keep_degree_ops`, of degree `p - 1`, has them up to `p + 1`) that has a copied
+/// point, `m + 1 - degree` of them, has at most half of its `m + 1 + k` knots of step `k`. So
+/// `2 c <= S + J (1 + k)`, `averaged_k >= q + c` and `n_k <= 2 averaged_k - q + 2`: the walk visits
+/// at most twice the value returned, `S` and `J` as in `elevation_blends`.
 inline double elevation_averaged_rows(const std::vector<std::size_t>& interior, std::size_t degree,
                                       std::size_t increment) {
   double knots = 0.0;
@@ -391,6 +402,11 @@ inline double elevation_averaged_rows(const std::vector<std::size_t>& interior, 
 ///    value, of the `upper.size() + 1` blossom values of `elevate_once`, at least two, since
 ///    `upper` holds a value above the smallest of `R` where `R` is not a single value: two
 ///    operations, one per term, with the weights' products and the division left out.
+///
+/// The first and third terms come first: where they alone reach `gil_release_min_ops`, that sum is
+/// returned without the walk of the blends, which it bounds (`elevation_averaged_rows`: the walk
+/// visits at most `2 * averaged` positions, under `2^22` once `2 * rest * averaged` is under the
+/// threshold). So the estimate is cheap, and a lower bound that settles the comparison either way.
 template <class B>
 double elevation_ops(const B& b, std::size_t d, double increment) {
   const std::size_t n = b.shape()[d];
@@ -401,10 +417,13 @@ double elevation_ops(const B& b, std::size_t d, double increment) {
   const std::vector<std::size_t> interior = interior_runs(b, d);
   const auto degree = static_cast<std::size_t>(space.degree());
   const auto steps = static_cast<std::size_t>(increment);
-  const double blends = elevation_blends(interior, degree, steps);
   const double averaged = elevation_averaged_rows(interior, degree, steps);
-  return rest * (static_cast<double>(n) + increment * intervals) + (rest + 2.0) * blends +
-         2.0 * rest * averaged;
+  const double stored_and_averaged =
+      rest * (static_cast<double>(n) + increment * intervals) + 2.0 * rest * averaged;
+  if (stored_and_averaged >= gil_release_min_ops) {
+    return stored_and_averaged;
+  }
+  return stored_and_averaged + (rest + 2.0) * elevation_blends(interior, degree, steps);
 }
 
 }  // namespace pantr::bindings
