@@ -975,3 +975,92 @@ class TestBezierRestrict:
         bez = Bezier(ctrl)
         with pytest.raises(ValueError, match="full domain"):
             bez.restrict((0.0, 1.0))
+
+
+# ---------------------------------------------------------------------------
+# Bezier.restrict — shape of a bound (issue #170)
+# ---------------------------------------------------------------------------
+
+
+class TestBezierRestrictBoundShape:
+    """Each bound given to ``Bezier.restrict`` must be a ``(lower, upper)`` pair of reals.
+
+    Before the fix a malformed bound was refused by whichever unpacking or comparison failed
+    first, with a message naming neither the form nor the direction, and a NumPy complex bound
+    lost its imaginary part with only a ``ComplexWarning``.
+    """
+
+    _FORM = r"\(lower, upper\)"
+
+    @staticmethod
+    def _curve() -> Bezier:
+        """Build the quadratic curve of the issue's reproduction."""
+        return Bezier(np.array([[0.0, 0.0], [1.0, 2.0], [2.0, 0.0]]))
+
+    @staticmethod
+    def _surface() -> Bezier:
+        """Build the biquadratic surface of the issue's reproduction."""
+        return Bezier(np.arange(18.0).reshape(3, 3, 2))
+
+    @pytest.mark.parametrize(
+        ("bounds", "error"),
+        [
+            pytest.param((0.1, 0.5, 0.7), ValueError, id="three-entries"),
+            pytest.param([(0.1, 0.5)], ValueError, id="nd-form"),
+            pytest.param(0.5, TypeError, id="scalar"),
+            pytest.param((0.1, None), TypeError, id="none-entry"),
+            pytest.param(None, TypeError, id="none"),
+            pytest.param(np.array([0.1, 0.5 + 1j]), TypeError, id="complex-array"),
+        ],
+    )
+    def test_1d_malformed_bound_is_refused_by_name(
+        self, bounds: Any, error: type[Exception]
+    ) -> None:
+        """On a curve, a malformed bound raises the error of ``Bspline.restrict``.
+
+        The message names the form and no direction, a curve having only one.
+        """
+        with pytest.raises(error, match=self._FORM) as info:
+            self._curve().restrict(bounds)
+        assert "direction" not in str(info.value)
+
+    @pytest.mark.parametrize(
+        ("bounds", "error", "direction"),
+        [
+            pytest.param([None, (0.1, 0.5, 0.7)], ValueError, 1, id="three-entries"),
+            pytest.param((0.1, 0.5), TypeError, 0, id="1d-form"),
+        ],
+    )
+    def test_nd_malformed_bound_names_the_direction(
+        self, bounds: Any, error: type[Exception], direction: int
+    ) -> None:
+        """On a surface, the refusal names the form and the direction of the malformed bound."""
+        with pytest.raises(error, match=rf"direction {direction}\b.*{self._FORM}"):
+            self._surface().restrict(bounds)
+
+    @pytest.mark.parametrize("bounds", [0.5, None])
+    def test_nd_bounds_not_a_sequence_raises_type_error(self, bounds: Any) -> None:
+        """On a surface, ``bounds`` that cannot be iterated raises TypeError naming the form."""
+        with pytest.raises(TypeError, match=self._FORM):
+            self._surface().restrict(bounds)
+
+    @pytest.mark.parametrize(
+        "bounds",
+        [
+            pytest.param([0.25, 0.75], id="list"),
+            pytest.param(np.array([0.25, 0.75]), id="array"),
+            pytest.param((np.float64(0.25), np.array(0.75)), id="numpy-scalars"),
+        ],
+    )
+    def test_well_formed_pairs_give_the_tuple_result(self, bounds: Any) -> None:
+        """A list, an array or NumPy scalars of two reals give what the tuple gives.
+
+        The oracle is the metamorphic relation that the container does not change the result;
+        both calls reach the same kernel with the same two floats, hence the exact comparison.
+        """
+        expected = self._curve().restrict((0.25, 0.75)).control_points
+        np.testing.assert_array_equal(self._curve().restrict(bounds).control_points, expected)
+        expected_nd = self._surface().restrict([None, (0.25, 0.75)]).control_points
+        np.testing.assert_array_equal(
+            self._surface().restrict([None, bounds]).control_points, expected_nd
+        )
