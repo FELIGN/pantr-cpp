@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import numpy.typing as npt
 import pytest
 
-from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D, create_uniform_periodic_knots
+from pantr.bspline import (
+    Bspline,
+    BsplineSpace,
+    BsplineSpace1D,
+    create_uniform_periodic_knots,
+    create_uniform_space,
+)
 from tests.oracles import bspline_exact
 
 # ---------------------------------------------------------------------------
@@ -1169,3 +1177,67 @@ class TestProductMultiplicityRule:
         unique, mults = h.space.spaces[0].get_unique_knots_and_multiplicity(in_domain=True)
         np.testing.assert_allclose(unique[1:-1], [0.2, 0.4, 0.6, 0.8], rtol=0.0, atol=1e-15)
         np.testing.assert_array_equal(mults[1:-1], [5, 2, 5, 6])
+
+
+def _uniform_open_bspline(degree: int) -> Bspline:
+    """Return an open uniform scalar B-spline of ``degree`` over ``degree + 1`` intervals.
+
+    The coefficients are standard normal draws from the fixed seed 0, so the operand is generic
+    (no coefficient pattern the product could exploit) and the same on every run.
+    """
+    space = create_uniform_space(degree, degree + 1)
+    rng = np.random.default_rng(0)
+    return Bspline(space, rng.standard_normal((space.spaces[0].num_basis, 1)))
+
+
+def _fastest_product_seconds(f: Bspline, repeats: int) -> float:
+    """Return the fastest of ``repeats`` timings of ``f.multiply(f)``, in CPU seconds.
+
+    CPU time of this process, not wall time: at these sizes the product runs on one thread, so
+    the CPU time is its cost, and a busy host that delays the call does not add to it. The
+    minimum, not the mean, because what a shared host adds is never negative.
+    """
+    best = float("inf")
+    for _ in range(repeats):
+        start = time.process_time()
+        f.multiply(f)
+        best = min(best, time.process_time() - start)
+    return best
+
+
+class TestHighDegreeProduct:
+    """Issue #164: the open product's projection at high degree, its cost and its accuracy."""
+
+    @pytest.mark.slow
+    def test_cost_grows_with_the_size_not_past_a_conditioning_cliff(self) -> None:
+        """Degree 40 over 41 intervals costs within 10x of degree 32 over 33.
+
+        The projection onto the minimal knots used to fall from its banded QR to a dense SVD
+        once the Oslo matrix's rank certificate failed (between degrees 32 and 33 here), and the
+        dense solve, cubic in the matrix's size, broke the 10x the ticket allows. The banded
+        solve costs ``O(m w^2)``, its rows ``m`` growing by about 1.55x over that step and its
+        band ``w`` by about 1.25x, so about 2.4x in all. The ratio is measured, never a time.
+        """
+        low = _uniform_open_bspline(32)
+        high = _uniform_open_bspline(40)
+        repeats = 3
+        t_low = _fastest_product_seconds(low, repeats)
+        t_high = _fastest_product_seconds(high, repeats)
+        ratio = t_high / t_low
+        assert ratio <= 10.0, (
+            f"degree 40 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s (bar 10x)"
+        )
+
+    @pytest.mark.parametrize("degree", [20, 40])
+    def test_values_are_the_pointwise_product(self, degree: int) -> None:
+        """``h(x) = f(x) f(x)`` at 101 points, within the suite's ``multiply`` tolerance.
+
+        Degree 20 keeps the banded QR under either solver; degree 40 is past the point where the
+        rank certificate used to fail. The oracle is the operand evaluated and squared, a route
+        that does not go through the product's Bezier form or its projection.
+        """
+        f = _uniform_open_bspline(degree)
+        h = f.multiply(f)
+        assert h.degree == (2 * degree,)
+        pts = np.linspace(0.0, 1.0, 101)
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) ** 2, rtol=1e-11, atol=1e-11)

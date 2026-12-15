@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace pantr::linalg {
@@ -40,6 +41,7 @@ namespace detail {
 ///     border (Eigen::MatrixXd): `(n, k)`.
 ///     rhs (Eigen::MatrixXd): `(n, cols of B)`, the leading rows of `Q^T B`.
 ///     filled (std::vector<char>): Whether row `j` of `R` has been set.
+///     a_norm_sq (double): `||A||_F^2`, accumulated in `double` as the rows are read.
 struct BandedQr {
   Eigen::Index n;
   Eigen::Index n0;
@@ -49,6 +51,7 @@ struct BandedQr {
   Eigen::MatrixXd border;
   Eigen::MatrixXd rhs;
   std::vector<char> filled;
+  double a_norm_sq;
 
   /// Diagonal entry `R(j, j)`.
   [[nodiscard]] double diag(Eigen::Index j) const {
@@ -92,6 +95,167 @@ struct Rotation {
 [[nodiscard]] inline Rotation givens(double a, double b) {
   const double r = std::hypot(a, b);
   return {a / r, b / r};
+}
+
+/// Factor `A = Q R` by row-sequential Givens rotations, carrying `Q^T B` along.
+///
+/// The last `border` columns of `A` are treated as dense; in the others, the band width is the
+/// widest run, over the rows, from a row's first to its last nonzero.
+///
+/// Args:
+///     a (const RowMatrix<T>&): Extents `(m, n)`.
+///     b (const RowMatrix<T>&): Extents `(m, cols)`.
+///     border (Eigen::Index): Trailing columns of `a` held dense, in `[0, n]`.
+///
+/// Returns:
+///     std::optional<BandedQr>: The factor, `Q^T B` and `||A||_F^2`; no value where `A` or `B` is
+///     not finite, `A` has fewer rows than columns, or a row of `R` is never set (a column no row
+///     reaches with a nonzero, so a zero pivot).
+///
+/// Note:
+///     `a` and `b` are assumed to have the same number of rows and `border` to be in range (no
+///     validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::optional<BandedQr> banded_qr(const RowMatrix<T>& a, const RowMatrix<T>& b,
+                                                Eigen::Index border) {
+  const Eigen::Index m = a.rows();
+  const Eigen::Index n = a.cols();
+  const Eigen::Index nb = b.cols();
+  if (m < n || !a.allFinite() || !b.allFinite()) {
+    return std::nullopt;
+  }
+
+  BandedQr qr;
+  qr.n = n;
+  qr.k = border;
+  qr.n0 = n - border;
+  qr.w = 1;
+  for (Eigen::Index i = 0; i < m; ++i) {
+    Eigen::Index first = qr.n0;
+    Eigen::Index last = -1;
+    for (Eigen::Index j = 0; j < qr.n0; ++j) {
+      if (a(i, j) != T(0)) {
+        first = (std::min)(first, j);
+        last = j;
+      }
+    }
+    qr.w = (std::max)(qr.w, last - first + 1);
+  }
+  qr.band = Eigen::MatrixXd::Zero(n, qr.w);
+  qr.border = Eigen::MatrixXd::Zero(n, qr.k);
+  qr.rhs = Eigen::MatrixXd::Zero(n, nb);
+  qr.filled.assign(static_cast<std::size_t>(n), 0);
+
+  Eigen::VectorXd wb(qr.w);
+  Eigen::VectorXd wk(qr.k);
+  Eigen::VectorXd wr(nb);
+  qr.a_norm_sq = 0.0;
+  for (Eigen::Index i = 0; i < m; ++i) {
+    Eigen::Index j = 0;
+    while (j < qr.n0 && a(i, j) == T(0)) {
+      ++j;
+    }
+    wb.setZero();
+    for (Eigen::Index t = 0; t < qr.w && j + t < qr.n0; ++t) {
+      wb(t) = static_cast<double>(a(i, j + t));
+    }
+    for (Eigen::Index t = 0; t < qr.k; ++t) {
+      wk(t) = static_cast<double>(a(i, qr.n0 + t));
+    }
+    for (Eigen::Index c = 0; c < nb; ++c) {
+      wr(c) = static_cast<double>(b(i, c));
+    }
+    qr.a_norm_sq += wb.squaredNorm() + wk.squaredNorm();
+    // The banded columns: rotate the row into `R` row by row until it is consumed.
+    bool consumed = false;
+    for (; j < qr.n0; ++j) {
+      if (wb(0) != 0.0) {
+        const auto row = static_cast<std::size_t>(j);
+        if (qr.filled[row] == 0) {
+          qr.band.row(j) = wb.transpose();
+          qr.border.row(j) = wk.transpose();
+          qr.rhs.row(j) = wr.transpose();
+          qr.filled[row] = 1;
+          consumed = true;
+          break;
+        }
+        const auto [c, s] = givens(qr.band(j, 0), wb(0));
+        for (Eigen::Index t = 0; t < qr.w; ++t) {
+          const double u = qr.band(j, t);
+          qr.band(j, t) = c * u + s * wb(t);
+          wb(t) = c * wb(t) - s * u;
+        }
+        for (Eigen::Index t = 0; t < qr.k; ++t) {
+          const double u = qr.border(j, t);
+          qr.border(j, t) = c * u + s * wk(t);
+          wk(t) = c * wk(t) - s * u;
+        }
+        for (Eigen::Index t = 0; t < nb; ++t) {
+          const double u = qr.rhs(j, t);
+          qr.rhs(j, t) = c * u + s * wr(t);
+          wr(t) = c * wr(t) - s * u;
+        }
+      }
+      // Shift the band window one column right; the entry leaving it is zero in exact arithmetic.
+      for (Eigen::Index t = 1; t < qr.w; ++t) {
+        wb(t - 1) = wb(t);
+      }
+      wb(qr.w - 1) = 0.0;
+      if ((wb.array() == 0.0).all()) {
+        break;
+      }
+    }
+    // The dense trailing columns.
+    for (Eigen::Index t0 = 0; t0 < qr.k && !consumed; ++t0) {
+      const Eigen::Index jj = qr.n0 + t0;
+      if (wk(t0) == 0.0) {
+        continue;
+      }
+      const auto row = static_cast<std::size_t>(jj);
+      if (qr.filled[row] == 0) {
+        qr.border.row(jj) = wk.transpose();
+        qr.rhs.row(jj) = wr.transpose();
+        qr.filled[row] = 1;
+        consumed = true;
+        break;
+      }
+      const auto [c, s] = givens(qr.border(jj, t0), wk(t0));
+      for (Eigen::Index t = t0; t < qr.k; ++t) {
+        const double u = qr.border(jj, t);
+        qr.border(jj, t) = c * u + s * wk(t);
+        wk(t) = c * wk(t) - s * u;
+      }
+      wk(t0) = 0.0;  // zero in exact arithmetic; below the diagonal of any later row
+      for (Eigen::Index t = 0; t < nb; ++t) {
+        const double u = qr.rhs(jj, t);
+        qr.rhs(jj, t) = c * u + s * wr(t);
+        wr(t) = c * wr(t) - s * u;
+      }
+    }
+  }
+  if (std::any_of(qr.filled.begin(), qr.filled.end(), [](char f) { return f == 0; })) {
+    return std::nullopt;
+  }
+  return qr;
+}
+
+/// Back-substitute the solution out of a factor and round it to `T`.
+///
+/// Args:
+///     qr (BandedQr&): A factor from `banded_qr`; its `rhs` is overwritten with the solution.
+///
+/// Returns:
+///     NdArray<T>: Extents `(n, cols of B)`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): every row of `R` is set.
+template <StorageFloat T>
+[[nodiscard]] NdArray<T> banded_solution(BandedQr& qr) {
+  qr.back_substitute(qr.rhs, qr.n - 1);
+  NdArray<T> out({static_cast<std::size_t>(qr.n), static_cast<std::size_t>(qr.rhs.cols())},
+                 for_overwrite);
+  Eigen::Map<RowMatrix<T>>(out.data(), qr.n, qr.rhs.cols()) = qr.rhs.template cast<T>();
+  return out;
 }
 
 }  // namespace detail
@@ -163,7 +327,6 @@ template <StorageFloat T>
     std::optional<double> rcond = std::nullopt) {
   const Eigen::Index m = a.rows();
   const Eigen::Index n = a.cols();
-  const Eigen::Index nb = b.cols();
   const auto md = static_cast<double>(m);
   const auto nd = static_cast<double>(n);
   const std::optional<double> tau =
@@ -171,119 +334,8 @@ template <StorageFloat T>
   if (!tau) {
     return std::nullopt;  // no certificate stands for a NaN, infinite or negative cutoff
   }
-  if (m < n || !a.allFinite() || !b.allFinite()) {
-    return std::nullopt;
-  }
-
-  detail::BandedQr qr;
-  qr.n = n;
-  qr.k = border;
-  qr.n0 = n - border;
-  qr.w = 1;
-  for (Eigen::Index i = 0; i < m; ++i) {
-    Eigen::Index first = qr.n0;
-    Eigen::Index last = -1;
-    for (Eigen::Index j = 0; j < qr.n0; ++j) {
-      if (a(i, j) != T(0)) {
-        first = (std::min)(first, j);
-        last = j;
-      }
-    }
-    qr.w = (std::max)(qr.w, last - first + 1);
-  }
-  qr.band = Eigen::MatrixXd::Zero(n, qr.w);
-  qr.border = Eigen::MatrixXd::Zero(n, qr.k);
-  qr.rhs = Eigen::MatrixXd::Zero(n, nb);
-  qr.filled.assign(static_cast<std::size_t>(n), 0);
-
-  Eigen::VectorXd wb(qr.w);
-  Eigen::VectorXd wk(qr.k);
-  Eigen::VectorXd wr(nb);
-  double a_norm_sq = 0.0;
-  for (Eigen::Index i = 0; i < m; ++i) {
-    Eigen::Index j = 0;
-    while (j < qr.n0 && a(i, j) == T(0)) {
-      ++j;
-    }
-    wb.setZero();
-    for (Eigen::Index t = 0; t < qr.w && j + t < qr.n0; ++t) {
-      wb(t) = static_cast<double>(a(i, j + t));
-    }
-    for (Eigen::Index t = 0; t < qr.k; ++t) {
-      wk(t) = static_cast<double>(a(i, qr.n0 + t));
-    }
-    for (Eigen::Index c = 0; c < nb; ++c) {
-      wr(c) = static_cast<double>(b(i, c));
-    }
-    a_norm_sq += wb.squaredNorm() + wk.squaredNorm();
-    // The banded columns: rotate the row into `R` row by row until it is consumed.
-    bool consumed = false;
-    for (; j < qr.n0; ++j) {
-      if (wb(0) != 0.0) {
-        const auto row = static_cast<std::size_t>(j);
-        if (qr.filled[row] == 0) {
-          qr.band.row(j) = wb.transpose();
-          qr.border.row(j) = wk.transpose();
-          qr.rhs.row(j) = wr.transpose();
-          qr.filled[row] = 1;
-          consumed = true;
-          break;
-        }
-        const auto [c, s] = detail::givens(qr.band(j, 0), wb(0));
-        for (Eigen::Index t = 0; t < qr.w; ++t) {
-          const double u = qr.band(j, t);
-          qr.band(j, t) = c * u + s * wb(t);
-          wb(t) = c * wb(t) - s * u;
-        }
-        for (Eigen::Index t = 0; t < qr.k; ++t) {
-          const double u = qr.border(j, t);
-          qr.border(j, t) = c * u + s * wk(t);
-          wk(t) = c * wk(t) - s * u;
-        }
-        for (Eigen::Index t = 0; t < nb; ++t) {
-          const double u = qr.rhs(j, t);
-          qr.rhs(j, t) = c * u + s * wr(t);
-          wr(t) = c * wr(t) - s * u;
-        }
-      }
-      // Shift the band window one column right; the entry leaving it is zero in exact arithmetic.
-      for (Eigen::Index t = 1; t < qr.w; ++t) {
-        wb(t - 1) = wb(t);
-      }
-      wb(qr.w - 1) = 0.0;
-      if ((wb.array() == 0.0).all()) {
-        break;
-      }
-    }
-    // The dense trailing columns.
-    for (Eigen::Index t0 = 0; t0 < qr.k && !consumed; ++t0) {
-      const Eigen::Index jj = qr.n0 + t0;
-      if (wk(t0) == 0.0) {
-        continue;
-      }
-      const auto row = static_cast<std::size_t>(jj);
-      if (qr.filled[row] == 0) {
-        qr.border.row(jj) = wk.transpose();
-        qr.rhs.row(jj) = wr.transpose();
-        qr.filled[row] = 1;
-        consumed = true;
-        break;
-      }
-      const auto [c, s] = detail::givens(qr.border(jj, t0), wk(t0));
-      for (Eigen::Index t = t0; t < qr.k; ++t) {
-        const double u = qr.border(jj, t);
-        qr.border(jj, t) = c * u + s * wk(t);
-        wk(t) = c * wk(t) - s * u;
-      }
-      wk(t0) = 0.0;  // zero in exact arithmetic; below the diagonal of any later row
-      for (Eigen::Index t = 0; t < nb; ++t) {
-        const double u = qr.rhs(jj, t);
-        qr.rhs(jj, t) = c * u + s * wr(t);
-        wr(t) = c * wr(t) - s * u;
-      }
-    }
-  }
-  if (std::any_of(qr.filled.begin(), qr.filled.end(), [](char f) { return f == 0; })) {
+  std::optional<detail::BandedQr> qr = detail::banded_qr<T>(a, b, border);
+  if (!qr) {
     return std::nullopt;
   }
 
@@ -293,17 +345,13 @@ template <StorageFloat T>
   for (Eigen::Index j = 0; j < n; ++j) {
     col.setZero();
     col(j, 0) = 1.0;
-    qr.back_substitute(col, j);
+    qr->back_substitute(col, j);
     inv_sq += col.topRows(j + 1).squaredNorm();
   }
-  if (!detail::rank_certificate_holds(inv_sq, a_norm_sq, *tau)) {
+  if (!detail::rank_certificate_holds(inv_sq, qr->a_norm_sq, *tau)) {
     return std::nullopt;
   }
-
-  qr.back_substitute(qr.rhs, n - 1);
-  NdArray<T> out({static_cast<std::size_t>(n), static_cast<std::size_t>(nb)}, for_overwrite);
-  Eigen::Map<RowMatrix<T>>(out.data(), n, nb) = qr.rhs.template cast<T>();
-  return out;
+  return detail::banded_solution<T>(*qr);
 }
 
 /// Solve `A X = B` as `lstsq_min_norm` does: by `try_lstsq_banded` where it gives an answer, else
@@ -327,6 +375,94 @@ template <StorageFloat T>
 [[nodiscard]] NdArray<T> lstsq_min_norm_banded(const RowMatrix<T>& a, const RowMatrix<T>& b,
                                                Eigen::Index border = 0) {
   std::optional<NdArray<T>> x = try_lstsq_banded<T>(a, b, border);
+  return x ? std::move(*x) : lstsq_min_norm<T>(a, b);
+}
+
+/// Solve `A X = B` by the banded Givens QR alone, for an `A` its caller knows to have full column
+/// rank.
+///
+/// It is for a matrix of full column rank by a theorem the caller cites, such as a knot-insertion
+/// (Oslo) matrix of positive degree: the B-splines of the coarse space are linearly independent and
+/// each is a combination of the fine ones, so the matrix taking coarse coefficients to fine ones is
+/// injective. There `try_lstsq_banded`'s certificate asks the wrong question. It declines any
+/// matrix with `||R^-1||_F ||A||_F >= 1 / tau`, `tau >= sqrt(eps)`, a Frobenius condition number of
+/// about `1 / sqrt(eps)`, whatever its rank, and the dense solve it then falls back to costs `O(m
+/// n^2)` where this one costs `O(m (w + k) (w + k + c))`.
+///
+/// What the answer is (argued, not proved formally). Each column `x_k` is the exact least-squares
+/// solution of a perturbed problem `min ||(b_k + db_k) - (A + dA_k) x||`, column `j` of `dA_k`
+/// bounded by about `(gamma + n eps) ||a_j||_2`: `gamma` as at `try_lstsq_banded` for the
+/// rotations, `n eps` for the back substitution (Higham, Accuracy and Stability of Numerical
+/// Algorithms, 2nd ed., Theorems 19.10 and 8.5; Theorem 20.3 states the least-squares form for
+/// Householder QR, and its text says essentially the same holds for Givens). With `e` that error
+/// relative to `||A||_2` (at most `sqrt(n)` times the columnwise one) and `kappa = kappa_2(A)`,
+/// Wedin's theorem (Theorem 20.1) bounds each column's relative distance to its least-squares
+/// solution by about `kappa e (2 + (kappa + 1) rho_k)`, `rho_k = ||b_k - A x_k||_2 / (||A||_2
+/// ||x_k||_2)`, while `kappa e < 1`; there this is `lstsq_min_norm`'s answer to that order. Past it
+/// nothing bounds the forward error: `A` as stored in `T` is then within rounding of a
+/// rank-deficient matrix whatever its exact rank, and this answer can be far from the exact
+/// solution, farther than the truncated SVD's (`lstsq_min_norm` drops singular values below
+/// `lstsq_rcond(m, n)` times the largest). What it keeps is a residual near the backward error.
+///
+/// No answer is given for a non-finite `A` or `B`, for fewer rows than columns, where a row of `R`
+/// is never set (a zero column, as a degree-0 space's functions over a repeated knot give, or
+/// columns that cancel exactly), or where the solution is not finite. A numerically rank-deficient
+/// `A` whose pivots stay nonzero is not detected: it gives a finite answer. The finiteness test
+/// assumes IEEE arithmetic with no fast-math or finite-math-only flags. Everything is computed in
+/// `double` and the solution rounded to `T`.
+///
+/// Args:
+///     a (const RowMatrix<T>&): Extents `(m, n)`.
+///     b (const RowMatrix<T>&): Extents `(m, cols)`.
+///     border (Eigen::Index): Trailing columns of `a` held dense, in `[0, n]`. Defaults to 0.
+///
+/// Returns:
+///     std::optional<NdArray<T>>: Extents `(n, cols)`, or no value in the cases above.
+///
+/// Note:
+///     `a` and `b` are assumed to have the same number of rows and `border` to be in range (no
+///     validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::optional<NdArray<T>> try_lstsq_banded_known_rank(const RowMatrix<T>& a,
+                                                                    const RowMatrix<T>& b,
+                                                                    Eigen::Index border = 0) {
+  std::optional<detail::BandedQr> qr = detail::banded_qr<T>(a, b, border);
+  if (!qr) {
+    return std::nullopt;
+  }
+  // A filled row's pivot is a nonzero entry or the `hypot` of it and another, so it is nonzero
+  // unless `hypot` overflows. A pivot left tiny by cancellation gives a finite answer (not
+  // detected here); a division that overflows, or a finite `double` that overflows `T`, leaves a
+  // non-finite entry, which this answers with no value.
+  NdArray<T> out = detail::banded_solution<T>(*qr);
+  const std::span<const T> values(out.data(), out.size());
+  if (!std::all_of(values.begin(), values.end(), [](T v) { return std::isfinite(v); })) {
+    return std::nullopt;
+  }
+  return out;
+}
+
+/// Solve `A X = B` for an `A` of full column rank by a theorem the caller cites: by
+/// `try_lstsq_banded_known_rank` where it gives an answer, else by `lstsq_min_norm`.
+///
+/// Args:
+///     a (const RowMatrix<T>&): Extents `(m, n)`.
+///     b (const RowMatrix<T>&): Extents `(m, cols)`.
+///     border (Eigen::Index): Trailing columns of `a` held dense, in `[0, n]`. Defaults to 0.
+///
+/// Returns:
+///     NdArray<T>: Extents `(n, cols)`.
+///
+/// Raises:
+///     value_error: As `lstsq_min_norm`, on the inputs that reach it.
+///
+/// Note:
+///     `a` and `b` are assumed to have the same number of rows and `border` to be in range (no
+///     validation performed).
+template <StorageFloat T>
+[[nodiscard]] NdArray<T> lstsq_known_rank_banded(const RowMatrix<T>& a, const RowMatrix<T>& b,
+                                                 Eigen::Index border = 0) {
+  std::optional<NdArray<T>> x = try_lstsq_banded_known_rank<T>(a, b, border);
   return x ? std::move(*x) : lstsq_min_norm<T>(a, b);
 }
 

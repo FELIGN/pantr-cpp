@@ -28,18 +28,23 @@
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
 /// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`;
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the
-/// system has certified full column rank). The one-direction and the multi-direction paths of that
+/// system has certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by
+/// that QR where the rank is known). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept. Six departures from
+/// before a boundary conversion (`convert_product_boundary`); both are kept. Seven departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
 /// of any direction), a control point of the Bézier form no element writes is zero (it was left as
 /// `numpy.empty` left it), each element reads an operand from past the copies of its start class
 /// beyond `degree + 1` (see `Breakpoints::first_live`; it read from the front), only the
 /// directions whose minimal knots differ from their Bézier knots are projected (see
 /// `multiply_open_nonrational`), each operand's multiplicity at a merged breakpoint is that
-/// of the knot the merge paired into it (see `merge_breakpoints`), and the least-squares fit of a
+/// of the knot the merge paired into it (see `merge_breakpoints`), the least-squares fit of a
 /// boundary conversion ignores the open functions of empty support (see
-/// `convert_product_boundary`; it fitted their rows too).
+/// `convert_product_boundary`; it fitted their rows too), and the projection onto the minimal
+/// knots keeps every singular value of its Oslo matrix, which has full column rank in exact
+/// arithmetic (see `multiply_open_nonrational`; `numpy.linalg.lstsq` dropped those below `max(m,
+/// n) eps` times the largest, a high-degree regime only, where its coefficients were the closer
+/// to the exact product's and the spline's values match to rounding in both).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -758,7 +763,21 @@ template <StorageFloat T>
         const Mat rhs =
             Eigen::Map<const Mat>(flat.data_handle(), static_cast<Eigen::Index>(flat.extent(0)),
                                   static_cast<Eigen::Index>(flat.extent(1)));
-        NdArray<T> ctrl = linalg::lstsq_min_norm_banded<T>(Mat(linalg::as_matrix(oslo)), rhs);
+        const Mat a(linalg::as_matrix(oslo));
+        // Only a direction whose minimal knots differ from its Bézier knots gets here, so
+        // `r >= 1` (at degree 0 the Bézier multiplicities are the product's). The Bézier knots
+        // repeat no value past `r + 1` times (their space, built above, refuses it) and the
+        // minimal knots are a subsequence of them, so the minimal B-splines are linearly
+        // independent and each is a combination of the Bézier ones: the exact Oslo matrix has
+        // full column rank (Lyche and Mørken, Spline Methods: linear independence on a knot
+        // vector repeating no value past `r + 1` times, and the knot-insertion relation). The
+        // rank certificate would decline it once its conditioning grows with the degree, for a
+        // dense solve, so the QR runs without it. As rounded to `T`, the matrix can come within
+        // rounding of rank-deficient at high degree: the coefficients are then not the exact
+        // product's (`numpy.linalg.lstsq`'s truncation kept them closer), but the residual stays
+        // at rounding, and it bounds the spline's error, the Bézier-knot B-splines being a
+        // non-negative partition of unity.
+        NdArray<T> ctrl = linalg::lstsq_known_rank_banded<T>(a, rhs);
         return {BsplineSpace1D<T>(std::span<const T>(knots_opt[d]), r), std::move(ctrl)};
       });
 }
