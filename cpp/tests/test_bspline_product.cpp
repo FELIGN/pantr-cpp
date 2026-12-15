@@ -1,6 +1,7 @@
 // The pointwise product of two B-splines (`multiply`), the quotient-rule derivative of a rational
 // B-spline (`derivative_rational`), and the minimum-norm least-squares solves they rest on
-// (`linalg::lstsq_min_norm`, and `linalg::lstsq_min_norm_banded` with its QR `try_lstsq_banded`).
+// (`linalg::lstsq_min_norm`, `linalg::lstsq_min_norm_banded` with its QR `try_lstsq_banded`, and
+// `linalg::lstsq_known_rank_banded` with its QR `try_lstsq_banded_known_rank`).
 //
 // Oracles; each test case names its own again.
 //  * Exact-rational evaluation. `bspline_exact_eval.hpp` evaluates a spline in exact rational
@@ -2455,6 +2456,47 @@ TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: where it gives no answer it is 
     CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(c.a, c.b).has_value());
     CHECK(same_bits<T>(la::lstsq_known_rank_banded<T>(c.a, c.b), la::lstsq_min_norm<T>(c.a, c.b)));
   }
+}
+
+TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: a solution that is not finite in T is refused", T,
+                   double, float) {
+  // Oracle: the documented refusal, then `lstsq_min_norm` bit for bit. A = (0.5), B = (max T): the
+  // solution 2 max overflows `double` already for `T = double`, and is finite in `double` but
+  // overflows on the rounding to `float`. Every other refusal lets the input through: A and B
+  // finite, a square system, a nonzero pivot.
+  const la::RowMatrix<T> a = matrix_of<T>(1, 1, {0.5});
+  const la::RowMatrix<T> b =
+      matrix_of<T>(1, 1, {static_cast<double>(std::numeric_limits<T>::max())});
+  CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(a, b).has_value());
+  CHECK(same_bits<T>(la::lstsq_known_rank_banded<T>(a, b), la::lstsq_min_norm<T>(a, b)));
+}
+
+TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: a non-finite entry of A is refused", T, double,
+                   float) {
+  // Oracle: the documented refusal, then `lstsq_min_norm`'s own refusal of the input. A =
+  // diag(inf, 1): the infinite pivot is never rotated against, so without the input check the
+  // back substitution would give the finite (0, 1).
+  la::RowMatrix<T> a = matrix_of<T>(2, 2, {1, 0, 0, 1});
+  a(0, 0) = std::numeric_limits<T>::infinity();
+  const la::RowMatrix<T> b = matrix_of<T>(2, 1, {1, 1});
+  CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(a, b).has_value());
+  CHECK_THROWS_WITH_AS(static_cast<void>(la::lstsq_known_rank_banded<T>(a, b)),
+                       "SVD did not converge in Linear Least Squares", pantr::value_error);
+}
+
+TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: keeps a singular value the SVD drops", T, double,
+                   float) {
+  // Oracle: a solution fixed by construction, X = (1, 2), B = A X, with A = diag(1, 1e-17) on top
+  // of a zero row. The SVD's cutoff, max(m, n) eps times the largest singular value, drops the
+  // second; the QR of a diagonal matrix rotates nothing and keeps it. So the two give (1, 2) and
+  // (1, 0): the documented departure past the SVD's cutoff. The tolerance only separates the two
+  // answers.
+  const la::RowMatrix<T> a = matrix_of<T>(3, 2, {1, 0, 0, 1e-17, 0, 0});
+  const la::RowMatrix<T> b = matrix_of<T>(3, 1, {1, 2e-17, 0});
+  const std::optional<pantr::NdArray<T>> got = la::try_lstsq_banded_known_rank<T>(a, b);
+  REQUIRE(got.has_value());
+  CHECK(solution_matches<T>(*got, 2, 1, {1, 2}, 1e-6));
+  CHECK(solution_matches<T>(la::lstsq_min_norm<T>(a, b), 2, 1, {1, 0}, 1e-6));
 }
 
 TEST_CASE_TEMPLATE("lstsq_min_norm: a non-finite entry of the matrix is refused", T, double,
