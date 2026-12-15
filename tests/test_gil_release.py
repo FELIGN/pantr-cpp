@@ -2042,6 +2042,20 @@ SHORT_CALLS: dict[str, _Setup] = {
         ),
         ELEVATION_LIMIT_MSG,
     ),
+    # A 2D join along direction 0, refused in direction 1 at its first input, a degree-0 surface of
+    # 1100 by 1500 intervals against a degree-62 one: nothing runs before the refusal, so the
+    # estimate is zero. An estimate that went on past it, to four times the larger half's net (both
+    # are cubic along the axis: no elevation there), 4 * 1103 * 1500 values, about 6.6e6, would be
+    # above the threshold.
+    "join refused above the degree limit in the other direction": _refused(
+        _join_pair(([3, 0], [1100, 1500]), ([3, 62], [1, 1]), rank=1), ELEVATION_LIMIT_MSG
+    ),
+    # A degree-0 surface of 1600^2 intervals against a degree-62 one: refused at the first, before
+    # any work, so the estimate is zero. An estimate that went on to the stacked net, 2 * (1600^2 +
+    # 63^2) values, about 5.1e6, would be above the threshold.
+    "create_ruled refused above the degree limit": _refused(
+        _ruled_pair((0, [1600, 1600]), (62, [1, 1]), rank=1), ELEVATION_LIMIT_MSG
+    ),
     # Two cubic volumes of 73^3 points: twice their nets alone is above the threshold.
     "create_ruled refused": _refused(
         _prepared(
