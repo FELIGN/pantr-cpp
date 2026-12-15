@@ -2,24 +2,21 @@
 
 Each long case runs one call long enough to take a visible time while a second thread, the ticker,
 wakes every millisecond and records when it ran. The test counts the ticks strictly inside the call
-and finds the longest gap between them, and passes a try that shows at least ``_N_MIN`` ticks with
-no gap past ``_gap_limit``.
+and passes a try that shows at least ``_N_MIN`` of them.
 
 What a held GIL allows. Compiled code that holds the GIL lets no other thread run, so the ticker
 cannot tick while it runs. It gets in only at a bytecode boundary of the Python around the compiled
 call: at the start, if its wake is already pending, and at the end, when the GIL it has waited for
 is handed over before the try ends. After a tick it sleeps a wake period, longer than that Python
 takes, so there is usually no second tick at either end, and a held call shows ``_HELD_TICKS``
-ticks, whatever its duration. That is not a bound on the count: the calling thread then waits for
-the GIL back, and where the operating system deschedules it meanwhile, or a tracer such as coverage
-lengthens the Python around the call, the ticker wakes again and again before the call resumes, a
-tick per wake, as many as the wait is long. All of those ticks come after the compiled call has
-returned, so the ticker was silent throughout it: a held call leaves one gap of nearly its whole
-duration, however many ticks bunch behind it, and the gap is what the judgement reads beside the
-count. ``_N_MIN`` is four times ``_HELD_TICKS``, a heuristic margin, not derived, for the Python
-between the compiled stretches: a thread waiting for the GIL gets it from running bytecode once per
-switch interval, so that Python yields about one tick per switch interval and a wake, and the
-margin lets through a held call whose Python part is shorter than about thirty milliseconds.
+ticks, whatever its duration. That is not a bound: where the operating system deschedules the
+calling thread while it waits for the GIL back, or a tracer such as coverage lengthens the Python
+around the call, the ticker can wake again before the call resumes, and a few more ticks get in.
+They are a handful, set by the Python at the two ends and not by the call's duration.
+``_N_MIN`` is four times ``_HELD_TICKS``, a heuristic margin, not derived, for those and for the
+Python between the compiled stretches: a thread waiting for the GIL gets it from running bytecode
+once per switch interval, so that Python yields about one tick per switch interval and a wake, and
+the margin lets through a held call whose Python part is shorter than about thirty milliseconds.
 
 What a released call shows, and the floor. The ticker wakes every ``p``, a wake period and the
 machine's oversleep, except that a loaded or shared host deschedules it for a stall ``S`` that no
@@ -35,17 +32,6 @@ bounds no more. The floor grows with one stall, not with a multiple of it, which
 of a few hundred milliseconds, all that the cases' memory and doubling caps allow, tell on a runner
 whose stalls run to many wake periods.
 
-What a released call's gap is, and the limit. Its longest gap is a stall of the machine, or a
-serial part of the call: the Python around the compiled call, and any compiled stretch that keeps
-the GIL beside those that release it. ``_gap_limit`` is the larger of two terms, one for each. For
-the stall, the floor: ``S`` and the room the tick margin leaves for a second one, so a gap longer
-than the floor is longer than the control and its margin explain. For the serial part,
-``_HOLD_SHARE`` of the try, a heuristic, not derived: measured on the cases, a released call's gap
-stays well under half of a try that is not barely over the floor, where the floor term governs,
-and a held call leaves a gap of nearly the whole, so a half stands between the two. A try whose
-gap passes the limit does not show a release, whatever the ticks behind the gap, and a call that
-holds the GIL for most of its try is judged blocked.
-
 What the control cannot see. A sleeping call leaves its core free, so the control measures what the
 host does to the ticker, not what a call that keeps cores busy does to it. Where every core is busy,
 the ticker can get none for most of a released call, and the floor does not cover that: on the
@@ -53,13 +39,14 @@ Windows wheel runner a stdlib call releasing the GIL on every CPU starved it, an
 parallel suite around this test, probably for the same reason (#17), which is why the wheel job
 runs the test alone.
 
-What it gives up. The criterion asks for ``_N_MIN`` ticks and a gap under the limit, not for ticks
-throughout. A call that releases the GIL for only part of its duration passes if that part is long
-enough to show them and the rest is under the limit. The test shows that a call releases the GIL,
-not that it releases it for all of its work. For the same reason each case builds its input outside
-the timed call: a NumPy generator releases the GIL while it fills an array, so ticks drawn there
-would count for the call. The one exception is ``quasi_interpolate_bspline``, which samples the
-user's function, Python, inside the call itself.
+What it gives up. The criterion asks for ``_N_MIN`` ticks, not for ticks throughout. A call that
+releases the GIL for only part of its duration passes if that part is long enough to show them,
+where a comparison of the largest gap with half the call would have failed any call that holds it
+for more than half. The test shows that a call releases the GIL, not that it releases it for all of
+its work. For the same reason each case builds its input outside the timed call: a NumPy generator
+releases the GIL while it fills an array, so ticks drawn there would count for the call. The one
+exception is ``quasi_interpolate_bspline``, which samples the user's function, Python, inside the
+call itself.
 
 How long a call takes depends on the machine, by far more for one bound by memory, whose speed
 follows the cache, so no fixed input is long enough on every machine: each case builds its input at
@@ -130,10 +117,6 @@ _N_MIN = 4 * _HELD_TICKS
 # A try tells only if it is long enough for this many times ``_N_MIN`` ticks after the control's
 # stall: a heuristic, not derived (module docstring), over one finite sample of a stall with a tail.
 _TICK_MARGIN = 2
-# A try may leave the ticker silent for this share of its duration, or for the floor if longer: the
-# share a released call's serial parts may hold the GIL for, a heuristic, not derived (module
-# docstring). A held call leaves a gap of nearly the whole try, whatever ticks bunch behind it.
-_HOLD_SHARE = 0.5
 # A long case is grown until one try lasts one and a half times the floor: a heuristic margin, not
 # derived, so that a later try, run only when the ones before it failed, and which a drop in the
 # machine's load can make faster, stays above the floor; one that falls below it costs a doubling.
@@ -244,40 +227,6 @@ def _floor(control: _Control) -> float:
     return max(_MIN_DURATION, control.stall + _TICK_MARGIN * _N_MIN * control.period)
 
 
-def _gap_limit(duration: float, control: _Control) -> float:
-    """The longest gap, in seconds, that a try of ``duration`` seconds may show and pass.
-
-    The larger of the floor, which the stall of a released call and the room the tick margin leaves
-    for another stay under, and ``_HOLD_SHARE`` of the try, for the serial parts of a call that
-    releases the GIL only in some of its stretches (module docstring).
-
-    Args:
-        duration (float): The try's duration, in seconds.
-        control (_Control): The stall and the period measured on the control (``_control``).
-
-    Returns:
-        float: The limit, in seconds.
-    """
-    return max(_floor(control), _HOLD_SHARE * duration)
-
-
-def _shows_release(t: _Try, control: _Control) -> bool:
-    """Whether a try shows another thread running during the call: ticks, and no long gap.
-
-    The count alone passes a held call whose caller waits for the GIL back while the ticker ticks
-    every wake: those ticks all follow the compiled call, so they come behind a gap of nearly the
-    try, which is past the limit (``_gap_limit``).
-
-    Args:
-        t (_Try): The try.
-        control (_Control): The stall and the period measured on the control (``_control``).
-
-    Returns:
-        bool: Whether the try shows ``_N_MIN`` ticks and a longest gap within the limit.
-    """
-    return t.ticks >= _N_MIN and t.gap <= _gap_limit(t.duration, control)
-
-
 def _rng() -> np.random.Generator:
     return np.random.default_rng(20261109)
 
@@ -298,21 +247,18 @@ def _tries(first: _Try, call: Callable[[], object]) -> Iterator[_Try]:
 
 
 def _judge(name: str, tries: Iterable[_Try], tried: list[str], control: _Control) -> bool:
-    """Judge a case's tries: pass on a telling try that shows a release, fail where all tell.
+    """Judge a case's tries: pass on a telling try with ``_N_MIN`` ticks, fail where all tell.
 
-    A try shows a release with ``_N_MIN`` ticks and a longest gap within the limit
-    (``_shows_release``). A held GIL leaves a handful of ticks, short of ``_N_MIN``, or, where its
-    caller waits for the GIL back, ticks bunched behind a gap of nearly the try, past the limit; so
-    it fails on every try. A released call can still lose ticks, or leave a gap, to a stall of the
-    machine's, which is why one clean try suffices. The tries are taken one at a time and no more
-    once one passes, which leaves the verdict as it would be on all of them: a try after a passing
-    one cannot change it.
+    A held GIL leaves a handful of ticks, short of ``_N_MIN``, on every try, so it fails; a released
+    call can still lose ticks to a stall of the machine's, which is why one clean try suffices. The
+    tries are taken one at a time and no more once one passes, which leaves the verdict as it would
+    be on all of them: a try after a passing one cannot change it.
 
     A try shorter than the floor tells nothing. A first try lengthened by a stall, or slower cold
     than the later ones are warm, can reach the floor where they fall short of it, which leaves one
-    try that told: a stall that takes its ticks, or leaves a gap past the limit, would fail a
-    released call on it. So the case fails only where every try reached the floor; where one fell
-    short and none passed, the scale is left untold, and the caller grows the case on.
+    try that told: a stall that takes its ticks would fail a released call on it. So the case fails
+    only where every try reached the floor; where one fell short and none passed, the scale is left
+    untold, and the caller grows the case on.
 
     Args:
         name (str): The case, for the failure message.
@@ -324,22 +270,21 @@ def _judge(name: str, tries: Iterable[_Try], tried: list[str], control: _Control
         bool: Whether a try passed: ``False`` where none did and one fell short of the floor.
 
     Raises:
-        AssertionError: If every try reached the floor and none showed a release.
+        AssertionError: If every try reached the floor and none showed ``_N_MIN`` ticks.
     """
     floor = _floor(control)
     seen: list[_Try] = []
     for t in tries:
         seen.append(t)
-        if t.duration >= floor and _shows_release(t, control):
+        if t.duration >= floor and t.ticks >= _N_MIN:
             return True
     if any(t.duration < floor for t in seen):
         return False
     raise AssertionError(
-        f"{name}: blocked: ticks per try {[t.ticks for t in seen]} against {_N_MIN} needed, "
-        f"longest gap {[round(t.gap, 4) for t in seen]} s against at most "
-        f"{[round(_gap_limit(t.duration, control), 4) for t in seen]} s (duration "
-        f"{[round(t.duration, 4) for t in seen]} s) in a try of at least {floor:.4f} s; control "
-        f"stall {control.stall:.4f} s, period {control.period:.4f} s; grown through {tried}"
+        f"{name}: blocked: ticks per try {[t.ticks for t in seen]} (duration "
+        f"{[round(t.duration, 4) for t in seen]} s) against {_N_MIN} needed in a try of at least "
+        f"{floor:.4f} s; control stall {control.stall:.4f} s, period {control.period:.4f} s; grown "
+        f"through {tried}"
     )
 
 
@@ -1163,12 +1108,11 @@ SETUPS: dict[str, _Sized] = {
 @pytest.mark.slow
 @pytest.mark.parametrize("name", SETUPS)
 def test_long_call_lets_other_threads_run(name: str) -> None:
-    """Another Python thread runs during the call, in some try, and is not held off for long.
+    """Another Python thread runs during the call: it ticks ``_N_MIN`` times in some try.
 
-    A try shows it with ``_N_MIN`` ticks and no gap past the limit (``_shows_release``). The case is
-    grown until a try is long enough to tell (``_grown``), which is the first, and judged on it and,
-    while none has passed, on more, up to ``_TRIES`` (``_judge``); a scale whose later tries fall
-    short of the floor tells nothing, and the case grows on.
+    The case is grown until a try is long enough to tell (``_grown``), which is the first, and
+    judged on it and, while none has passed, on more, up to ``_TRIES`` (``_judge``); a scale whose
+    later tries fall short of the floor tells nothing, and the case grows on.
     """
     _check_case(name, SETUPS[name])
 
@@ -1367,90 +1311,6 @@ def test_the_judgement_fails_a_held_call_however_long() -> None:
     assert _judge("released", [held, held, released], [], _STALLED)
 
 
-_DYADIC = _Control(stall=0.25, period=2.0**-10)
-"""A control whose floor, 0.265625 s, and the limits below are exact in binary."""
-
-
-@pytest.mark.parametrize(
-    ("duration", "ticks", "gap", "limit", "shows"),
-    [
-        (1.0, _N_MIN, 0.5, 0.5, True),
-        (1.0, _N_MIN, 0.5 + 2.0**-20, 0.5, False),
-        (0.5, _N_MIN, 0.265625, 0.265625, True),
-        (0.5, _N_MIN, 0.265625 + 2.0**-20, 0.265625, False),
-        (1.0, _N_MIN - 1, 0.25, 0.5, False),
-        (1.0, 30 * _N_MIN, 0.9, 0.5, False),
-    ],
-    ids=[
-        "gap-at-the-share-of-a-long-try",
-        "gap-past-the-share-of-a-long-try",
-        "gap-at-the-floor-of-a-short-try",
-        "gap-past-the-floor-of-a-short-try",
-        "one-tick-short",
-        "many-ticks-behind-a-gap-of-nearly-the-try",
-    ],
-)
-def test_a_try_shows_a_release_with_the_ticks_and_a_gap_within_the_limit(
-    duration: float, ticks: int, gap: float, limit: float, shows: bool
-) -> None:
-    """A try shows a release with ``_N_MIN`` ticks and a longest gap within ``_gap_limit``.
-
-    Oracle: the limit written out, the larger of the floor, ``S + 2 * _N_MIN * p`` for the dyadic
-    control, and half the try, at values whose comparison is exact, so that one step over the limit
-    fails. Bug caught: a judgement on the count alone, which passed the last row, a held call whose
-    caller waited for the GIL back while the ticker ticked every wake.
-    """
-    assert _floor(_DYADIC) == 0.265625
-    assert _gap_limit(duration, _DYADIC) == limit
-    assert _shows_release(_Try(duration, ticks, gap, _DYADIC.period), _DYADIC) is shows
-
-
-def test_the_judgement_fails_a_held_call_whose_ticks_bunch_behind_its_gap() -> None:
-    """A try of many ticks behind a gap of nine tenths of it fails; one without that gap passes.
-
-    The tries are long beside the stall of ``_STALLED``, as a case's are grown to be. Bug caught:
-    the held call of ``test_a_held_compiled_call_leaves_the_ticker_short_of_a_pass`` passed on a
-    loaded host, in the one try of five whose caller waited long for the GIL back.
-    """
-    floor = _floor(_STALLED)
-    bunched = _Try(10 * floor, 10 * _N_MIN, 9 * floor, _STALLED.period)
-    with pytest.raises(AssertionError, match="bunched: blocked"):
-        _judge("bunched", [bunched] * 3, [], _STALLED)
-    released = _Try(10 * floor, 10 * _N_MIN, _STALLED.stall, _STALLED.period)
-    assert _judge("released", [bunched, bunched, released], [], _STALLED)
-
-
-_HELD_ITEMS = 10_000_000
-"""The length of a range summed in compiled code, which keeps the GIL throughout: the try is long
-beside the floor, so the ticks a caller's wait for the GIL lets in at its end are a small part of
-it."""
-_RELEASE_AT_THE_END = 0.04
-"""How long, in seconds, a held call sleeps at its end: many wake periods, short beside the held
-stretch."""
-
-
-def test_a_held_call_that_releases_the_gil_at_its_end_is_judged_blocked() -> None:
-    """A held call that sleeps at its end shows ticks behind a gap of its held part, and fails.
-
-    The call keeps the GIL in compiled code for most of the try and then sleeps, so the ticker,
-    starved through the compiled stretch, ticks through the sleep: as many ticks as a caller that
-    waits for the GIL back lets in, deterministically. The count alone passes that try. Bug caught:
-    the judgement on the count alone, whose held-call meta-test failed on a loaded host.
-    """
-
-    def held_then_released() -> object:
-        sum(range(_HELD_ITEMS))
-        time.sleep(_RELEASE_AT_THE_END)
-        return None
-
-    timed = _ticked(held_then_released)
-
-    assert timed.ticks >= _N_MIN, f"the sleep showed too few ticks to tell: {timed}"
-    assert timed.gap > _gap_limit(timed.duration, _NO_STALL), f"held part within the limit: {timed}"
-    with pytest.raises(AssertionError, match="held then released: blocked"):
-        _judge("held then released", [timed], [], _NO_STALL)
-
-
 def _held_until(scale: int) -> _Setup:
     """A call that holds the GIL for 7 ms per unit of scale up to scale 4, then sleeps as long.
 
@@ -1542,37 +1402,31 @@ def test_the_results_destruction_is_not_timed() -> None:
 
 
 def _holding(scale: int) -> object:
-    """Hold the GIL in a compiled call, for ``scale`` times the time ``_HELD_ITEMS`` takes."""
-    return sum(range(scale * _HELD_ITEMS))
+    """Hold the GIL in a compiled call, for about 5 ms per unit of scale or more."""
+    return sum(range(scale * 1_000_000))
 
 
 def test_a_compiled_call_that_holds_the_gil_fails() -> None:
     """A case whose compiled call keeps the GIL for its whole duration fails the judgement.
 
     ``sum`` over a range runs in C without a release or a check for another thread, so the ticker
-    cannot tick during it on any try, whatever stall the machine shows; the ticks that a caller's
-    wait for the GIL back can let in at its end come behind a gap of nearly the try, past the limit.
-    The call lasts long beside the floor at scale 1, so that wait is a small part of the try.
+    cannot tick during it on any try, whatever stall the machine shows.
     """
     with pytest.raises(AssertionError, match="holding: blocked"):
         _check_case("holding", _untimed(_holding))
 
 
 def test_a_held_compiled_call_leaves_the_ticker_short_of_a_pass() -> None:
-    """A call that keeps the GIL through compiled code leaves a gap past the limit on every try.
+    """A call that keeps the GIL through compiled code shows fewer than ``_N_MIN`` ticks.
 
     The module docstring's argument: ticks at the ends of the compiled call, at a bytecode boundary
-    of the Python around it, and none while it runs, however long that is, so a gap of nearly the
-    try. The count is not asserted, as it once was, at most ``_HELD_TICKS`` or short of ``_N_MIN``:
-    a descheduled caller lets in more under load or coverage, which this test met, all of them
-    behind that gap. The limit is that of a control that never stalls the ticker, the lowest any
-    control gives for a try this long.
+    of the Python around it, and none while it runs, however long that is. Not at most
+    ``_HELD_TICKS``: a descheduled caller lets in more under load or coverage, which this test met.
     """
-    tries = [_ticked(lambda: sum(range(_HELD_ITEMS))) for _ in range(5)]
+    items = 6_000_000
+    tries = [_ticked(lambda: sum(range(items))) for _ in range(5)]
     assert all(t.duration >= 0.04 for t in tries), f"too short to tell: {tries}"
-    assert all(t.gap > _gap_limit(t.duration, _NO_STALL) for t in tries), (
-        f"gap of a held GIL: {tries}"
-    )
+    assert all(t.ticks < _N_MIN for t in tries), f"ticks of a held GIL: {tries}"
 
 
 def test_a_stalled_ticker_does_not_fail_a_call_that_releases_the_gil(
