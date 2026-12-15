@@ -396,13 +396,13 @@ template <StorageFloat T>
 /// Algorithms, 2nd ed., Theorems 19.10 and 8.5; Theorem 20.3 states the least-squares form for
 /// Householder QR, and its text says essentially the same holds for Givens). With `e` that error
 /// relative to `||A||_2` (at most `sqrt(n)` times the columnwise one) and `kappa = kappa_2(A)`,
-/// Wedin's theorem (Theorem 20.1) bounds the relative distance to the least-squares solution by
-/// about `kappa e (2 + (kappa + 1) rho)`, `rho = ||B - A X|| / (||A||_2 ||X||)`, while `kappa e <
-/// 1`; there this is `lstsq_min_norm`'s answer to that order. Past it nothing bounds the forward
-/// error: `A` as stored in `T` is then within rounding of a rank-deficient matrix whatever its
-/// exact rank, and this answer can be far from the exact solution, farther than the truncated
-/// SVD's (`lstsq_min_norm` drops singular values below `lstsq_rcond(m, n)` times the largest).
-/// What it keeps is a residual near the backward error.
+/// Wedin's theorem (Theorem 20.1) bounds each column's relative distance to its least-squares
+/// solution by about `kappa e (2 + (kappa + 1) rho_k)`, `rho_k = ||b_k - A x_k||_2 / (||A||_2
+/// ||x_k||_2)`, while `kappa e < 1`; there this is `lstsq_min_norm`'s answer to that order. Past it
+/// nothing bounds the forward error: `A` as stored in `T` is then within rounding of a
+/// rank-deficient matrix whatever its exact rank, and this answer can be far from the exact
+/// solution, farther than the truncated SVD's (`lstsq_min_norm` drops singular values below
+/// `lstsq_rcond(m, n)` times the largest). What it keeps is a residual near the backward error.
 ///
 /// No answer is given for a non-finite `A` or `B`, for fewer rows than columns, where a row of `R`
 /// is never set (a zero column, as a degree-0 space's functions over a repeated knot give, or
@@ -431,10 +431,9 @@ template <StorageFloat T>
     return std::nullopt;
   }
   // A filled row's pivot is a nonzero entry or the `hypot` of it and another, so it is nonzero
-  // unless `hypot` overflows. A
-  // pivot left tiny by cancellation gives a finite answer (not detected here); a division that
-  // overflows, or a finite `double` that overflows `T`, leaves a non-finite entry, which this
-  // answers with no value.
+  // unless `hypot` overflows. A pivot left tiny by cancellation gives a finite answer (not
+  // detected here); a division that overflows, or a finite `double` that overflows `T`, leaves a
+  // non-finite entry, which this answers with no value.
   NdArray<T> out = detail::banded_solution<T>(*qr);
   const std::span<const T> values(out.data(), out.size());
   if (!std::all_of(values.begin(), values.end(), [](T v) { return std::isfinite(v); })) {
