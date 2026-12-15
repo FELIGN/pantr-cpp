@@ -1406,6 +1406,18 @@ def _holding(scale: int) -> object:
     return sum(range(scale * 1_000_000))
 
 
+# The two meta-tests below tell a held call by the ticks that get in behind it. On a loaded host the
+# descheduled caller lets in more, and under eight xdist workers a held call passed. They run alone,
+# in the serial coverage run, as the pool-call test below does. An ``xdist_group`` would not serve:
+# it keeps the group on one worker, and the other workers go on running the long cases beside it.
+_ALONE = pytest.mark.skipif(
+    "PYTEST_XDIST_WORKER" in os.environ,
+    reason="the ticks a held call shows depend on the load of the host, which the other xdist "
+    "workers raise; the serial run, `make coverage`, runs this test alone",
+)
+
+
+@_ALONE
 def test_a_compiled_call_that_holds_the_gil_fails() -> None:
     """A case whose compiled call keeps the GIL for its whole duration fails the judgement.
 
@@ -1416,6 +1428,7 @@ def test_a_compiled_call_that_holds_the_gil_fails() -> None:
         _check_case("holding", _untimed(_holding))
 
 
+@_ALONE
 def test_a_held_compiled_call_leaves_the_ticker_short_of_a_pass() -> None:
     """A call that keeps the GIL through compiled code shows fewer than ``_N_MIN`` ticks.
 
