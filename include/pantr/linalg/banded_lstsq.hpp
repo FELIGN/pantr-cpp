@@ -389,18 +389,27 @@ template <StorageFloat T>
 /// about `1 / sqrt(eps)`, whatever its rank, and the dense solve it then falls back to costs `O(m
 /// n^2)` where this one costs `O(m (w + k) (w + k + c))`.
 ///
-/// What the answer is (argued, not proved formally). Givens QR is backward stable: the computed
-/// solution is the exact least-squares solution of a system whose matrix is `A + E`, `||E||_2 <=
-/// gamma ||A||_F`, with `gamma` as at `try_lstsq_banded`. Where `A` has full column rank the
-/// least-squares solution is unique, so this is that solution up to the error the condition number
-/// of `A` amplifies from `gamma`. It is `lstsq_min_norm`'s answer, to the same order, where that
-/// keeps every singular value (`s_min(A) > rcond s_max(A)`); past that the SVD truncates and the
-/// two differ by more than rounding, this one staying the solution of the full-rank problem.
+/// What the answer is (argued, not proved formally). Each column `x_k` is the exact least-squares
+/// solution of a perturbed problem `min ||(b_k + db_k) - (A + dA_k) x||`, column `j` of `dA_k`
+/// bounded by about `(gamma + n eps) ||a_j||_2`: `gamma` as at `try_lstsq_banded` for the
+/// rotations, `n eps` for the back substitution (Higham, Accuracy and Stability of Numerical
+/// Algorithms, 2nd ed., Theorems 19.10 and 8.5; Theorem 20.3 states the least-squares form for
+/// Householder QR, and its text says essentially the same holds for Givens). With `e` that error
+/// relative to `||A||_2` (at most `sqrt(n)` times the columnwise one) and `kappa = kappa_2(A)`,
+/// Wedin's theorem (Theorem 20.1) bounds the relative distance to the least-squares solution by
+/// about `kappa e (2 + (kappa + 1) rho)`, `rho = ||B - A X|| / (||A||_2 ||X||)`, while `kappa e <
+/// 1`; there this is `lstsq_min_norm`'s answer to that order. Past it nothing bounds the forward
+/// error: `A` as stored in `T` is then within rounding of a rank-deficient matrix whatever its
+/// exact rank, and this answer can be far from the exact solution, farther than the truncated
+/// SVD's (`lstsq_min_norm` drops singular values below `lstsq_rcond(m, n)` times the largest).
+/// What it keeps is a residual near the backward error.
 ///
-/// No answer is given for a non-finite `A` or `B`, for fewer rows than columns, for a column no row
-/// reaches with a nonzero (a zero column, which leaves `A` rank-deficient whatever the caller's
-/// theorem said, as a degree-0 space's functions over a repeated knot do), or where the solution
-/// overflows. Everything is computed in `double` and the solution rounded to `T`.
+/// No answer is given for a non-finite `A` or `B`, for fewer rows than columns, where a row of `R`
+/// is never set (a zero column, as a degree-0 space's functions over a repeated knot give, or
+/// columns that cancel exactly), or where the solution is not finite. A numerically rank-deficient
+/// `A` whose pivots stay nonzero is not detected: it gives a finite answer. The finiteness test
+/// assumes IEEE arithmetic with no fast-math or finite-math-only flags. Everything is computed in
+/// `double` and the solution rounded to `T`.
 ///
 /// Args:
 ///     a (const RowMatrix<T>&): Extents `(m, n)`.
@@ -421,10 +430,11 @@ template <StorageFloat T>
   if (!qr) {
     return std::nullopt;
   }
-  // A filled row's pivot is set from a nonzero entry and rotated to about `hypot` of it and
-  // another, so it is zero only by underflow; a zero or tiny pivot makes the back-substitution
-  // overflow or divide by zero, and a finite `double` can still overflow `T`. Either leaves a
-  // non-finite entry, which this answers with no value.
+  // A filled row's pivot is a nonzero entry or the `hypot` of it and another, so it is nonzero
+  // unless `hypot` overflows. A
+  // pivot left tiny by cancellation gives a finite answer (not detected here); a division that
+  // overflows, or a finite `double` that overflows `T`, leaves a non-finite entry, which this
+  // answers with no value.
   NdArray<T> out = detail::banded_solution<T>(*qr);
   const std::span<const T> values(out.data(), out.size());
   if (!std::all_of(values.begin(), values.end(), [](T v) { return std::isfinite(v); })) {
