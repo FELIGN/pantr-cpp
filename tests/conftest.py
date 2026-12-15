@@ -108,8 +108,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     listed = "\n  ".join(found)
     message = (
         "parametrize values, mark arguments or class attributes reach a compiled pantr object, "
-        "which can outlive nanobind's leak check at exit; build the object in the test or a "
-        "fixture, parametrizing over a factory or the constructor's arguments:\n  "
+        "which can outlive nanobind's leak check at exit; build the object in the test, "
+        "parametrizing over a factory or the constructor's arguments where it is a parameter:\n  "
         f"{listed}"
     )
     if hasattr(config, "workerinput"):  # set by pytest-xdist on its workers

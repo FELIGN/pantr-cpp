@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import gc
 import types
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 import numpy as np
 import pytest
@@ -74,19 +74,20 @@ def _children(value: object) -> list[object]:
     return list(gc.get_referents(value))
 
 
-def reaches_compiled_value(value: object) -> bool:
+def reaches_compiled_value(value: object, *, opaque: Collection[object] = ()) -> bool:
     """Return whether a compiled object is reachable from ``value``.
 
-    The search visits each object once, enters neither modules nor frames, and follows functions
-    through their defaults and closures only.
+    The search visits each object once, enters neither modules, frames nor the objects in
+    ``opaque``, and follows functions through their defaults and closures only.
 
     Args:
-        value (object): A parametrize value or a mark argument.
+        value (object): A parametrize value, a mark argument or a class attribute.
+        opaque (Collection[object]): Further objects the search never enters. Defaults to none.
 
     Returns:
         bool: True if a compiled object is reachable from ``value``.
     """
-    seen: set[int] = set()
+    seen: set[int] = {id(o) for o in opaque}
     stack: list[object] = [value]
     while stack:
         current = stack.pop()
@@ -99,31 +100,33 @@ def reaches_compiled_value(value: object) -> bool:
     return False
 
 
-def _class_attributes_holding_compiled_values(cls: type) -> list[str]:
-    """Return the attributes of a test class, its bases' included, that reach a compiled object.
+def _class_attributes_holding_compiled_values(classes: tuple[type, ...]) -> list[str]:
+    """Return the attributes of the classes of a test, bases included, that reach a compiled object.
 
-    Each name is read from the first class of the method resolution order that defines it, as
-    attribute lookup reads it. Dunder names are skipped: they are Python's own machinery, and the
-    ``__dict__`` descriptor reaches the class itself, so it would report every attribute again.
-    ``pytestmark`` is skipped too: it holds the class's marks, which are searched as marks.
+    ``classes`` are the test classes a test is collected through, an enclosing one first: an
+    attribute of an enclosing class prints the report too (measured on Python 3.14 with pytest 8).
+    Every class of each method resolution order is searched, an attribute a subclass shadows
+    included, since the base still holds it. The search from an attribute never enters those
+    classes: each is searched here already, and many attributes lead back to their class (the
+    ``__dict__``, ``__weakref__`` and slot descriptors, a method's ``__class__`` cell for
+    ``super()``, a nested class), which would name them all for the one attribute that holds the
+    object. ``pytestmark`` is skipped: it holds the class's marks, which are searched as marks.
 
     Args:
-        cls (type): The class a collected test is defined in.
+        classes (tuple[type, ...]): The test classes a collected test sits in, outermost first.
 
     Returns:
-        list[str]: ``"class attribute <name>"`` per such attribute, in resolution order.
+        list[str]: ``"class attribute <name>"`` per such name, once, in resolution order.
     """
-    seen: set[str] = set()
+    searched = [klass for cls in classes for klass in cls.__mro__]
     held: list[str] = []
-    for klass in cls.__mro__:
+    for klass in searched:
         for name, value in vars(klass).items():
-            if name in seen:
+            source = f"class attribute {name}"
+            if name == "pytestmark" or source in held:
                 continue
-            seen.add(name)
-            if (name.startswith("__") and name.endswith("__")) or name == "pytestmark":
-                continue
-            if reaches_compiled_value(value):
-                held.append(f"class attribute {name}")
+            if reaches_compiled_value(value, opaque=searched):
+                held.append(source)
     return held
 
 
@@ -139,7 +142,7 @@ def tests_holding_compiled_values(items: Iterable[pytest.Item]) -> list[str]:
         ``class attribute <name>`` entries involved.
     """
     sources: dict[str, list[str]] = {}
-    by_class: dict[type, list[str]] = {}  # a class's tests share its search
+    by_classes: dict[tuple[type, ...], list[str]] = {}  # a class's tests share its search
     for item in items:
         held: list[str] = []
         # Only a parametrized function carries a callspec.
@@ -151,11 +154,11 @@ def tests_holding_compiled_values(items: Iterable[pytest.Item]) -> list[str]:
                 continue
             if any(reaches_compiled_value(a) for a in (*mark.args, *mark.kwargs.values())):
                 held.append(f"mark {mark.name}")
-        cls = item.cls if isinstance(item, pytest.Function) else None
-        if cls is not None:
-            if cls not in by_class:
-                by_class[cls] = _class_attributes_holding_compiled_values(cls)
-            held += by_class[cls]
+        classes = tuple(node.obj for node in item.listchain() if isinstance(node, pytest.Class))
+        if classes:
+            if classes not in by_classes:
+                by_classes[classes] = _class_attributes_holding_compiled_values(classes)
+            held += by_classes[classes]
         if held:
             entry = sources.setdefault(item.nodeid.split("[", 1)[0], [])
             entry += [name for name in held if name not in entry]
