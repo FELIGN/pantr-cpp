@@ -96,7 +96,9 @@ class MultiLevelExtraction:
 
         Raises:
             TypeError: If ``space`` is not a :class:`THBSplineSpace`.
-            ValueError: If ``target`` is not a recognized tag.
+            ValueError: If ``target`` is not a recognized tag, or if ``target`` is ``"cardinal"``
+                and the degree of any direction exceeds 8 in float32 or 14 in float64, the cap
+                that :meth:`BsplineSpace1D.tabulate_cardinal_extraction_operators` documents.
         """
         if not isinstance(space, THBSplineSpace):
             raise TypeError(f"space must be a THBSplineSpace; got {type(space).__name__!r}.")

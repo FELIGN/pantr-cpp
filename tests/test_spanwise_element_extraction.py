@@ -35,6 +35,7 @@ import os
 import pickle
 import sys
 import threading
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -133,6 +134,22 @@ def test_cardinal_identity_structural_matches_space() -> None:
     ext = SpanwiseElementExtraction(sp, "cardinal")
     for space_1d, mask in zip(sp.spaces, ext.is_identity_mask_1d, strict=True):
         np.testing.assert_array_equal(mask, space_1d.get_cardinal_intervals())
+
+
+@pytest.mark.parametrize(
+    ("dtype", "last_supported"), [(np.float32, 8), (np.float64, 14)], ids=["f32", "f64"]
+)
+def test_cardinal_target_degree_cap(dtype: type[np.floating], last_supported: int) -> None:
+    """The cardinal target is refused past the documented degree cap of any direction."""
+
+    def space(degree: int) -> BsplineSpace:
+        knots = [0.0] * (degree + 1) + [0.3, 1.0] + [3.0] * (degree + 1)
+        low = BsplineSpace1D(np.asarray([0.0, 0.0, 1.0, 1.0], dtype=dtype), 1)
+        return BsplineSpace([low, BsplineSpace1D(np.asarray(knots, dtype=dtype), degree)])
+
+    SpanwiseElementExtraction(space(last_supported), "cardinal")
+    with pytest.raises(ValueError, match=rf"degree {last_supported + 1} is outside"):
+        SpanwiseElementExtraction(space(last_supported + 1), "cardinal")
 
 
 def test_bezier_c0_space_is_structurally_identity_everywhere() -> None:
@@ -699,10 +716,10 @@ def _space_1d() -> BsplineSpace:
     return BsplineSpace([sp1])
 
 
-_BATCH_SPACES: list[tuple[int, BsplineSpace]] = [
-    (1, _space_1d()),
-    (2, _space_2d()),
-    (3, _space_3d()),
+_BATCH_SPACES = [
+    pytest.param(1, _space_1d, id="1-sp0"),
+    pytest.param(2, _space_2d, id="2-sp1"),
+    pytest.param(3, _space_3d, id="3-sp2"),
 ]
 
 _OP_KINDS = ["apply", "apply_T", "MT_K_M", "M_K_MT"]
@@ -736,15 +753,15 @@ def _per_cell_method(ext: SpanwiseElementExtraction, op_kind: str) -> Any:
 
 @pytest.mark.parametrize("target", _TARGETS)
 @pytest.mark.parametrize("op_kind", _OP_KINDS)
-@pytest.mark.parametrize(("d", "sp"), _BATCH_SPACES)
+@pytest.mark.parametrize(("d", "make_space"), _BATCH_SPACES)
 def test_batch_apply_matches_per_cell(
     d: int,
-    sp: BsplineSpace,
+    make_space: Callable[[], BsplineSpace],
     op_kind: str,
     target: str,
 ) -> None:
     """Batch apply matches per-cell apply for every (d, op_kind, target) combo."""
-    ext = SpanwiseElementExtraction(sp, target)  # type: ignore[arg-type]
+    ext = SpanwiseElementExtraction(make_space(), target)  # type: ignore[arg-type]
     n_in = int(np.prod(ext.input_shape_per_dir))
     n_out = int(np.prod(ext.output_shape_per_dir))
     rng = np.random.default_rng(0)

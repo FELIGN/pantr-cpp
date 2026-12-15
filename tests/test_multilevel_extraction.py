@@ -323,6 +323,23 @@ class TestOperatorApi:
             mle.operator(cid)
             mle.multilevel_operator(cid)
 
+    @pytest.mark.parametrize(
+        ("dtype", "last_supported"), [(np.float32, 8), (np.float64, 14)], ids=["f32", "f64"]
+    )
+    def test_cardinal_target_degree_cap(
+        self, dtype: type[np.floating], last_supported: int
+    ) -> None:
+        """The cardinal target is refused past the documented degree cap."""
+
+        def thb(degree: int) -> THBSplineSpace:
+            knots = [0.0] * (degree + 1) + [0.25, 0.5, 0.75] + [1.0] * (degree + 1)
+            root = BsplineSpace([BsplineSpace1D(np.asarray(knots, dtype=dtype), degree)])
+            return THBSplineSpace(root, _grid_1d())
+
+        MultiLevelExtraction(thb(last_supported), "cardinal")
+        with pytest.raises(ValueError, match=rf"degree {last_supported + 1} is outside"):
+            MultiLevelExtraction(thb(last_supported + 1), "cardinal")
+
     def test_len(self) -> None:
         thb = THBSplineSpace(_root_1d(), _grid_1d())
         mle = MultiLevelExtraction(thb)

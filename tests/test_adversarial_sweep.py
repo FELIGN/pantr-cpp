@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 # Imported by name, so that the type check of `tests` does not follow into `tools/`, which it
 # does not cover.
 _probes_basis: Any = import_module("tools.adversarial_sweep._probes_basis")
+_probes_bspline: Any = import_module("tools.adversarial_sweep._probes_bspline")
 _sweep_core: Any = import_module("tools.adversarial_sweep._core")
 Profile: Any = import_module("tools.adversarial_sweep._axes").Profile
 Verdict: Any = _sweep_core.Verdict
@@ -256,6 +257,31 @@ def test_full_change_of_basis_cases_find_nothing(
     # unclassified: every case the library refuses must be one built to be refused, or a builder
     # that starts accepting a past-domain degree would go unreported.
     refused = [o.case for o in outcomes if o.verdict is Verdict.DOCUMENTED_REJECTION]
+    assert refused
+    unexpected = [case.label for case in refused if not case.must_reject]
+    assert not unexpected, "\n".join(unexpected)
+
+
+def test_full_cardinal_extraction_cases_find_nothing() -> None:
+    # `tabulate_cardinal_extraction_operators` inherits the cardinal-to-Bernstein matrix's
+    # degree domain, so the bspline group grades a degree past it as built to be refused, the
+    # domain read from the same limit object the basis group reads.
+    cases = [
+        case
+        for case in _probes_bspline._space_operation_cases(Profile.FULL)
+        if case.label.startswith("cardinal_extraction_")
+    ]
+    outcomes = [run_case(i, case) for i, case in enumerate(cases)]
+
+    findings = [
+        f"{o.case.label} [{o.verdict.name}]: {o.detail.splitlines()[0]}"
+        for o in outcomes
+        if o.verdict in (Verdict.BUG, Verdict.UNDOCUMENTED_REJECTION)
+    ]
+    assert not findings, "\n".join(findings)
+    # Both sides of the domain are swept: the full profile reaches degrees 15 and 62.
+    refused = [o.case for o in outcomes if o.verdict is Verdict.DOCUMENTED_REJECTION]
+    assert any(o.verdict is Verdict.OK for o in outcomes)
     assert refused
     unexpected = [case.label for case in refused if not case.must_reject]
     assert not unexpected, "\n".join(unexpected)

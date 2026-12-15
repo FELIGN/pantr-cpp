@@ -1,11 +1,21 @@
 """Tests for Bspline.restrict() and Bezier.restrict()."""
 
+import array
+from collections import deque
+from typing import Any
+
 import numpy as np
 import numpy.typing as npt
 import pytest
 
 from pantr.bezier import Bezier
-from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D, create_uniform_periodic_knots
+from pantr.bspline import (
+    Bspline,
+    BsplineSpace,
+    BsplineSpace1D,
+    create_uniform_periodic_knots,
+    create_uniform_space,
+)
 from pantr.quad import PointsLattice
 
 # ---------------------------------------------------------------------------
@@ -628,6 +638,152 @@ class TestBsplineRestrictErrors:
         f = _make_open_bspline_2d()
         with pytest.raises(ValueError, match="non-None bounds"):
             f.restrict([None, None])
+
+
+# ---------------------------------------------------------------------------
+# Bspline.restrict — shape of a bound (issue #168)
+# ---------------------------------------------------------------------------
+
+
+class TestBsplineRestrictBoundShape:
+    """Each bound given to ``Bspline.restrict`` must be a ``(lower, upper)`` pair of reals.
+
+    Before the fix a third entry was dropped without a word, and the other malformed bounds
+    raised the ``TypeError`` or ``IndexError`` of the conversion they happened to reach.
+    """
+
+    _FORM = r"\(lower, upper\)"
+
+    @staticmethod
+    def _spline(dim: int) -> Bspline:
+        """Build a degree-2 spline on ``[0, 1]^dim`` with knots at 1/3 and 2/3."""
+        space = create_uniform_space([2] * dim, [3] * dim)
+        return Bspline(space, np.zeros((space.num_total_basis, 1)))
+
+    @pytest.mark.parametrize(
+        "bounds",
+        [
+            pytest.param((0.1, 0.5, 0.7), id="three-entries"),
+            pytest.param((0.1, 0.5, "x"), id="three-entries-last-not-real"),
+            pytest.param(np.array([0.1, 0.5, 0.7]), id="three-entry-array"),
+            pytest.param((0.1,), id="one-entry"),
+            pytest.param((), id="empty"),
+            pytest.param([(0.25, 0.75)], id="nd-form"),
+            pytest.param(np.array([[0.25, 0.75]]), id="nd-form-array"),
+        ],
+    )
+    def test_1d_wrong_length_raises_value_error(self, bounds: Any) -> None:
+        """On a 1D spline, a sequence of other than two entries raises ValueError."""
+        with pytest.raises(ValueError, match=self._FORM):
+            self._spline(1).restrict(bounds)
+
+    @pytest.mark.parametrize(
+        "bounds",
+        [
+            pytest.param(0.5, id="scalar"),
+            pytest.param(np.array(0.5), id="0d-array"),
+            pytest.param(None, id="none"),
+            pytest.param([None], id="list-of-none"),
+            pytest.param("0.5", id="string"),
+            pytest.param(b"01", id="bytes"),
+            pytest.param(bytearray(b"01"), id="bytearray"),
+            pytest.param({0: 0.1, 1: 0.5}, id="dict"),
+            pytest.param((0.1, None), id="none-entry"),
+            pytest.param((0.1, 0.5, None), id="none-among-three-entries"),
+            pytest.param((0.1, "0.5"), id="string-entry"),
+            pytest.param((0.1, 0.5 + 0.1j), id="complex-entry"),
+            pytest.param((0.1, np.complex128(0.5 + 0.1j)), id="numpy-complex-upper"),
+            pytest.param((np.complex128(0.1 + 1j), 0.5), id="numpy-complex-lower"),
+            pytest.param([(0.1, 0.5), (0.2, 0.6)], id="two-pairs"),
+            pytest.param(np.array([[0.1], [0.5]]), id="column-array"),
+        ],
+    )
+    def test_1d_not_a_pair_of_reals_raises_type_error(self, bounds: Any) -> None:
+        """On a 1D spline, a non-sequence or a non-real entry raises TypeError.
+
+        The message names no direction, a 1D spline having only one.
+        """
+        with pytest.raises(TypeError, match=self._FORM) as info:
+            self._spline(1).restrict(bounds)
+        assert "direction" not in str(info.value)
+
+    @pytest.mark.parametrize("bounds", [(0, 10**400), (-(10**400), 0.5)], ids=["upper", "lower"])
+    def test_entry_beyond_float_raises_value_error(self, bounds: Any) -> None:
+        """An integer too large for a float, which no domain holds, raises ValueError."""
+        with pytest.raises(ValueError, match=self._FORM):
+            self._spline(1).restrict(bounds)
+
+    @pytest.mark.parametrize("direction", [0, 1])
+    @pytest.mark.parametrize(
+        ("bad", "error"),
+        [
+            pytest.param((0.1, 0.5, 0.7), ValueError, id="three-entries"),
+            pytest.param((0.1,), ValueError, id="one-entry"),
+            pytest.param(0.5, TypeError, id="scalar"),
+            pytest.param((0.1, "0.5"), TypeError, id="string-entry"),
+        ],
+    )
+    @pytest.mark.parametrize("other", [None, (0.2, 0.6)], ids=["other-none", "other-pair"])
+    def test_nd_names_the_direction(
+        self,
+        direction: int,
+        bad: Any,
+        error: type[Exception],
+        other: tuple[float, float] | None,
+    ) -> None:
+        """On an nD spline the refusal names the direction of the malformed bound."""
+        bounds = [other, other]
+        bounds[direction] = bad
+        with pytest.raises(error, match=rf"direction {direction}\b.*{self._FORM}"):
+            self._spline(2).restrict(bounds)
+
+    @pytest.mark.parametrize("bounds", [0.5, None])
+    def test_nd_bounds_not_a_sequence_raises_type_error(self, bounds: Any) -> None:
+        """On an nD spline, ``bounds`` that cannot be iterated raises TypeError."""
+        with pytest.raises(TypeError, match=self._FORM):
+            self._spline(2).restrict(bounds)
+
+    def test_1d_form_on_2d_raises_type_error(self) -> None:
+        """The 1D form on a 2D spline, whose length happens to equal ``dim``, raises TypeError."""
+        with pytest.raises(TypeError, match=rf"direction 0\b.*{self._FORM}"):
+            self._spline(2).restrict((0.25, 0.75))
+
+    @pytest.mark.parametrize(
+        "bounds",
+        [
+            pytest.param((0.1, 0.5), id="tuple"),
+            pytest.param([0.1, 0.5], id="list"),
+            pytest.param(np.array([0.1, 0.5]), id="array"),
+            pytest.param(deque([0.1, 0.5]), id="deque"),
+            pytest.param(array.array("d", [0.1, 0.5]), id="stdlib-array"),
+            pytest.param((np.float64(0.1), np.array(0.5)), id="numpy-scalars"),
+        ],
+    )
+    def test_well_formed_pairs_are_kept(self, bounds: Any) -> None:
+        """A tuple, a list, an array or another sequence of two reals gives the same knots.
+
+        The expected vector is the clamped one the docstring describes: the bounds, each of
+        multiplicity ``degree + 1``, around the parent's knots between them. Knots are copied,
+        never computed, hence the exact comparison.
+        """
+        curve, surface = self._spline(1), self._spline(2)
+        third = curve.space.spaces[0].knots[3]
+        expected = np.array([0.1] * 3 + [third] + [0.5] * 3)
+
+        np.testing.assert_array_equal(curve.restrict(bounds).space.spaces[0].knots, expected)
+        spaces = surface.restrict([bounds, None]).space.spaces
+        np.testing.assert_array_equal(spaces[0].knots, expected)
+        np.testing.assert_array_equal(spaces[1].knots, surface.space.spaces[1].knots)
+
+    def test_array_of_pairs_is_kept(self) -> None:
+        """A ``(dim, 2)`` array gives one pair per direction."""
+        surface = self._spline(2)
+        pairs = [(0.1, 0.5), (0.2, 0.6)]
+        got = surface.restrict(np.array(pairs))  # type: ignore[arg-type]
+        for space, reference in zip(
+            got.space.spaces, surface.restrict(pairs).space.spaces, strict=True
+        ):
+            np.testing.assert_array_equal(space.knots, reference.knots)
 
 
 # ---------------------------------------------------------------------------

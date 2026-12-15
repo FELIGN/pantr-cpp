@@ -1,6 +1,7 @@
 """Tests for bspline_space module."""
 
 import itertools
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -1274,25 +1275,26 @@ def test_boundary_dofs_3d_known_values() -> None:
 
 
 @pytest.mark.parametrize(
-    "space",
+    "make_space",
     [
-        BsplineSpace([_open_uniform_space_1d(2, 4)]),
-        BsplineSpace([_open_uniform_space_1d(2, 4), _open_uniform_space_1d(1, 3)]),
-        BsplineSpace(
+        lambda: BsplineSpace([_open_uniform_space_1d(2, 4)]),
+        lambda: BsplineSpace([_open_uniform_space_1d(2, 4), _open_uniform_space_1d(1, 3)]),
+        lambda: BsplineSpace(
             [
                 _open_uniform_space_1d(3, 2),
                 _open_uniform_space_1d(4, 2),
                 _open_uniform_space_1d(2, 3),
             ]
         ),
-        BsplineSpace(
+        lambda: BsplineSpace(
             [BsplineSpace1D([0, 0, 0, 1, 2, 2, 3, 3, 3], 2), _open_uniform_space_1d(1, 3)]
         ),
     ],
     ids=["1d_p2", "2d_aniso_p21", "3d_aniso_p342", "repeated_interior_knots"],
 )
-def test_boundary_dofs_matches_bruteforce(space: BsplineSpace) -> None:
+def test_boundary_dofs_matches_bruteforce(make_space: Callable[[], BsplineSpace]) -> None:
     """Every face, side and thickness equals the brute-force filter, exactly."""
+    space = make_space()
     for direction in range(space.dim):
         num_basis_dir = space.num_basis[direction]
         for side in (0, 1):

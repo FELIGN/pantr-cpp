@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 import numpy as np
 
+from pantr._testing import _CARDINAL_TO_BERNSTEIN_MAX_DEGREE
 from pantr.bezier import Bezier
 from pantr.bspline import (
     Bspline,
@@ -72,6 +73,7 @@ from ._axes import (
     rng,
 )
 from ._core import Case, custom, expected_shape
+from ._probes_basis import _supports
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1340,13 +1342,18 @@ def _space_operation_cases(profile: Profile) -> Iterator[Case]:
             invariants=(expected_shape((space.num_intervals, degree + 1, degree + 1)),),
             must_succeed=legal,
         )
+        # The cardinal operators are refused past the cardinal-to-Bernstein matrix's degree
+        # domain, read from the library's own limit as the basis group reads it. The degree is
+        # checked before anything that reads the knots, so a periodic space is refused too.
+        cardinal_supported = _supports(_CARDINAL_TO_BERNSTEIN_MAX_DEGREE, degree, fixture.dtype)
         yield Case(
             GROUP,
             f"cardinal_extraction_{fixture.label}",
             BsplineSpace1D.tabulate_cardinal_extraction_operators,
             space.tabulate_cardinal_extraction_operators,
             dict(fixture.params),
-            must_succeed=legal,
+            must_succeed=legal and cardinal_supported,
+            must_reject=not cardinal_supported,
         )
         yield Case(
             GROUP,
@@ -1710,10 +1717,10 @@ def _nd_cases(profile: Profile) -> Iterator[Case]:
             arrays={"pts": column_pts},
         )
         # The same 1D/nD asymmetry in `restrict`: a 1D spline takes the bare
-        # `(lower, upper)` pair, the nD convention is one pair per direction. Writing the
-        # nD form on a 1D spline gives a bare `IndexError: list index out of range` from
-        # `_validate_restrict_bounds` instead of the documented `ValueError`. One case, for
-        # the same reason as above.
+        # `(lower, upper)` pair, the nD convention is one pair per direction. The nD form on
+        # a 1D spline is a sequence of one entry, which `restrict` refuses with the
+        # `ValueError` its `Raises:` section lists for a bound that is not a pair. One case,
+        # for the same reason as above.
         yield Case(
             GROUP,
             "restrict_1d_with_nested_bounds",

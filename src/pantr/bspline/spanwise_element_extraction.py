@@ -222,6 +222,9 @@ class SpanwiseElementExtraction:
                 more entries than can be counted, as a space of many directions can
                 (the compiled library's ``capacity_error``; its message names the number
                 of directions, not the extents).
+            ValueError: If ``target`` is ``"cardinal"`` and the degree of any direction
+                exceeds 8 in float32 or 14 in float64, the cap that
+                :meth:`BsplineSpace1D.tabulate_cardinal_extraction_operators` documents.
             NotImplementedError: If any direction of ``space`` is periodic;
                 periodic support is deferred to a later version.
         """
