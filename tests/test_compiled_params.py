@@ -115,17 +115,33 @@ class TestShadow(_Base):
 class TestOuter:
     space = _space()
     class TestInner:
+        inner = _space()
         def test_nested(self): pass
+class TestRebound(_Base):
+    space = _space()
+    def test_rebound(self): pass
+class _Grand:
+    _grand = _space()
+class _Parent(_Grand): pass
+class _Mixin:
+    mixed = _space()
+class TestDeep(_Parent, _Mixin):
+    space = _space()
+    other = _space()
+    def test_deep(self): pass
 """
-"""Thirteen offending test functions and three innocent ones, the first collected a skipped one.
+"""Fifteen offending test functions and three innocent ones, the first collected a skipped one.
 
 ``test_union`` offends through a different argument in each case, ``test_shared_a`` and
 ``test_shared_b`` hold one object, and ``test_same_type`` has one innocent list and one not.
 ``TestHeld`` holds its object in its ``pytestmark``, which is named as the mark alone, and
 ``TestAttr`` inherits its object from a base that is not a test class. ``TestShadow`` shadows
 that attribute, which its base still holds, and has a slot and a ``super()`` method, each of which
-leads back to the class: only the attribute holding the object is named. ``TestInner`` holds
-nothing itself, and is named for the attribute of the class enclosing it.
+leads back to the class: only the attribute holding the object is named. ``TestInner`` is
+named for the attribute of the class enclosing it, then its own, outermost first. ``TestRebound``
+rebinds a name its base holds, named once. ``TestDeep`` holds two objects itself and reaches
+others through a grandparent and a second base, named in resolution order, an underscore name
+among them.
 """
 
 _REFUSED_LINES = [
@@ -141,7 +157,11 @@ _REFUSED_LINES = [
     "test_param.py::TestAttr::test_attr_pair (class attribute space)",
     "test_param.py::TestAttr::test_attr_plain (class attribute space)",
     "test_param.py::TestShadow::test_shadow (class attribute space)",
-    "test_param.py::TestOuter::TestInner::test_nested (class attribute space)",
+    "test_param.py::TestOuter::TestInner::test_nested "
+    "(class attribute space, class attribute inner)",
+    "test_param.py::TestRebound::test_rebound (class attribute space)",
+    "test_param.py::TestDeep::test_deep "
+    "(class attribute space, class attribute other, class attribute _grand, class attribute mixed)",
 ]
 """How the guard names the offenders of :data:`_SEVERAL_OFFENDERS`, in collection order."""
 
