@@ -41,9 +41,10 @@
 /// of the knot the merge paired into it (see `merge_breakpoints`), the least-squares fit of a
 /// boundary conversion ignores the open functions of empty support (see
 /// `convert_product_boundary`; it fitted their rows too), and the projection onto the minimal
-/// knots keeps every singular value of its Oslo matrix, which has full column rank (see
-/// `multiply_open_nonrational`; `numpy.linalg.lstsq` dropped those below `max(m, n) eps` times
-/// the largest, a high-degree regime only).
+/// knots keeps every singular value of its Oslo matrix, which has full column rank in exact
+/// arithmetic (see `multiply_open_nonrational`; `numpy.linalg.lstsq` dropped those below `max(m,
+/// n) eps` times the largest, a high-degree regime only, where its coefficients were the closer
+/// to the exact product's and the spline's values match to rounding in both).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -763,14 +764,20 @@ template <StorageFloat T>
             Eigen::Map<const Mat>(flat.data_handle(), static_cast<Eigen::Index>(flat.extent(0)),
                                   static_cast<Eigen::Index>(flat.extent(1)));
         const Mat a(linalg::as_matrix(oslo));
-        // At positive degree the minimal knots repeat no knot past `r + 1` times (the space
-        // refuses it), so their B-splines are linearly independent, and each is a combination of
-        // those over the Bézier knots, a refinement of them: the Oslo matrix has full column
-        // rank, and the rank certificate would only decline it once its conditioning grows with
-        // the degree, for a dense solve. At degree 0 a repeated knot carries a function of empty
-        // support, identically zero, so the B-splines are not independent there.
-        NdArray<T> ctrl = r > 0 ? linalg::lstsq_known_rank_banded<T>(a, rhs)
-                                : linalg::lstsq_min_norm_banded<T>(a, rhs);
+        // Only a direction whose minimal knots differ from its Bézier knots gets here, so
+        // `r >= 1` (at degree 0 the Bézier multiplicities are the product's). The Bézier knots
+        // repeat no value past `r + 1` times (their space, built above, refuses it) and the
+        // minimal knots are a subsequence of them, so the minimal B-splines are linearly
+        // independent and each is a combination of the Bézier ones: the exact Oslo matrix has
+        // full column rank (Lyche and Mørken, Spline Methods: linear independence on a knot
+        // vector repeating no value past `r + 1` times, and the knot-insertion relation). The
+        // rank certificate would decline it once its conditioning grows with the degree, for a
+        // dense solve, so the QR runs without it. As rounded to `T`, the matrix can come within
+        // rounding of rank-deficient at high degree: the coefficients are then not the exact
+        // product's (`numpy.linalg.lstsq`'s truncation kept them closer), but the residual stays
+        // at rounding, and it bounds the spline's error, the Bézier-knot B-splines being a
+        // non-negative partition of unity.
+        NdArray<T> ctrl = linalg::lstsq_known_rank_banded<T>(a, rhs);
         return {BsplineSpace1D<T>(std::span<const T>(knots_opt[d]), r), std::move(ctrl)};
       });
 }
