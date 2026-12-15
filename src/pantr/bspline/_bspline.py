@@ -1380,20 +1380,24 @@ class Bspline:
         zero basis functions: the product has fewer control points and the same
         values.
 
-        No degree or size limit is imposed. The cost is that of three steps. Each
-        element's Bernstein product multiplies every coefficient of one operand by
-        every coefficient of the other: ``prod_d (p_d + 1) (q_d + 1)`` products per
-        element and component. Each direction whose minimal knots differ from the
-        Bezier ones is then projected onto them by a banded least-squares solve
-        costing ``O(m_d r_d (r_d + c_d))``. Here ``r_d = p_d + q_d``, ``m_d`` is the
-        number of Bezier coefficients in the direction, and ``c_d`` is the number of
-        coefficients of the other directions times the components. Last, a direction
-        that is not open is converted to its periodic or unclamped form by a banded
-        solve that is kept where a rank certificate holds. Elsewhere it is a dense
-        SVD costing ``O(m_d n_d^2)``, with ``n_d`` the direction's control points.
-        That certificate fails as the conversion's conditioning grows with the
-        degree, so at high degree this last step dominates for periodic and
-        unclamped products.
+        The product degree ``r_d = p_d + q_d`` of each direction is limited to
+        1029: the Bernstein product needs the binomial coefficients of degree
+        ``r_d`` as floats, and past that they overflow (``OverflowError``). No size
+        limit is imposed. The cost is that of three steps. Each element's Bernstein
+        product multiplies every coefficient of one operand by every coefficient of
+        the other: ``prod_d (p_d + 1) (q_d + 1)`` products per element and
+        component. Each direction whose minimal knots differ from the Bezier ones is
+        then projected onto them by a banded least-squares solve. With ``m_d`` the
+        number of Bezier coefficients in the direction, ``n_d`` the product's
+        control points there and ``c_d`` the number of coefficients of the other
+        directions times the components, it costs ``O(m_d n_d)`` to build and scan
+        its matrix, held dense, plus ``O(m_d r_d (r_d + c_d))`` for the QR. Last, a
+        direction that is not open is converted to its periodic or unclamped form.
+        Its system is formed by a dense matrix product, cubic in ``n_d``, and solved
+        by a banded solve that is kept where a rank certificate holds, elsewhere by
+        a dense SVD costing ``O(n_d^3)``. That certificate fails as the
+        conversion's conditioning grows with the degree, so this last step
+        dominates for periodic and unclamped products, at high degree most.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
@@ -1421,6 +1425,8 @@ class Bspline:
                 operand degrees; multiply the :meth:`to_open_bspline` forms instead.
             OverflowError: If finite control points give a non-finite product
                 control point (see :meth:`pantr.bezier.Bezier.multiply`).
+            OverflowError: If a direction's product degree exceeds 1029, past which
+                its binomial coefficients overflow a float.
 
         Note:
             The boundary structure of the operands is preserved per direction:
