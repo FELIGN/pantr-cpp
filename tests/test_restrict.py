@@ -1012,6 +1012,9 @@ class TestBezierRestrictBoundShape:
             pytest.param(None, TypeError, id="none"),
             pytest.param(np.array([0.1, 0.5 + 1j]), TypeError, id="complex-array"),
             pytest.param((np.complex128(0.1 + 1j), 0.5), TypeError, id="numpy-complex-lower"),
+            pytest.param((0.1, np.complex128(0.5 + 1j)), TypeError, id="numpy-complex-upper"),
+            pytest.param((), ValueError, id="empty"),
+            pytest.param((b"0.1", b"0.5"), TypeError, id="bytes-entries"),
             pytest.param((0.1, 0.5, None), TypeError, id="none-among-three-entries"),
             pytest.param([None], TypeError, id="list-of-none"),
             pytest.param({0: 0.1, 1: 0.5}, TypeError, id="dict"),
@@ -1063,22 +1066,34 @@ class TestBezierRestrictBoundShape:
         with pytest.raises(ValueError, match=rf"{message}.*direction 1\b"):
             self._surface().restrict([None, bound])
 
-    def test_restriction_matches_the_hand_derived_control_points(self) -> None:
-        """The curve restricted to ``(0.25, 0.75)`` has the control points of its blossom.
+    @pytest.mark.parametrize(
+        ("bound", "expected"),
+        [
+            pytest.param((0.25, 0.75), [[0.5, 0.75], [1.0, 1.25], [1.5, 0.75]], id="symmetric"),
+            pytest.param((0.2, 0.6), [[0.4, 0.64], [0.8, 1.12], [1.2, 0.96]], id="lower-first"),
+            pytest.param((0.2, 0.9), [[0.4, 0.64], [1.1, 1.48], [1.8, 0.36]], id="upper-first"),
+        ],
+    )
+    def test_restriction_matches_the_hand_derived_control_points(
+        self, bound: tuple[float, float], expected: list[list[float]]
+    ) -> None:
+        """The restricted curve has the control points of the curve's blossom.
 
-        The oracle is analytic: the curve is ``(2t, 4t(1 - t))``, so the restriction's control
-        points are its blossom at ``(0.25, 0.25)``, ``(0.25, 0.75)`` and ``(0.75, 0.75)``.
+        The oracle is analytic: the curve is ``(2t, 4t(1 - t))``, whose blossom is
+        ``F(a, b) = (a + b, 2(a + b) - 4ab)``, so the restriction to ``(lower, upper)`` has the
+        control points ``F(lower, lower)``, ``F(lower, upper)`` and ``F(upper, upper)``. The two
+        asymmetric bounds take each of the kernel's two pass orders, and catch a mirrored interval.
 
-        The bound: two degree-2 de Casteljau passes put each output at most four lerps deep, each
-        lerp of values of magnitude at most 2 rounding at most three times (the ratio of the
-        second pass, ``1/3``, is not dyadic), so ``4 * 3 * eps * 2``.
+        The bound is on the forward error of each coordinate, absolute. Each output is at most four
+        lerps deep, each lerp of values of magnitude at most 2 rounding at most three times, which
+        is ``4 * 3 * 2 * u`` with ``u = eps / 2``. Using ``eps`` for ``u`` doubles that, and the
+        margin covers the rounding of the two bounds and of each pass's weights (each at most
+        ``u`` relative, carried with a factor at most 4 by the curve's derivative) and of the
+        expected literals.
         """
         atol = 4 * 3 * np.finfo(np.float64).eps * 2.0
         np.testing.assert_allclose(
-            self._curve().restrict((0.25, 0.75)).control_points,
-            [[0.5, 0.75], [1.0, 1.25], [1.5, 0.75]],
-            rtol=0.0,
-            atol=atol,
+            self._curve().restrict(bound).control_points, expected, rtol=0.0, atol=atol
         )
 
     @pytest.mark.parametrize(
