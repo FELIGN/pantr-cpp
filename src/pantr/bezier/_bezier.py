@@ -984,25 +984,7 @@ class Bezier:
             ValueError: If any bound lies outside ``[0, 1]``.
             ValueError: If ``lower >= upper`` in any direction.
         """
-        pairs = _restrict_bounds(bounds, self.dim)
-
-        # Validated here for the messages, which name the direction; the compiled call validates
-        # them again.
-        for i, b in enumerate(pairs):
-            if b is None:
-                continue
-            lower, upper = b
-            if lower >= upper:
-                raise ValueError(
-                    f"Lower bound ({lower}) must be strictly less than upper bound ({upper}) "
-                    f"in direction {i}."
-                )
-            if lower < 0.0 or upper > 1.0:
-                raise ValueError(
-                    f"Bounds ({lower}, {upper}) must lie within [0, 1] in direction {i}."
-                )
-
-        return Bezier._from_handle(self._h.restrict(pairs))
+        return Bezier._from_handle(self._h.restrict(_restrict_bounds(bounds, self.dim)))
 
     # ------------------------------------------------------------------
     # Split
