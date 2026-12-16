@@ -389,7 +389,8 @@ def foo(self) -> int:
 
 ### Style rules
 
-- First line: imperative mood, ≤ 100 characters, no trailing period.
+- First line: imperative mood, ≤ 100 characters, ending in a period (ruff's D415, under the Google
+  convention, requires closing punctuation).
 - Wrap long lines at 100 characters (matching `line-length` in `ruff.toml`).
 - Use backticks for code references: `` `out` ``, `` `np.float64` ``, `` :class:`BsplineSpace1D` ``.
 - Do not repeat the function signature in the docstring body.
