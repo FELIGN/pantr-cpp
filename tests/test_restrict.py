@@ -1011,6 +1011,11 @@ class TestBezierRestrictBoundShape:
             pytest.param((0.1, None), TypeError, id="none-entry"),
             pytest.param(None, TypeError, id="none"),
             pytest.param(np.array([0.1, 0.5 + 1j]), TypeError, id="complex-array"),
+            pytest.param((np.complex128(0.1 + 1j), 0.5), TypeError, id="numpy-complex-lower"),
+            pytest.param((0.1, 0.5, None), TypeError, id="none-among-three-entries"),
+            pytest.param([None], TypeError, id="list-of-none"),
+            pytest.param({0: 0.1, 1: 0.5}, TypeError, id="dict"),
+            pytest.param(("0.1", "0.5"), TypeError, id="string-entries"),
         ],
     )
     def test_1d_malformed_bound_is_refused_by_name(
@@ -1043,6 +1048,38 @@ class TestBezierRestrictBoundShape:
         """On a surface, ``bounds`` that cannot be iterated raises TypeError naming the form."""
         with pytest.raises(TypeError, match=self._FORM):
             self._surface().restrict(bounds)
+
+    @pytest.mark.parametrize(
+        ("bound", "message"),
+        [
+            pytest.param((0.7, 0.3), "strictly less than", id="reversed"),
+            pytest.param((0.5, 1.5), r"within \[0, 1\]", id="outside"),
+        ],
+    )
+    def test_nd_order_and_range_refusals_name_the_direction(
+        self, bound: tuple[float, float], message: str
+    ) -> None:
+        """On a surface, a reversed or out-of-range pair is refused naming its direction."""
+        with pytest.raises(ValueError, match=rf"{message}.*direction 1\b"):
+            self._surface().restrict([None, bound])
+
+    def test_restriction_matches_the_hand_derived_control_points(self) -> None:
+        """The curve restricted to ``(0.25, 0.75)`` has the control points of its blossom.
+
+        The oracle is analytic: the curve is ``(2t, 4t(1 - t))``, so the restriction's control
+        points are its blossom at ``(0.25, 0.25)``, ``(0.25, 0.75)`` and ``(0.75, 0.75)``.
+
+        The bound: two degree-2 de Casteljau passes put each output at most four lerps deep, each
+        lerp of values of magnitude at most 2 rounding at most three times (the ratio of the
+        second pass, ``1/3``, is not dyadic), so ``4 * 3 * eps * 2``.
+        """
+        atol = 4 * 3 * np.finfo(np.float64).eps * 2.0
+        np.testing.assert_allclose(
+            self._curve().restrict((0.25, 0.75)).control_points,
+            [[0.5, 0.75], [1.0, 1.25], [1.5, 0.75]],
+            rtol=0.0,
+            atol=atol,
+        )
 
     @pytest.mark.parametrize(
         "bounds",
