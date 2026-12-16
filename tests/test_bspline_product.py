@@ -1244,7 +1244,7 @@ class TestHighDegreeProduct:
 
 
 def _uniform_converted_bspline(degree: int, *, periodic: bool) -> Bspline:
-    """Return a uniform periodic or unclamped scalar B-spline of ``degree`` over ``degree + 1``.
+    """Return a uniform periodic or unclamped scalar B-spline of a degree over one more interval.
 
     Both are built on the uniform periodic knot vector; the unclamped one is that knot vector read
     as a non-periodic space, so its product is converted to the unclamped form. The coefficients
@@ -1280,7 +1280,7 @@ class TestHighDegreeConvertedProduct:
         )
 
     @pytest.mark.slow
-    def test_unclamped_conversion_costs_about_what_the_periodic_one_does(self) -> None:
+    def test_unclamped_conversion_costs_at_most_3x_the_periodic_one(self) -> None:
         """The unclamped product at degree 32 costs within 3x of the periodic one on its knots.
 
         Both operands are built on the same uniform periodic knot vector, so the two conversions
