@@ -1241,3 +1241,57 @@ class TestHighDegreeProduct:
         assert h.degree == (2 * degree,)
         pts = np.linspace(0.0, 1.0, 101)
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) ** 2, rtol=1e-11, atol=1e-11)
+
+
+def _uniform_converted_bspline(degree: int, *, periodic: bool) -> Bspline:
+    """Return a uniform periodic or unclamped scalar B-spline of ``degree`` over ``degree + 1``.
+
+    Both are built on the uniform periodic knot vector; the unclamped one is that knot vector read
+    as a non-periodic space, so its product is converted to the unclamped form. The coefficients
+    are standard normal draws from the fixed seed 0, as in :func:`_uniform_open_bspline`.
+    """
+    knots = create_uniform_periodic_knots(degree + 1, degree)
+    space = BsplineSpace([BsplineSpace1D(knots, degree, periodic=periodic)])
+    rng = np.random.default_rng(0)
+    return Bspline(space, rng.standard_normal((space.spaces[0].num_basis, 1)))
+
+
+class TestHighDegreeConvertedProduct:
+    """Issue #181: a periodic or unclamped product's conversion at high degree, cost and values."""
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "unclamped"])
+    def test_cost_grows_with_the_size_not_past_a_conditioning_cliff(self, periodic: bool) -> None:
+        """Degree 40 over 41 intervals costs within 10x of degree 32 over 33.
+
+        The conversion from open form solves a least-squares system through the ghost knot
+        vector (and, when periodic, the wrap). Its banded QR used to be refused by a rank
+        certificate between these degrees, though the system has full column rank, and the dense
+        SVD it then fell to, cubic in the system's size, broke the 10x the ticket allows. The
+        ratio is measured, never a time.
+        """
+        low = _uniform_converted_bspline(32, periodic=periodic)
+        high = _uniform_converted_bspline(40, periodic=periodic)
+        repeats = 3
+        t_low = _fastest_product_seconds(low, repeats)
+        t_high = _fastest_product_seconds(high, repeats)
+        ratio = t_high / t_low
+        assert ratio <= 10.0, (
+            f"degree 40 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s (bar 10x)"
+        )
+
+    @pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "unclamped"])
+    @pytest.mark.parametrize("degree", [20, 40])
+    def test_values_are_the_pointwise_product(self, degree: int, periodic: bool) -> None:
+        """``h(x) = f(x) f(x)`` at 101 points, within the suite's ``multiply`` tolerance.
+
+        Degree 20 keeps the banded QR under either solver; degree 40 is past the point where the
+        rank certificate used to decline the conversion. The oracle is the operand evaluated and
+        squared, a route that goes through neither the product's Bezier form nor its conversion.
+        """
+        f = _uniform_converted_bspline(degree, periodic=periodic)
+        h = f.multiply(f)
+        assert h.degree == (2 * degree,)
+        assert h.space.spaces[0].periodic == periodic
+        pts = np.linspace(0.0, 1.0, 101)
+        np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) ** 2, rtol=1e-11, atol=1e-11)
