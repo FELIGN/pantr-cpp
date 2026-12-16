@@ -265,8 +265,8 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: `bounds.size() != dim`; then, in direction order, a direction with `lower >=
-///         upper` or one with a bound outside `[0, 1]` (a NaN bound passes both, as in the Python
-///         checks); then every direction unrestricted.
+///         upper` or one with a bound outside `[0, 1]` (a NaN bound passes both); then every
+///         direction unrestricted.
 template <StorageFloat T>
 [[nodiscard]] Bezier<T> restrict(const Bezier<T>& b,
                                  std::span<const std::optional<std::pair<double, double>>> bounds) {

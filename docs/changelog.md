@@ -43,9 +43,21 @@
     a failed conversion for a shorter bound, the multi-dimensional form `[(lower, upper)]` on a 1D
     B-spline included.
   - An integer too large for a float raises `ValueError` (it was an `OverflowError`).
+  - A pair holding a NumPy complex number raises `TypeError`. It was accepted with only a
+    `ComplexWarning`, its imaginary part dropped.
   - A list, a tuple or a 1D array of two reals is accepted as before. An object that supports
     indexing but is not a sequence, such as a dict with the keys 0 and 1, no longer is: pass
     `(b[0], b[1])`.
+- **`Bezier.restrict` with a bound that is not a `(lower, upper)` pair of real numbers** (issue
+  #170) is refused as `Bspline.restrict` refuses it above, with the same messages, the direction
+  named for a bound of a multi-dimensional Bézier.
+  - The previous release raised whichever unpacking or comparison failed first, such as
+    `ValueError: too many values to unpack` for three entries or `TypeError: cannot unpack
+    non-iterable float object` for a scalar, the 1D form on a surface included.
+  - A pair holding a NumPy complex number raises `TypeError`.
+  - `None` given as the bounds of a curve raises `TypeError` (it was a `ValueError` saying the
+    bounds match the full domain); `None` still keeps a direction of a multi-dimensional Bézier.
+  - A dict with the keys 0 and 1 raises `TypeError`; its keys were read as the bounds.
 - **`BsplineSpace1D.insert_knots` and `subdivide` on a periodic space** (issue #159) now refuse
   what `Bspline.insert_knots` refuses for the knots alone: values at the seam that would repeat
   the seam knot more than `degree` times ("insert_knots: with the inserted seam knots, a periodic

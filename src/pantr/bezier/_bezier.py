@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 import numpy as np
 from numpy import typing as npt
 
+from .._bounds import _restrict_bounds
 from .._ext import ext
 from ..basis._basis_utils import _validate_out_array
 from ..quad import PointsLattice
@@ -971,44 +972,20 @@ class Bezier:
             Bezier: New Bézier on ``[0, 1]^dim`` representing the restriction.
 
         Raises:
-            ValueError: If the sequence length does not match ``dim``.
+            TypeError: If ``bounds`` (1D), or an element of it other than ``None`` (multi-dim),
+                is not a sequence (a list, a tuple, a 1D array), holds a ``None``, or is a pair
+                with an entry that is not a real number, a NumPy complex number included.
+            TypeError: If ``bounds`` is not iterable (multi-dim).
+            ValueError: If ``bounds`` (1D), or an element of it (multi-dim), is a sequence
+                without a ``None`` that has other than two entries, such as the multi-dimensional
+                form ``[(lower, upper)]`` given to a 1D Bézier.
+            ValueError: If the sequence length does not match ``dim`` (multi-dim).
             ValueError: If all directions are ``None`` or match the full domain.
-            ValueError: If any bound lies outside ``[0, 1]``.
+            ValueError: If any bound lies outside ``[0, 1]``, an integer too large for a float
+                included.
             ValueError: If ``lower >= upper`` in any direction.
         """
-        if self.dim == 1:
-            bounds_per_dim: list[tuple[float, float] | None] = [
-                bounds  # type: ignore[list-item]
-            ]
-        else:
-            seq = list(bounds)  # type: ignore[arg-type,unused-ignore]
-            if len(seq) != self.dim:
-                raise ValueError(
-                    f"bounds sequence length ({len(seq)}) must match dim ({self.dim})."
-                )
-            bounds_per_dim = seq  # type: ignore[assignment]
-
-        # Validated here for the messages, which spell the bounds as given; the compiled call
-        # validates them again.
-        for i, b in enumerate(bounds_per_dim):
-            if b is None:
-                continue
-            lower, upper = b
-            if lower >= upper:
-                raise ValueError(
-                    f"Lower bound ({lower}) must be strictly less than upper bound ({upper}) "
-                    f"in direction {i}."
-                )
-            if lower < 0.0 or upper > 1.0:
-                raise ValueError(
-                    f"Bounds ({lower}, {upper}) must lie within [0, 1] in direction {i}."
-                )
-
-        return Bezier._from_handle(
-            self._h.restrict(
-                [None if b is None else (float(b[0]), float(b[1])) for b in bounds_per_dim]
-            )
-        )
+        return Bezier._from_handle(self._h.restrict(_restrict_bounds(bounds, self.dim)))
 
     # ------------------------------------------------------------------
     # Split
