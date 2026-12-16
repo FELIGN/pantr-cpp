@@ -1,7 +1,8 @@
 """Pytest configuration: choose which ``pantr`` the suite tests, refuse a stale build or a test.
 
-A test is refused when its parametrize values or mark arguments reach a compiled object built at
-import, which can outlive nanobind's leak check at exit (:mod:`tests._compiled_params`).
+A test is refused when its parametrize values, mark arguments or class attributes reach a compiled
+object built at import, which can outlive nanobind's leak check at exit
+(:mod:`tests._compiled_params`).
 
 By default the suite tests this tree: `src` is prepended to ``sys.path`` so the package resolves
 without installation, with the extension modules ``make ext`` installed into ``src/pantr``. With
@@ -82,7 +83,7 @@ _CARRIER = pytest.StashKey[str]()
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Refuse tests whose parametrize values or mark arguments reach a compiled (nanobind) object.
+    """Refuse tests whose parameters, marks or class attributes reach a compiled (nanobind) object.
 
     Such an object can outlive nanobind's leak check at exit, and the run then ends with a
     ``nanobind: leaked`` report that would hide a real leak (see :mod:`tests._compiled_params`).
@@ -99,16 +100,17 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         items (list[pytest.Item]): The collected items.
 
     Raises:
-        pytest.UsageError: A test's parametrize values or marks reach a compiled object.
+        pytest.UsageError: A test's parameters, marks or class attributes reach a compiled object.
     """
     found = tests_holding_compiled_values(items)
     if not found:
         return
     listed = "\n  ".join(found)
     message = (
-        "parametrize values or mark arguments reach a compiled pantr object, which can outlive "
-        "nanobind's leak check at exit; parametrize over a factory or the constructor's arguments "
-        f"and build the object in the test:\n  {listed}"
+        "parametrize values, mark arguments or class attributes reach a compiled pantr object, "
+        "which can outlive nanobind's leak check at exit; build the object in the test, "
+        "parametrizing over a factory or the constructor's arguments where it is a parameter:\n  "
+        f"{listed}"
     )
     if hasattr(config, "workerinput"):  # set by pytest-xdist on its workers
         config.stash[_REFUSAL] = message
