@@ -22,14 +22,18 @@
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
 /// operand open gives an open direction, both periodic a periodic one, otherwise unclamped. The
 /// product is formed in open form and a non-open direction is converted at the end through its
-/// ghost knot vector and a least-squares change of representation.
+/// ghost knot vector and a least-squares change of representation. That conversion forms its
+/// system by a dense product of two Oslo matrices, cubic in the direction's number of
+/// coefficients, and solves it by a banded QR of cost `O(m (r + k) (r + k + c))` for `m` rows,
+/// degree `r`, `k` wrapped columns (none when unclamped) and `c` right-hand sides, the system
+/// having full column rank; a product of degree 0 with a function of empty support is
+/// rank-deficient and solved by a dense SVD, cubic in its size.
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
-/// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`;
-/// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the
-/// system has certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by
-/// that QR where the rank is known). The one-direction and the multi-direction paths of that
+/// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`; and
+/// `linalg::lstsq_known_rank_banded`, which gives its solution by a banded QR where the rank is
+/// known). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
 /// before a boundary conversion (`convert_product_boundary`); both are kept. Seven departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
@@ -41,10 +45,11 @@
 /// of the knot the merge paired into it (see `merge_breakpoints`), the least-squares fit of a
 /// boundary conversion ignores the open functions of empty support (see
 /// `convert_product_boundary`; it fitted their rows too), and the projection onto the minimal
-/// knots keeps every singular value of its Oslo matrix, which has full column rank in exact
-/// arithmetic (see `multiply_open_nonrational`; `numpy.linalg.lstsq` dropped those below `max(m,
-/// n) eps` times the largest, a high-degree regime only, where its coefficients were the closer
-/// to the exact product's and the spline's values match to rounding in both).
+/// knots and the boundary conversion keep every singular value of their systems, which have full
+/// column rank in exact arithmetic (see `multiply_open_nonrational` and
+/// `convert_product_boundary`; `numpy.linalg.lstsq` dropped those below `max(m, n) eps` times the
+/// largest, a high-degree regime only, where its coefficients were the closer to the exact
+/// product's and the spline's values match to rounding in both).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -496,8 +501,23 @@ template <StorageFloat T>
   // gives it the row of the live function its knot falls in, so the least squares would average
   // the live coefficient with the dead ones (zero in the open product); its row is zeroed, and
   // the fit reads only live rows. No live row reaches the column of a converted function of empty
-  // support either, so the system is rank-deficient: the banded solve declines it, and the
-  // minimum-norm solve gives that function's coefficient 0.
+  // support either, so that column is zero and the system rank-deficient: the banded QR leaves
+  // its row of `R` unset and gives no answer, and the minimum-norm solve it falls back to gives
+  // that function's coefficient 0.
+  //
+  // Otherwise the system has full column rank in exact arithmetic, so it is solved by the banded
+  // QR without a rank certificate, which would decline it once its conditioning grows with the
+  // degree, for a dense SVD cubic in its size. The columns of `chain` are the coefficients, in
+  // the open B-splines, of the ghost B-splines restricted to `[a, b] = [ghost[r], ghost[n_full]]`
+  // (knot insertion is exact). That is the basic interval of the ghost knot vector, which repeats
+  // no value past `r + 1` times, and every ghost B-spline is nonzero on it (`ghost[r] = a <
+  // ghost[r + 1]`, and so at the right end), so the restrictions are linearly independent (Lyche
+  // and Mørken, Spline Methods: linear independence of the B-splines on the basic interval) and
+  // `chain` is injective. The periodic wrap sends periodic coefficient `c` to every ghost
+  // coefficient `i` with `i % n_per = c`, among them `i = c`, so it is injective too, and so is
+  // `system = chain W`. As rounded to `T`, the matrix can come within rounding of rank-deficient
+  // at high degree: the coefficients are then not the exact ones, but the residual stays at
+  // rounding, as at the projection in `multiply_open_nonrational`.
   const std::span<const T> open_knots = open_space.knots();
   for (Eigen::Index i = 0; i < chain.rows(); ++i) {
     const auto k = static_cast<std::size_t>(i);
@@ -521,7 +541,7 @@ template <StorageFloat T>
     for (Eigen::Index i = 0; i < n_full; ++i) {
       system.col(moved(i % n_per)) += chain.col(i);
     }
-    const NdArray<T> x = linalg::lstsq_min_norm_banded<T>(system, rhs, n_wrap);
+    const NdArray<T> x = linalg::lstsq_known_rank_banded<T>(system, rhs, n_wrap);
     NdArray<T> ctrl({static_cast<std::size_t>(n_per), x.shape()[1]}, for_overwrite);
     const std::size_t cols = x.shape()[1];
     for (Eigen::Index c = 0; c < n_per; ++c) {
@@ -530,7 +550,7 @@ template <StorageFloat T>
     }
     return {BsplineSpace1D<T>(std::span<const T>(ghost), r, true), std::move(ctrl)};
   }
-  NdArray<T> ctrl = linalg::lstsq_min_norm_banded<T>(chain, rhs);
+  NdArray<T> ctrl = linalg::lstsq_known_rank_banded<T>(chain, rhs);
   return {BsplineSpace1D<T>(std::span<const T>(ghost), r), std::move(ctrl)};
 }
 

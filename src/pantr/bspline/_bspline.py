@@ -1409,11 +1409,13 @@ class Bspline:
         always, to build and scan its matrix, held dense, plus ``O(m_d r_d (r_d +
         c_d))`` for the QR. Last, a direction that is not open is converted to its
         periodic or unclamped form. Its system is formed by a dense matrix product,
-        cubic in ``n_d``, and solved by a banded solve that is kept where a rank
-        certificate holds, elsewhere by a dense SVD costing ``O(n_d^3)``. That
-        certificate fails as the conversion's conditioning grows with the degree, so
-        this last step dominates for periodic and unclamped products, at high degree
-        most.
+        cubic in ``n_d``, and solved by a banded QR costing ``O(n_d (r_d + k_d)
+        (r_d + k_d + c_d))``, with ``k_d`` the columns a periodic wrap makes dense
+        (none when unclamped), its rows the open product's coefficients in the
+        direction, about ``n_d``: the system has full column rank, so no rank test is
+        needed. A product of degree 0 whose knots give a basis function of empty
+        support makes it rank-deficient, and it is then solved by a dense SVD
+        costing ``O(n_d^3)``.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
