@@ -1260,24 +1260,46 @@ class TestHighDegreeConvertedProduct:
     """Issue #181: a periodic or unclamped product's conversion at high degree, cost and values."""
 
     @pytest.mark.slow
-    @pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "unclamped"])
-    def test_cost_grows_with_the_size_not_past_a_conditioning_cliff(self, periodic: bool) -> None:
-        """Degree 40 over 41 intervals costs within 10x of degree 32 over 33.
+    def test_cost_grows_with_the_size_not_past_a_conditioning_cliff(self) -> None:
+        """Periodic degree 40 over 41 intervals costs within 10x of degree 32 over 33.
 
         The conversion from open form solves a least-squares system through the ghost knot
-        vector (and, when periodic, the wrap). Its banded QR used to be refused by a rank
-        certificate between these degrees, though the system has full column rank, and the dense
-        SVD it then fell to, cubic in the system's size, broke the 10x the ticket allows. The
-        ratio is measured, never a time.
+        vector and the wrap. Its banded QR used to be refused by a rank certificate between these
+        degrees, though the system has full column rank, and the dense SVD it then fell to, cubic
+        in the system's size, broke the 10x the ticket allows. The ratio is measured, never a
+        time.
         """
-        low = _uniform_converted_bspline(32, periodic=periodic)
-        high = _uniform_converted_bspline(40, periodic=periodic)
+        low = _uniform_converted_bspline(32, periodic=True)
+        high = _uniform_converted_bspline(40, periodic=True)
         repeats = 3
         t_low = _fastest_product_seconds(low, repeats)
         t_high = _fastest_product_seconds(high, repeats)
         ratio = t_high / t_low
         assert ratio <= 10.0, (
             f"degree 40 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s (bar 10x)"
+        )
+
+    @pytest.mark.slow
+    def test_unclamped_conversion_costs_about_what_the_periodic_one_does(self) -> None:
+        """The unclamped product at degree 32 costs within 3x of the periodic one on its knots.
+
+        Both operands are built on the same uniform periodic knot vector, so the two conversions
+        solve systems of about one size: the unclamped one through the ghost knot vector alone,
+        the periodic one through the wrap as well, which adds dense columns, so in the banded
+        QR's cost model the unclamped solve is the cheaper. The unclamped system used to fall to
+        the dense SVD from low degree on, while the periodic one stayed banded up to degree 32,
+        which put the ratio well past the bar. The 3x is a heuristic margin over the cost model's
+        ratio of about 1, not derived.
+        """
+        repeats = 3
+        unclamped = _uniform_converted_bspline(32, periodic=False)
+        periodic = _uniform_converted_bspline(32, periodic=True)
+        t_unclamped = _fastest_product_seconds(unclamped, repeats)
+        t_periodic = _fastest_product_seconds(periodic, repeats)
+        ratio = t_unclamped / t_periodic
+        assert ratio <= 3.0, (
+            f"unclamped took {t_unclamped:.3g} s, {ratio:.1f}x the periodic {t_periodic:.3g} s "
+            "(bar 3x)"
         )
 
     @pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "unclamped"])
