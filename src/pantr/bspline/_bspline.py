@@ -1172,7 +1172,7 @@ class Bspline:
         Raises:
             TypeError: If ``bounds`` (1D), or an element of it other than ``None`` (multi-dim),
                 is not a sequence (a list, a tuple, a 1D array), holds a ``None``, or is a pair
-                with an entry that is not a real number.
+                with an entry that is not a real number, a NumPy complex number included.
             TypeError: If ``bounds`` is not iterable (multi-dim).
             ValueError: If ``bounds`` (1D), or an element of it (multi-dim), is a sequence
                 without a ``None`` that has other than two entries, such as the multi-dimensional
