@@ -981,7 +981,8 @@ class Bezier:
                 form ``[(lower, upper)]`` given to a 1D Bézier.
             ValueError: If the sequence length does not match ``dim`` (multi-dim).
             ValueError: If all directions are ``None`` or match the full domain.
-            ValueError: If any bound lies outside ``[0, 1]``.
+            ValueError: If any bound lies outside ``[0, 1]``, an integer too large for a float
+                included.
             ValueError: If ``lower >= upper`` in any direction.
         """
         return Bezier._from_handle(self._h.restrict(_restrict_bounds(bounds, self.dim)))

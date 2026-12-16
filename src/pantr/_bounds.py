@@ -81,7 +81,7 @@ def _restrict_bounds(bounds: Any, dim: int) -> list[tuple[float, float] | None]:
     """Get the ``bounds`` given to a ``restrict`` method as one pair, or ``None``, per direction.
 
     Checks the form alone; whether a pair restricts, lies in the domain or is ordered is the
-    caller's to check.
+    compiled call's to check.
 
     Args:
         bounds (Any): For a 1D geometry, one ``(lower, upper)`` pair; otherwise a sequence of
