@@ -24,10 +24,11 @@
 /// product is formed in open form and a non-open direction is converted at the end through its
 /// ghost knot vector and a least-squares change of representation. That conversion forms its
 /// system by a dense product of two Oslo matrices, cubic in the direction's number of
-/// coefficients, and solves it by a banded QR of cost `O(m (r + k) (r + k + c))` for `m` rows,
-/// degree `r`, `k` wrapped columns (none when unclamped) and `c` right-hand sides, the system
-/// having full column rank; a product of degree 0 with a function of empty support is
-/// rank-deficient and solved by a dense SVD, cubic in its size.
+/// coefficients, and solves it by a banded QR, the system having full column rank: `O(m n)` to
+/// scan the dense `m` by `n` system and `O(m (r + k) (r + k + c))` to rotate it, for degree `r`,
+/// `k` wrapped columns (none when unclamped) and `c` right-hand sides. A product of degree 0 with
+/// a function of empty support is rank-deficient, and non-finite control points give the QR no
+/// answer either; both are solved by a dense SVD, cubic in the system's size.
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
@@ -46,7 +47,8 @@
 /// boundary conversion ignores the open functions of empty support (see
 /// `convert_product_boundary`; it fitted their rows too), and the projection onto the minimal
 /// knots and the boundary conversion keep every singular value of their systems, which have full
-/// column rank in exact arithmetic (see `multiply_open_nonrational` and
+/// column rank in exact arithmetic but for a degree-0 conversion with a function of empty
+/// support (see `multiply_open_nonrational` and
 /// `convert_product_boundary`; `numpy.linalg.lstsq` dropped those below `max(m, n) eps` times the
 /// largest, a high-degree regime only, where its coefficients were the closer to the exact
 /// product's and the spline's values match to rounding in both).
@@ -504,20 +506,6 @@ template <StorageFloat T>
   // support either, so that column is zero and the system rank-deficient: the banded QR leaves
   // its row of `R` unset and gives no answer, and the minimum-norm solve it falls back to gives
   // that function's coefficient 0.
-  //
-  // Otherwise the system has full column rank in exact arithmetic, so it is solved by the banded
-  // QR without a rank certificate, which would decline it once its conditioning grows with the
-  // degree, for a dense SVD cubic in its size. The columns of `chain` are the coefficients, in
-  // the open B-splines, of the ghost B-splines restricted to `[a, b] = [ghost[r], ghost[n_full]]`
-  // (knot insertion is exact). That is the basic interval of the ghost knot vector, which repeats
-  // no value past `r + 1` times, and every ghost B-spline is nonzero on it (`ghost[r] = a <
-  // ghost[r + 1]`, and so at the right end), so the restrictions are linearly independent (Lyche
-  // and Mørken, Spline Methods: linear independence of the B-splines on the basic interval) and
-  // `chain` is injective. The periodic wrap sends periodic coefficient `c` to every ghost
-  // coefficient `i` with `i % n_per = c`, among them `i = c`, so it is injective too, and so is
-  // `system = chain W`. As rounded to `T`, the matrix can come within rounding of rank-deficient
-  // at high degree: the coefficients are then not the exact ones, but the residual stays at
-  // rounding, as at the projection in `multiply_open_nonrational`.
   const std::span<const T> open_knots = open_space.knots();
   for (Eigen::Index i = 0; i < chain.rows(); ++i) {
     const auto k = static_cast<std::size_t>(i);
@@ -529,6 +517,21 @@ template <StorageFloat T>
   const Mat rhs =
       Eigen::Map<const Mat>(flat.data_handle(), static_cast<Eigen::Index>(flat.extent(0)),
                             static_cast<Eigen::Index>(flat.extent(1)));
+  // Both solves below run the banded QR without a rank certificate, which would decline the
+  // system once its conditioning grows with the degree, for a dense SVD cubic in its size. Apart
+  // from the zero columns of degree 0 above, the system has full column rank in exact
+  // arithmetic. With `N` ghost B-splines, column `i` of `chain` holds the coefficients, in the
+  // open B-splines, of ghost B-spline `i` restricted to `[a, b] = [ghost[r], ghost[N]]`, knot
+  // insertion being exact. The ghost knot vector is `(r + 1)`-extended there: `N >= r + 1`,
+  // `ghost[r] = a < ghost[r + 1]`, `ghost[N - 1] < ghost[N] = b`, and no value repeats past
+  // `r + 1` times. So the ghost B-splines are linearly independent on `[a, b]` (Lyche and Mørken,
+  // Spline Methods, University of Oslo notes, Definition 3.9 and Theorem 3.10 in the edition of
+  // 6 May 2026): a combination whose open coefficients all vanish is zero there, hence has zero
+  // coefficients, and `chain` is injective. The periodic wrap sends periodic coefficient `c` to
+  // every ghost coefficient `i` with `i % n_per = c`, among them `i = c`, so it is injective, and
+  // so is `chain` times it. As rounded to `T`, the matrix can come within rounding of
+  // rank-deficient at high degree: the coefficients are then not the exact ones, but the residual
+  // stays at rounding, as at the projection in `multiply_open_nonrational`.
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
     const auto n_per = static_cast<Eigen::Index>(num_basis<T>(ghost, r, true, tol_typed));

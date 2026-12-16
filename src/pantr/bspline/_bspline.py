@@ -1398,7 +1398,9 @@ class Bspline:
         the Bernstein product needs the binomial coefficients of degree ``r_d`` as
         floats, and past that they overflow (``OverflowError``). No size limit is
         imposed, but the projection below holds a dense ``m_d`` by ``n_d`` matrix,
-        so its memory grows as their product. The cost is that of three steps. Each
+        so its memory grows as their product, and the conversion of a direction that
+        is not open holds several dense matrices of about ``n_d`` by ``n_d``, so its
+        memory grows as ``n_d^2``. The cost is that of three steps. Each
         element's Bernstein product multiplies every coefficient of one operand by
         every coefficient of the other: ``prod_d (p_d + 1) (q_d + 1)`` products per
         element and component. Each direction whose minimal knots differ from the
@@ -1409,13 +1411,14 @@ class Bspline:
         always, to build and scan its matrix, held dense, plus ``O(m_d r_d (r_d +
         c_d))`` for the QR. Last, a direction that is not open is converted to its
         periodic or unclamped form. Its system is formed by a dense matrix product,
-        cubic in ``n_d``, and solved by a banded QR costing ``O(n_d (r_d + k_d)
-        (r_d + k_d + c_d))``, with ``k_d`` the columns a periodic wrap makes dense
-        (none when unclamped), its rows the open product's coefficients in the
-        direction, about ``n_d``: the system has full column rank, so no rank test is
-        needed. A product of degree 0 whose knots give a basis function of empty
-        support makes it rank-deficient, and it is then solved by a dense SVD
-        costing ``O(n_d^3)``.
+        cubic in ``n_d``, and solved by a banded QR costing ``n_d^2`` operations to
+        scan it plus ``O(n_d (r_d + k_d) (r_d + k_d + c_d))`` to factor it, with
+        ``k_d`` the columns a periodic wrap makes dense (none when unclamped) and
+        its rows the open product's coefficients in the direction, about ``n_d``:
+        the system has full column rank, so no rank test is needed. A product of
+        degree 0 whose knots give a basis function of empty support makes it
+        rank-deficient, and it is then solved by a dense SVD costing ``O(n_d^3)``,
+        as are non-finite control points.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
