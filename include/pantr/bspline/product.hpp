@@ -24,11 +24,12 @@
 /// product is formed in open form and a non-open direction is converted at the end through its
 /// ghost knot vector and a least-squares change of representation. That conversion forms its
 /// system by a dense product of two Oslo matrices, cubic in the direction's number of
-/// coefficients, and solves it by a banded QR, the system having full column rank: `O(m n)` to
-/// scan the dense `m` by `n` system and `O(m (r + k) (r + k + c))` to rotate it, for degree `r`,
-/// `k` wrapped columns (none when unclamped) and `c` right-hand sides. A product of degree 0 with
-/// a function of empty support is rank-deficient, and non-finite control points give the QR no
-/// answer either; both are solved by a dense SVD, cubic in the system's size.
+/// coefficients, and solves it by a banded QR, the system having full column rank but where the
+/// multi-direction grouping below merges two open knot classes (see `convert_product_boundary`):
+/// `O(m n)` to scan the dense `m` by `n` system and `O(m (r + k) (r + k + c))` to rotate it, for
+/// degree `r`, `k` wrapped columns (none when unclamped) and `c` right-hand sides. A product of
+/// degree 0 with a function of empty support is rank-deficient, and non-finite control points
+/// give the QR no answer either; both are solved by a dense SVD, cubic in the system's size.
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
@@ -36,7 +37,9 @@
 /// `linalg::lstsq_known_rank_banded`, which gives its solution by a banded QR where the rank is
 /// known). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept. Seven departures from
+/// before a boundary conversion (`convert_product_boundary`); both are kept, and the
+/// multi-direction one, the operands' larger tolerance, can merge two classes of the open product's
+/// knots, which the conversion then does not reproduce exactly. Seven departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
 /// of any direction), a control point of the Bézier form no element writes is zero (it was left as
 /// `numpy.empty` left it), each element reads an operand from past the copies of its start class
@@ -48,7 +51,7 @@
 /// `convert_product_boundary`; it fitted their rows too), and the projection onto the minimal
 /// knots and the boundary conversion keep every singular value of their systems, which have full
 /// column rank in exact arithmetic but for a degree-0 conversion with a function of empty
-/// support (see `multiply_open_nonrational` and
+/// support and a merged multi-direction class (see `multiply_open_nonrational` and
 /// `convert_product_boundary`; `numpy.linalg.lstsq` dropped those below `max(m, n) eps` times the
 /// largest, a high-degree regime only, where its coefficients were the closer to the exact
 /// product's and the spline's values match to rounding in both).
@@ -518,18 +521,26 @@ template <StorageFloat T>
       Eigen::Map<const Mat>(flat.data_handle(), static_cast<Eigen::Index>(flat.extent(0)),
                             static_cast<Eigen::Index>(flat.extent(1)));
   // Both solves below run the banded QR without a rank certificate, which would decline the
-  // system once its conditioning grows with the degree, for a dense SVD cubic in its size. Apart
-  // from the zero columns of degree 0 above, the system has full column rank in exact
-  // arithmetic. With `N` ghost B-splines, column `i` of `chain` holds the coefficients, in the
-  // open B-splines, of ghost B-spline `i` restricted to `[a, b] = [ghost[r], ghost[N]]`, knot
-  // insertion being exact. The ghost knot vector is `(r + 1)`-extended there: `N >= r + 1`,
+  // system once its conditioning grows with the degree, for a dense SVD cubic in its size. The
+  // system has full column rank in exact arithmetic (argued, not proved formally), but for the
+  // zero columns of degree 0 above, wherever each class `interior_classes` formed at `class_tol`
+  // is one stored value of `open_knots`: always on the one-direction path, where `class_tol` is
+  // the open space's own tolerance. Then the ghost interior knots are the open ones, so column `i`
+  // of `chain` holds the coefficients, in the open B-splines, of ghost B-spline `i` restricted to
+  // `[a, b] = [ghost[r], ghost[N]]` for `N` ghost B-splines, knot insertion being exact (the
+  // cited text proves the knot-insertion relation for regular knot vectors and leaves this case
+  // to its exercises). The ghost knot vector is `(r + 1)`-extended there: `N >= r + 1`,
   // `ghost[r] = a < ghost[r + 1]`, `ghost[N - 1] < ghost[N] = b`, and no value repeats past
   // `r + 1` times. So the ghost B-splines are linearly independent on `[a, b]` (Lyche and Mørken,
   // Spline Methods, University of Oslo notes, Definition 3.9 and Theorem 3.10 in the edition of
   // 6 May 2026): a combination whose open coefficients all vanish is zero there, hence has zero
   // coefficients, and `chain` is injective. The periodic wrap sends periodic coefficient `c` to
   // every ghost coefficient `i` with `i % n_per = c`, among them `i = c`, so it is injective, and
-  // so is `chain` times it. As rounded to `T`, the matrix can come within rounding of
+  // so is `chain` times it. On the multi-direction path `class_tol` is the operands' larger
+  // tolerance, and two open classes closer than it merge: past `r + 1` copies a column is zero,
+  // the QR gives no answer and the dense solve serves the system before the converted space
+  // refuses its knots; at or below, `chain` is no insertion matrix and the converted spline is
+  // not the product, by either solve. As rounded to `T`, the matrix can come within rounding of
   // rank-deficient at high degree: the coefficients are then not the exact ones, but the residual
   // stays at rounding, as at the projection in `multiply_open_nonrational`.
   if (target == ProductBoundary::periodic) {
