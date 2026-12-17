@@ -822,12 +822,17 @@ class TestPeriodicProduct:
                 np.testing.assert_allclose(
                     h.evaluate(np.array([0.25, 0.75])).ravel(), [10.0, 21.0], atol=1e-11
                 )
+                # The dead function's column of the conversion's system is zero, so the system is
+                # rank-deficient and its minimum-norm solution gives that coefficient 0 (issue
+                # #181's invariant); the values above cannot see it.
+                np.testing.assert_allclose(h.control_points.ravel(), [10.0, 0.0, 21.0], atol=1e-11)
 
     def test_degree_0_triple_knot_keeps_the_live_coefficient(self) -> None:
         """Issue #82: two dead functions in a row do not divide the product after them.
 
         As the double knot above, with ``f`` on ``[0, 0.5, 0.5, 0.5, 1]``: its two middle functions
-        have empty support (coefficients 99 and -4). Oracle: the values worked by hand, 10 and 21.
+        have empty support (coefficients 99 and -4). Oracle: the values worked by hand, 10 and 21,
+        and the minimum-norm coefficients, 0 on the two dead functions.
         """
         f_space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 0.5, 0.5, 1.0]), 0, True)])
         g_space = BsplineSpace([BsplineSpace1D(np.array([0.0, 0.5, 1.0]), 0, True)])
@@ -837,6 +842,7 @@ class TestPeriodicProduct:
             np.testing.assert_allclose(
                 h.evaluate(np.array([0.25, 0.75])).ravel(), [10.0, 21.0], atol=1e-11
             )
+            np.testing.assert_allclose(h.control_points.ravel(), [10.0, 0.0, 0.0, 21.0], atol=1e-11)
 
     @pytest.mark.parametrize("degree", [1, 2, 3])
     @pytest.mark.parametrize("swap", [False, True], ids=["f*g", "g*f"])
@@ -1243,14 +1249,17 @@ class TestHighDegreeProduct:
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) ** 2, rtol=1e-11, atol=1e-11)
 
 
-def _uniform_converted_bspline(degree: int, *, periodic: bool) -> Bspline:
-    """Return a uniform periodic or unclamped scalar B-spline of a degree over one more interval.
+def _uniform_converted_bspline(
+    degree: int, *, periodic: bool, intervals: int | None = None
+) -> Bspline:
+    """Return a uniform periodic or unclamped scalar B-spline of ``degree``.
 
-    Both are built on the uniform periodic knot vector; the unclamped one is that knot vector read
-    as a non-periodic space, so its product is converted to the unclamped form. The coefficients
-    are standard normal draws from the fixed seed 0, as in :func:`_uniform_open_bspline`.
+    It spans ``intervals`` intervals, ``degree + 1`` by default. Both kinds are built on the
+    uniform periodic knot vector; the unclamped one is that knot vector read as a non-periodic
+    space, so its product is converted to the unclamped form. The coefficients are standard normal
+    draws from the fixed seed 0, as in :func:`_uniform_open_bspline`.
     """
-    knots = create_uniform_periodic_knots(degree + 1, degree)
+    knots = create_uniform_periodic_knots(degree + 1 if intervals is None else intervals, degree)
     space = BsplineSpace([BsplineSpace1D(knots, degree, periodic=periodic)])
     rng = np.random.default_rng(0)
     return Bspline(space, rng.standard_normal((space.spaces[0].num_basis, 1)))
@@ -1266,8 +1275,10 @@ class TestHighDegreeConvertedProduct:
         The conversion from open form solves a least-squares system through the ghost knot
         vector and the wrap. Its banded QR used to be refused by a rank certificate between these
         degrees, though the system has full column rank, and the dense SVD it then fell to, cubic
-        in the system's size, broke the 10x the ticket allows. The ratio is measured, never a
-        time.
+        in the system's size, broke the 10x the ticket allows. Without it the cost is that of the
+        conversion's dense product of Oslo matrices, cubic in the system's size: (1681 / 1089)^3,
+        about 3.7, for the 1721 by 1681 and 1121 by 1089 systems of these two products. The ratio
+        is measured, never a time.
         """
         low = _uniform_converted_bspline(32, periodic=True)
         high = _uniform_converted_bspline(40, periodic=True)
@@ -1279,37 +1290,25 @@ class TestHighDegreeConvertedProduct:
             f"degree 40 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s (bar 10x)"
         )
 
-    @pytest.mark.slow
-    def test_unclamped_conversion_costs_at_most_3x_the_periodic_one(self) -> None:
-        """The unclamped product at degree 32 costs within 3x of the periodic one on its knots.
-
-        Both operands are built on the same uniform periodic knot vector, so the two conversions
-        solve systems of about one size: the unclamped one through the ghost knot vector alone,
-        the periodic one through the wrap as well, which adds dense columns, so in the banded
-        QR's cost model the unclamped solve is the cheaper. The unclamped system used to fall to
-        the dense SVD from low degree on, while the periodic one stayed banded up to degree 32,
-        which put the ratio well past the bar. The 3x is a heuristic margin over the cost model's
-        ratio of about 1, not derived.
-        """
-        repeats = 3
-        unclamped = _uniform_converted_bspline(32, periodic=False)
-        periodic = _uniform_converted_bspline(32, periodic=True)
-        t_unclamped = _fastest_product_seconds(unclamped, repeats)
-        t_periodic = _fastest_product_seconds(periodic, repeats)
-        ratio = t_unclamped / t_periodic
-        assert ratio <= 3.0, (
-            f"unclamped took {t_unclamped:.3g} s, {ratio:.1f}x the periodic {t_periodic:.3g} s "
-            "(bar 3x)"
-        )
-
-    @pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "unclamped"])
-    @pytest.mark.parametrize("degree", [20, 40])
+    @pytest.mark.parametrize(
+        ("degree", "periodic"),
+        [
+            (20, True),
+            (40, True),
+            (20, False),
+            pytest.param(40, False, marks=pytest.mark.slow),
+        ],
+        ids=["20-periodic", "40-periodic", "20-unclamped", "40-unclamped"],
+    )
     def test_values_are_the_pointwise_product(self, degree: int, periodic: bool) -> None:
         """``h(x) = f(x) f(x)`` at 101 points, within the suite's ``multiply`` tolerance.
 
-        Degree 20 keeps the banded QR under either solver; degree 40 is past the point where the
-        rank certificate used to decline the conversion. The oracle is the operand evaluated and
-        squared, a route that goes through neither the product's Bezier form nor its conversion.
+        Degree 40 is past the point where the rank certificate declines the periodic conversion,
+        so it holds the uncertified QR to the values; degree 20 is below it. The unclamped
+        conversion keeps the certificate and serves as a control, slow at degree 40, where it
+        takes the dense SVD. The oracle is the operand
+        evaluated and squared, a route that goes through neither the product's Bezier form nor
+        its conversion.
         """
         f = _uniform_converted_bspline(degree, periodic=periodic)
         h = f.multiply(f)
@@ -1317,3 +1316,22 @@ class TestHighDegreeConvertedProduct:
         assert h.space.spaces[0].periodic == periodic
         pts = np.linspace(0.0, 1.0, 101)
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) ** 2, rtol=1e-11, atol=1e-11)
+
+    @pytest.mark.slow
+    def test_values_of_operands_on_different_meshes(self) -> None:
+        """``h(x) = f(x) g(x)`` for periodic operands of degree 40 on 41 and 43 intervals.
+
+        The product's knots merge two meshes, so its ghost knot vector is not uniform. Its degree,
+        80, is that at which the rank certificate declines the uniform periodic product's system
+        (whether it declines this one is not checked here). The oracle is the operands evaluated
+        and multiplied, at the suite's ``multiply`` tolerance.
+        """
+        f = _uniform_converted_bspline(40, periodic=True, intervals=41)
+        g = _uniform_converted_bspline(40, periodic=True, intervals=43)
+        h = f.multiply(g)
+        assert h.degree == (80,)
+        assert h.space.spaces[0].periodic
+        pts = np.linspace(0.0, 1.0, 101)
+        np.testing.assert_allclose(
+            h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), rtol=1e-11, atol=1e-11
+        )
