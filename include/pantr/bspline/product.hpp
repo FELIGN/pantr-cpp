@@ -22,16 +22,27 @@
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
 /// operand open gives an open direction, both periodic a periodic one, otherwise unclamped. The
 /// product is formed in open form and a non-open direction is converted at the end through its
-/// ghost knot vector and a least-squares change of representation.
+/// ghost knot vector and a least-squares change of representation. That conversion forms its
+/// system by a dense product of two Oslo matrices, cubic in the direction's number of
+/// coefficients. A periodic direction solves it by a banded QR, which costs `O(m n)` to scan the
+/// dense `m` by `n` system and `O(m (r + k) (r + k + c))` to rotate it, for degree `r`, `k`
+/// wrapped columns and `c` right-hand sides; the system has full column rank, except where the
+/// multi-direction grouping below merges two open knot classes (see `convert_product_boundary`).
+/// A product of degree 0 with a function of empty support is rank-deficient, and non-finite
+/// control points give the QR no answer either; both are solved by a dense SVD, cubic in the
+/// system's size. An unclamped direction keeps the QR only where a rank certificate holds, which
+/// it stops doing from moderate degree on, and solves the rest by that dense SVD.
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
 /// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`;
-/// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the
-/// system has certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by
-/// that QR where the rank is known). The one-direction and the multi-direction paths of that
+/// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the system has
+/// certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by that QR
+/// where the rank is known). The one-direction and the multi-direction paths of that
 /// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept. Seven departures from
+/// before a boundary conversion (`convert_product_boundary`); both are kept, and the
+/// multi-direction one, the operands' larger tolerance, can merge two classes of the open product's
+/// knots, which the conversion then does not reproduce exactly. Seven departures from
 /// it: each direction groups its knots at its own tolerance (that implementation used the largest
 /// of any direction), a control point of the Bézier form no element writes is zero (it was left as
 /// `numpy.empty` left it), each element reads an operand from past the copies of its start class
@@ -41,10 +52,12 @@
 /// of the knot the merge paired into it (see `merge_breakpoints`), the least-squares fit of a
 /// boundary conversion ignores the open functions of empty support (see
 /// `convert_product_boundary`; it fitted their rows too), and the projection onto the minimal
-/// knots keeps every singular value of its Oslo matrix, which has full column rank in exact
-/// arithmetic (see `multiply_open_nonrational`; `numpy.linalg.lstsq` dropped those below `max(m,
-/// n) eps` times the largest, a high-degree regime only, where its coefficients were the closer
-/// to the exact product's and the spline's values match to rounding in both).
+/// knots and the periodic conversion keep every singular value of their systems, which have full
+/// column rank in exact arithmetic but for a degree-0 conversion with a function of empty
+/// support and a merged multi-direction class (see `multiply_open_nonrational` and
+/// `convert_product_boundary`; `numpy.linalg.lstsq` dropped those below `max(m, n) eps` times the
+/// largest, a high-degree regime only, where its coefficients were the closer to the exact
+/// product's and the spline's values match to rounding in both).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -496,8 +509,9 @@ template <StorageFloat T>
   // gives it the row of the live function its knot falls in, so the least squares would average
   // the live coefficient with the dead ones (zero in the open product); its row is zeroed, and
   // the fit reads only live rows. No live row reaches the column of a converted function of empty
-  // support either, so the system is rank-deficient: the banded solve declines it, and the
-  // minimum-norm solve gives that function's coefficient 0.
+  // support either, so that column is zero and the system rank-deficient: the banded QR leaves
+  // its row of `R` unset and gives no answer, and the minimum-norm solve it falls back to gives
+  // that function's coefficient 0.
   const std::span<const T> open_knots = open_space.knots();
   for (Eigen::Index i = 0; i < chain.rows(); ++i) {
     const auto k = static_cast<std::size_t>(i);
@@ -509,6 +523,29 @@ template <StorageFloat T>
   const Mat rhs =
       Eigen::Map<const Mat>(flat.data_handle(), static_cast<Eigen::Index>(flat.extent(0)),
                             static_cast<Eigen::Index>(flat.extent(1)));
+  // The periodic solve below runs the banded QR without a rank certificate, which would decline
+  // the system once its conditioning grows with the degree, for a dense SVD cubic in its size. The
+  // system has full column rank in exact arithmetic (argued, not proved formally), but for the
+  // zero columns of degree 0 above, wherever each class `interior_classes` formed at `class_tol`
+  // is one stored value of `open_knots`: always on the one-direction path, where `class_tol` is
+  // the open space's own tolerance. Then the ghost interior knots are the open ones, so column `i`
+  // of `chain` holds the coefficients, in the open B-splines, of ghost B-spline `i` restricted to
+  // `[a, b] = [ghost[r], ghost[N]]` for `N` ghost B-splines, knot insertion being exact (the
+  // cited text proves the knot-insertion relation for regular knot vectors and leaves this case
+  // to its exercises). The ghost knot vector is `(r + 1)`-extended there: `N >= r + 1`,
+  // `ghost[r] = a < ghost[r + 1]`, `ghost[N - 1] < ghost[N] = b`, and no value repeats past
+  // `r + 1` times. So the ghost B-splines are linearly independent on `[a, b]` (Lyche and Mørken,
+  // Spline Methods, University of Oslo notes, Definition 3.9 and Theorem 3.10 in the edition of
+  // 6 May 2026): a combination whose open coefficients all vanish is zero there, hence has zero
+  // coefficients, and `chain` is injective. The periodic wrap sends periodic coefficient `c` to
+  // every ghost coefficient `i` with `i % n_per = c`, among them `i = c`, so it is injective, and
+  // so is `chain` times it. On the multi-direction path `class_tol` is the operands' larger
+  // tolerance, and two open classes closer than it merge: past `r + 1` copies a column is zero,
+  // the QR gives no answer and the dense solve serves the system before the converted space
+  // refuses its knots; at or below, `chain` is no insertion matrix and the converted spline is
+  // not the product, by either solve. As rounded to `T`, the matrix can come within rounding of
+  // rank-deficient at high degree: the coefficients are then not the exact ones, but the residual
+  // stays at rounding, as at the projection in `multiply_open_nonrational`.
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
     const auto n_per = static_cast<Eigen::Index>(num_basis<T>(ghost, r, true, tol_typed));
@@ -521,7 +558,7 @@ template <StorageFloat T>
     for (Eigen::Index i = 0; i < n_full; ++i) {
       system.col(moved(i % n_per)) += chain.col(i);
     }
-    const NdArray<T> x = linalg::lstsq_min_norm_banded<T>(system, rhs, n_wrap);
+    const NdArray<T> x = linalg::lstsq_known_rank_banded<T>(system, rhs, n_wrap);
     NdArray<T> ctrl({static_cast<std::size_t>(n_per), x.shape()[1]}, for_overwrite);
     const std::size_t cols = x.shape()[1];
     for (Eigen::Index c = 0; c < n_per; ++c) {
@@ -530,6 +567,10 @@ template <StorageFloat T>
     }
     return {BsplineSpace1D<T>(std::span<const T>(ghost), r, true), std::move(ctrl)};
   }
+  // The unclamped solve keeps the certificate: `chain` alone has full column rank by the argument
+  // above, but the ghost B-splines that barely reach into `[a, b]` leave its solution so large at
+  // high degree that, rounded to `float`, the converted spline's values lose their accuracy,
+  // where the dense solve's truncation keeps them.
   NdArray<T> ctrl = linalg::lstsq_min_norm_banded<T>(chain, rhs);
   return {BsplineSpace1D<T>(std::span<const T>(ghost), r), std::move(ctrl)};
 }
