@@ -24,14 +24,14 @@
 /// product is formed in open form and a non-open direction is converted at the end through its
 /// ghost knot vector and a least-squares change of representation. That conversion forms its
 /// system by a dense product of two Oslo matrices, cubic in the direction's number of
-/// coefficients. A periodic direction solves it by a banded QR, the system having full column
-/// rank but where the multi-direction grouping below merges two open knot classes (see
-/// `convert_product_boundary`): `O(m n)` to scan the dense `m` by `n` system and
-/// `O(m (r + k) (r + k + c))` to rotate it, for degree `r`, `k` wrapped columns and `c`
-/// right-hand sides. A product of degree 0 with a function of empty support is rank-deficient,
-/// and non-finite control points give the QR no answer either; both are solved by a dense SVD,
-/// cubic in the system's size. An unclamped direction keeps the QR only where a rank certificate
-/// holds, which at high degree it does not, and solves the rest by that dense SVD.
+/// coefficients. A periodic direction solves it by a banded QR, which costs `O(m n)` to scan the
+/// dense `m` by `n` system and `O(m (r + k) (r + k + c))` to rotate it, for degree `r`, `k`
+/// wrapped columns and `c` right-hand sides; the system has full column rank, except where the
+/// multi-direction grouping below merges two open knot classes (see `convert_product_boundary`).
+/// A product of degree 0 with a function of empty support is rank-deficient, and non-finite
+/// control points give the QR no answer either; both are solved by a dense SVD, cubic in the
+/// system's size. An unclamped direction keeps the QR only where a rank certificate holds, which
+/// it stops doing from moderate degree on, and solves the rest by that dense SVD.
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
@@ -545,11 +545,7 @@ template <StorageFloat T>
   // refuses its knots; at or below, `chain` is no insertion matrix and the converted spline is
   // not the product, by either solve. As rounded to `T`, the matrix can come within rounding of
   // rank-deficient at high degree: the coefficients are then not the exact ones, but the residual
-  // stays at rounding, as at the projection in `multiply_open_nonrational`. The unclamped solve
-  // keeps the certificate: `chain` alone has full column rank by the same argument, but the ghost
-  // B-splines that barely reach into `[a, b]` leave its solution so large at high degree that,
-  // rounded to `float`, the converted spline's values lose their accuracy, where the dense
-  // solve's truncation keeps them.
+  // stays at rounding, as at the projection in `multiply_open_nonrational`.
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
     const auto n_per = static_cast<Eigen::Index>(num_basis<T>(ghost, r, true, tol_typed));
@@ -571,6 +567,10 @@ template <StorageFloat T>
     }
     return {BsplineSpace1D<T>(std::span<const T>(ghost), r, true), std::move(ctrl)};
   }
+  // The unclamped solve keeps the certificate: `chain` alone has full column rank by the argument
+  // above, but the ghost B-splines that barely reach into `[a, b]` leave its solution so large at
+  // high degree that, rounded to `float`, the converted spline's values lose their accuracy,
+  // where the dense solve's truncation keeps them.
   NdArray<T> ctrl = linalg::lstsq_min_norm_banded<T>(chain, rhs);
   return {BsplineSpace1D<T>(std::span<const T>(ghost), r), std::move(ctrl)};
 }

@@ -1423,7 +1423,7 @@ class Bspline:
         rank-deficient, and it is then solved by a dense SVD costing ``O(n_d^3)``,
         as are non-finite control points. An unclamped direction keeps the banded
         QR only where a rank certificate holds and otherwise takes that dense SVD,
-        so at high degree this last step dominates for unclamped products.
+        so from moderate degree on this last step dominates for unclamped products.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
@@ -1444,6 +1444,10 @@ class Bspline:
                 the knot insertion that brings an operand to Bezier form
                 ("Inserting these knots would exceed the maximum multiplicity",
                 the operand's ``degree + 1``).
+            ValueError: If, in a product of several directions, a direction that
+                is not open has open product knots closer than the operands' larger
+                tolerance, and their merged class holds more than ``degree + 1``
+                knots: refused by the converted space, naming that knot.
             ValueError: If a direction is periodic in both operands, of degree 0 in
                 one and positive in the other. The product's seam would be
                 discontinuous, which no periodic space of positive degree holds, so

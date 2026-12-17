@@ -1029,11 +1029,11 @@
     such as a degree-0 product with a basis function of empty support. The unclamped conversion
     keeps the QR's answer only where it shows the system has full rank well clear of that
     solver's cutoff, and the SVD solves the rest. For a product with an open direction the cost
-    of that projection then grows about with the square of the number of intervals rather than
-    its cube; the conversion to a periodic or unclamped boundary still forms a dense matrix
-    product first, as the previous release did, whose cost is cubic, so those products gain less.
-    Over 1 575 of the random products
-    (one to three directions, open, unclamped and periodic operands in any pairing, polynomial and
+    of the projection onto the minimal knot vectors grows about with the square of the number of
+    intervals rather than its cube; the conversion to a periodic or unclamped boundary still forms
+    a dense matrix product first, as the previous release did, whose cost is cubic, so those
+    products gain less. Over 1 575 of the random products (one to three directions, open,
+    unclamped and periodic operands in any pairing, polynomial and
     rational, `float32` and `float64`, domains of length 3e-4 to 3e3), the largest difference seen
     against the previous release, in units of `eps * max(1, |largest control value|)` of the
     dtype, was 182 for `float64` and 29 for `float32`; it was 69 and 3.1 when all operands were
