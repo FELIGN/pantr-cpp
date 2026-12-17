@@ -1411,17 +1411,19 @@ class Bspline:
         always, to build and scan its matrix, held dense, plus ``O(m_d r_d (r_d +
         c_d))`` for the QR. Last, a direction that is not open is converted to its
         periodic or unclamped form. Its system is formed by a dense matrix product,
-        cubic in ``n_d``, and solved by a banded QR costing ``n_d^2`` operations to
-        scan it plus ``O(n_d (r_d + k_d) (r_d + k_d + c_d))`` to factor it, with
-        ``k_d`` the columns a periodic wrap makes dense (none when unclamped) and
-        its rows the open product's coefficients in the direction, about ``n_d``:
-        the system has full column rank, so no rank test is needed, except in a
-        product of several directions where two of the open product's knots lie
-        closer than the operands' larger tolerance, which merges them and makes
+        cubic in ``n_d``. A periodic direction solves it by a banded QR costing
+        ``n_d^2`` operations to scan it plus ``O(n_d (r_d + k_d) (r_d + k_d +
+        c_d))`` to factor it, with ``k_d`` the columns the periodic wrap makes dense
+        and its rows the open product's coefficients in the direction, about
+        ``n_d``: the system has full column rank, so no rank test is needed, except
+        in a product of several directions where two of the open product's knots
+        lie closer than the operands' larger tolerance, which merges them and makes
         the conversion inexact (it then may refuse the merged knot). A product of
         degree 0 whose knots give a basis function of empty support makes it
         rank-deficient, and it is then solved by a dense SVD costing ``O(n_d^3)``,
-        as are non-finite control points.
+        as are non-finite control points. An unclamped direction keeps the banded
+        QR only where a rank certificate holds and otherwise takes that dense SVD,
+        so at high degree this last step dominates for unclamped products.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
