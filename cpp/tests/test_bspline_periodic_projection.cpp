@@ -378,7 +378,7 @@ TEST_CASE_TEMPLATE("periodic projection: a non-finite control point makes its co
   }
 }
 
-TEST_CASE("periodic projection: an end the conversion cannot close is refused, clamped or not") {
+TEST_CASE("periodic projection: an end the conversion cannot close is refused clamped or not") {
   // A knot within the tolerance of a domain end, beside its `degree + 1` copies, would join their
   // class, one more than the periodic vector repeats: `to_open_1d` refuses it in a vector that is
   // not clamped, and the conversion refuses it alike in one that is.
@@ -423,7 +423,7 @@ TEST_CASE("periodic projection: an end the conversion cannot close is refused, c
   CHECK_NOTHROW(static_cast<void>(convert(with({-1, 0, 0, 0}, {1, 1, 1, 1}))));
 }
 
-TEST_CASE("periodic projection: knots a space refuses are refused, in its words") {
+TEST_CASE("periodic projection: knots a space refuses are refused in its words") {
   // Only a direct call passes either. Knots out of order: every test of the ends and every class
   // reads a sorted vector. An interior knot of more than `degree + 1` copies, equal or within
   // `tol` of each other: a function of no support, whose column of the change of basis is zero;
@@ -649,7 +649,7 @@ TEST_CASE("periodic projection: the closure budget refuses just outside it and n
   }
 }
 
-TEST_CASE("periodic projection: each coordinate is graded in its own units, by the whole net") {
+TEST_CASE("periodic projection: each coordinate is graded in its own units by the whole net") {
   // Both budgets are relative to the magnitude of the whole net, each taken to the units of the
   // coordinate it grades. A net of two coordinates `2^60` apart, its open form periodic to
   // rounding: a move of either coordinate by a quarter of a budget converts and by four times it
@@ -776,7 +776,7 @@ TEST_CASE("periodic projection: a non-finite coordinate leaves every seam unrefu
   }
 }
 
-TEST_CASE("periodic projection: degree copies of each end are not clamped, and convert") {
+TEST_CASE("periodic projection: degree copies of each end are not clamped and convert") {
   // The frontier of the clamped test, `degree + 1` equal knots at an end. A periodic vector whose
   // breakpoints beside the seam have multiplicity `degree` holds each of its ghost knots `degree`
   // times, one copy short of clamped at both ends. Read as an open vector over the wrapped net, it
