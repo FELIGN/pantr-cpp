@@ -3,7 +3,8 @@
 A NaN or an infinity among a coordinate's open control points makes that coordinate NaN throughout
 and leaves the others as they convert alone; a finite net whose periodic control points would pass
 the largest finite value raises ``ValueError``; and a net next to that value converts where its
-periodic points are finite.
+periodic points are finite. A float32 spline whose periodic knot vector would hold a ghost knot
+rounded into the class of a domain end is refused too, through the same call.
 
 Oracles: the coordinate converted alone, without the special value; the pseudo-inverse of the
 change of basis, assembled column by column from ``to_open_bspline`` of the periodic basis (no
@@ -106,3 +107,17 @@ def test_a_constant_net_next_to_the_largest_finite_value_converts() -> None:
     top = 2.0**1023
     got = Bspline(space, np.full((space.num_basis[0], 1), top)).to_periodic().control_points
     np.testing.assert_allclose(got, top, rtol=_TIER, atol=0.0)
+
+
+def test_a_ghost_knot_rounded_into_the_start_class_is_refused() -> None:
+    """A float32 ghost knot that rounds to within the tolerance of the domain start raises.
+
+    The breakpoint ``999.99902`` shifted by the period ``1000 - 1.2727379`` lands within the
+    tolerance of the domain start once the period is rounded to float32, so the start's class would
+    hold two knots for a seam multiplicity of one, and no periodic space holds that knot vector.
+    """
+    knots = np.array([1.2727379, 1.2727379, 400.00162, 999.99902, 1000.0, 1000.0], dtype=np.float32)
+    space = BsplineSpace([BsplineSpace1D(knots, 1)])
+    net = np.ones((space.num_basis[0], 1), dtype=np.float32)
+    with pytest.raises(ValueError, match=r"ghost knot .* of the domain start"):
+        Bspline(space, net).to_periodic(continuity=0)
