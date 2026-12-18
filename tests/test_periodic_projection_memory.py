@@ -176,7 +176,7 @@ _TIME_CHILD = textwrap.dedent(
     resource.setrlimit(resource.RLIMIT_AS, (mapped + {budget},) * 2)
     best = {{"small": float("inf"), "large": float("inf")}}
     with pantr.num_threads(1):
-        for _ in range(5):
+        for _ in range({rounds}):
             for name, c in (("small", small), ("large", large)):
                 start = time.perf_counter()
                 c.elevate_degree(2)
@@ -186,20 +186,43 @@ _TIME_CHILD = textwrap.dedent(
 )
 
 
+_TIME_ROUNDS = 9
+"""Rounds of the timing child, the best of which counts: more rounds narrow the spread of the ratio
+on a loaded host, each costing a few tenths of a second."""
+
+_TIME_RATIO_LIMIT = 3.0
+"""The ratio of the two times above which the elevation is taken for superlinear.
+
+A time ``L n + Q n^2`` has the ratio ``2 + 2 q / (1 + q)`` from ``n`` to ``2 n``, ``q = Q n / L``
+the quadratic share at the smaller size: 2 for a linear time, 4 for a quadratic one, and 3 where
+``q = 1``, a quadratic term as large as the linear one at the smaller size, the smallest this test
+catches. The linear ratio measured at the tip of this change, best of ``_TIME_ROUNDS``, sits above 2
+(the larger size outgrows a cache) and below 3 by a margin the spread of repeated runs leaves, on
+the host loaded and with busy loops beside it; a quadratic mutant at ``q`` about 1 measured above
+3. The figures belong to the host they were taken on, so they are not recorded here."""
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="the child caps its memory through /proc and RLIMIT_AS, which only Linux has",
+)
 def test_periodic_elevation_runs_in_linear_time() -> None:
     """Doubling the intervals of a periodic elevation less than triples its time.
 
-    Linear time doubles it and quadratic time quadruples it; three sits between them. The best of
-    five rounds on one thread, the two sizes alternating within each round so that a change of the
-    host's load reaches both, keeps the noise below the gap. The child runs under the memory cap of
-    the larger size, so a dense solve fails its allocation rather than taking the machine.
+    Linear time doubles it and quadratic time quadruples it; ``_TIME_RATIO_LIMIT`` sits between
+    them. The best of ``_TIME_ROUNDS`` rounds on one thread, the two sizes alternating within each
+    round so that a change of the host's load reaches both, keeps the noise below the gap. The child
+    runs under the memory cap of the larger size, so a dense solve fails its allocation rather than
+    taking the machine.
     """
     small, large = 50_000, 100_000
     proc = subprocess.run(
         [
             sys.executable,
             "-c",
-            _TIME_CHILD.format(small=small, large=large, budget=_budget(large, 3, 2)),
+            _TIME_CHILD.format(
+                small=small, large=large, budget=_budget(large, 3, 2), rounds=_TIME_ROUNDS
+            ),
         ],
         env=subprocess_env(),
         capture_output=True,
@@ -210,4 +233,4 @@ def test_periodic_elevation_runs_in_linear_time() -> None:
     detail = f"exit {proc.returncode}; stdout {proc.stdout!r}; stderr tail {proc.stderr[-400:]!r}"
     assert proc.returncode == 0, detail
     t_small, t_large = (float(t) for t in proc.stdout.split())
-    assert t_large < 3.0 * t_small, f"{t_small=:.4f}s {t_large=:.4f}s"
+    assert t_large < _TIME_RATIO_LIMIT * t_small, f"{t_small=:.4f}s {t_large=:.4f}s"
