@@ -1546,20 +1546,21 @@
   its spline unchanged, and converts the clamped form; its seam test now runs on every input. The
   C++ `to_periodic_1d` refuses a clamped vector with more than `degree + 1` copies of an end or with
   a distinct knot within the tolerance of one, as it refuses the same knots in a vector that is not
-  clamped; no space holds either. It also refuses, in a space's words, knots out of order (one such
-  vector was converted to a different spline, others refused for another cause) and an interior
-  knot of more than `degree + 1` copies, which it converted to a knot vector no space holds; and,
-  in words of its own, a ghost knot of the periodic vector within the tolerance of the domain start,
-  which it converted to such a vector too.
+  clamped; no space holds either. It also refuses knots out of order, in a space's words (it
+  converted most of them, some to a different spline and some to a knot vector no space holds), and
+  an interior knot of more than `degree + 1` copies, in a space's words (it was refused with
+  "Singular matrix"); and, in words of its own, a ghost knot of the periodic vector within the
+  tolerance of the domain start or of the domain end, which it converted to a vector no space holds.
 - **`to_periodic` converts a periodic spline at any finite scale where its open form is exact**
-  (found with issue #176). The periodic control points were solved and graded in the units of the input, so control points near
-  the largest double could overflow inside the solve, and the tolerance of ones below about
-  `2^-1034` underflowed to zero, refusing a conversion that was exact. Each coordinate is now
-  solved and graded in units of a power of two near its own largest magnitude. A coordinate of
-  finite control points whose periodic ones do not fit the type raises `ValueError` saying so; it
-  was returned as infinities or NaN, which read as the policy for a non-finite input. An open form
-  computed below the smallest normal number (by `to_open_bspline`, say) carries an absolute
-  rounding that no budget relative to the net covers, and can still be refused.
+  (found with issue #176). The periodic control points were solved and graded in the units of the
+  input, so control points near the largest double could overflow inside the solve, and the
+  tolerance of ones below about `2^-1034` underflowed to zero, refusing a conversion that was exact.
+  Each coordinate is now solved and graded in units of a power of two near its own largest
+  magnitude. A coordinate of finite control points whose periodic ones do not fit the type raises
+  `ValueError` saying so; it was returned as infinities or NaN, which read as the policy for a
+  non-finite input. An open form computed below the smallest normal number (by `to_open_bspline`,
+  say) carries an absolute rounding that no budget relative to the net covers, and can still be
+  refused.
 - **`Bspline.elevate_degree` no longer amplifies rounding** (issue #163). Its kernel, Piegl and
   Tiller's algorithm A5.9, ended with inverse knot insertions whose weights leave [0, 1], and the
   error grew with the degree and with the ratios of neighboring knot spans: a degree-15 curve on
