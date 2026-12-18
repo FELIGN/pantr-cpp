@@ -545,6 +545,39 @@ void check_clamped_ends(std::span<const T> knots, int degree, double tol) {
   }
 }
 
+/// Refuse an interior knot class of more than `degree + 1` knots, as a space refuses it.
+///
+/// Such a class adds a function of no support, whose column of the change of basis is zero, and
+/// the periodic vector would hold it too, which no space does. The classes holding a domain end are
+/// left to `check_clamped_ends` and `to_open_1d`, whose words name the end; outside the domain
+/// fewer than `degree + 1` knots lie. Only a direct call reaches it, since a space refuses the
+/// class.
+///
+/// Args:
+///     knots (std::span<const T>): A sorted knot vector of at least `2 * degree + 2` knots.
+///     degree (int): Degree, `>= 0`.
+///     tol (double): Absolute parametric tolerance for the knot classes.
+///
+/// Raises:
+///     value_error: An interior class holds more than `degree + 1` knots, in the words of
+///         `check_no_class_exceeds_degree_plus_one`.
+template <StorageFloat T>
+void check_interior_classes(std::span<const T> knots, int degree, double tol) {
+  const KnotClassification<T> all = classify_knots<T>(knots, degree, tol);
+  if (all.hi_class <= all.lo_class + 1) {
+    return;
+  }
+  const auto first = static_cast<std::ptrdiff_t>(all.lo_class + 1);
+  const auto last = static_cast<std::ptrdiff_t>(all.hi_class);
+  check_no_class_exceeds_degree_plus_one<T>(
+      KnotClasses<T>{
+          .knots =
+              std::vector<T>(all.classes.knots.begin() + first, all.classes.knots.begin() + last),
+          .multiplicities = std::vector<std::int64_t>(all.classes.multiplicities.begin() + first,
+                                                      all.classes.multiplicities.begin() + last)},
+      degree);
+}
+
 /// The periodic knot vector, ghost knots included, that closes an open knot vector.
 ///
 /// The knots half of `to_periodic_1d`, which needs no control points: the open vector's interior
@@ -653,10 +686,12 @@ template <StorageFloat T>
 ///     refused, its message's figures in `T`'s units then underflowing.
 ///
 /// Raises:
-///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `m_bdy` is outside
-///         `[1, degree]`; the control points do not match the knots; a domain end has more than
-///         `degree + 1` copies, or a distinct knot within `tol` of it (`to_open_1d`,
-///         `detail::check_clamped_ends`); the end values differ by more than the seam budget; a
+///     value_error: `degree < 0`, fewer than `2 * degree + 2` knots, or decreasing (or NaN)
+///         knots, in the words of a space; `m_bdy` is outside `[1, degree]`; the control points
+///         do not match the knots; a domain end has more than `degree + 1` copies, or a distinct
+///         knot within `tol` of it (`to_open_1d`, `detail::check_clamped_ends`); an interior knot
+///         class holds more than `degree + 1` knots (`detail::check_interior_classes`); the end
+///         values differ by more than the seam budget; a
 ///         knot class holding a domain knot is wider than `tol` (a chain, each knot within `tol`
 ///         of the next, which no periodic knot vector holds as one knot without moving a knot by
 ///         more than `tol`); the periodic knot vector holds fewer than `degree + 1` functions, in
@@ -673,8 +708,9 @@ template <StorageFloat T>
 
   // Before anything sized from the degree: with fewer than `2 * degree + 2` knots the domain ends
   // read below are out of order or out of range, and the Oslo matrix shapes derived from them are
-  // those of no space.
-  detail::check_domain_indexable(open_knots.size(), p);
+  // those of no space. Before anything that counts copies: the end checks and the knot classes
+  // read a sorted vector.
+  detail::check_knots_and_degree<T>(open_knots, p);
   check_boundary_multiplicity(m_bdy, p);
   detail::check_net_matches("to_periodic", ctrl.extent(0), open_knots.size(), p);
 
@@ -684,9 +720,12 @@ template <StorageFloat T>
   std::optional<KnotsAndCtrl<T>> clamped_form;
   std::span<const T> knots = open_knots;
   mdview<const T, 2> net = ctrl;
-  if (detail::is_clamped<T>(open_knots, p)) {
+  const bool clamped_input = detail::is_clamped<T>(open_knots, p);
+  if (clamped_input) {
     detail::check_clamped_ends<T>(open_knots, p, tol);
-  } else {
+  }
+  detail::check_interior_classes<T>(open_knots, p, tol);
+  if (!clamped_input) {
     clamped_form.emplace(to_open_1d<T>(open_knots, p, ctrl, false, tol));
     knots = clamped_form->knots;
     net = clamped_form->ctrl.template view<2>();
