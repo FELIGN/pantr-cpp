@@ -1536,6 +1536,16 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`to_periodic` gives the right verdict on a knot vector that is not clamped** (found with issue
+  #176). An open knot vector without `degree + 1` equal knots at an end was converted with the
+  matrix of its clamped form wherever the two held as many functions, and with a second change of
+  basis otherwise: a periodic spline could be refused as not smooth enough at the seam, and a
+  spline that is not periodic could be accepted and converted, without a warning, to a different
+  function. The conversion now clamps the open form first (as `to_open_bspline` does), which leaves
+  its spline unchanged, and converts the clamped form; its seam test now runs on every input. The
+  C++ `to_periodic_1d` refuses a clamped vector with more than `degree + 1` copies of an end or with
+  a distinct knot within the tolerance of one, as it refuses the same knots in a vector that is not
+  clamped; no space holds either.
 - **`Bspline.elevate_degree` no longer amplifies rounding** (issue #163). Its kernel, Piegl and
   Tiller's algorithm A5.9, ended with inverse knot insertions whose weights leave [0, 1], and the
   error grew with the degree and with the ratios of neighboring knot spans: a degree-15 curve on

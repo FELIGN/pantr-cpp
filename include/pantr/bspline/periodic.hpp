@@ -35,6 +35,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -382,7 +383,69 @@ template <StorageFloat T>
   return periodic_knot_allowance<T>(space, ctrl, space.degree());
 }
 
+// Defined in `knot_insertion.hpp`, which includes this header; it is included at the end of this
+// one, so that either order of inclusion declares these before `to_periodic_1d` and defines them
+// before anything instantiates it.
+template <StorageFloat T>
+[[nodiscard]] KnotsAndCtrl<T> to_open_1d(std::span<const T> knots, int degree,
+                                         mdview<const T, 2> ctrl, bool periodic, double tol);
 namespace detail {
+template <StorageFloat T>
+void check_piece_end(std::span<const T> piece, T end, std::string_view what, double value,
+                     double tol);
+}  // namespace detail
+
+namespace detail {
+
+/// Whether a knot vector is clamped: its first and last `degree + 1` knots each equal, bitwise, as
+/// `to_open_1d` counts the copies of a domain end.
+///
+/// Args:
+///     knots (std::span<const T>): A sorted knot vector of at least `2 * degree + 2` knots.
+///     degree (int): Degree, `>= 0`.
+///
+/// Returns:
+///     bool: Whether `knots[0] == knots[degree]` and `knots[size - degree - 1] == knots[size - 1]`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] bool is_clamped(std::span<const T> knots, int degree) {
+  const auto p = static_cast<std::size_t>(degree);
+  return knots.front() == knots[p] && knots[knots.size() - p - 1] == knots.back();
+}
+
+/// Refuse a clamped knot vector whose ends `to_periodic_1d` cannot close: an end with more than
+/// `degree + 1` copies, or a distinct knot within `tol` of an end.
+///
+/// What `to_open_1d` refuses in an open vector that is not clamped, refused alike in one that is,
+/// so that the verdict does not depend on which form the caller passes. Either would take a
+/// function out of the periodic space: the class of an end under `tol` would hold more than
+/// `degree + 1` knots, while the periodic vector repeats the seam at most `degree` times. Only a
+/// direct call reaches either, since a space refuses both (`snap_knots = true` merges the second).
+///
+/// Args:
+///     knots (std::span<const T>): A clamped knot vector (`is_clamped`).
+///     degree (int): Degree, `>= 0`.
+///     tol (double): Absolute parametric tolerance.
+///
+/// Raises:
+///     value_error: An end has more than `degree + 1` copies, or a distinct knot within `tol` of
+///     it.
+template <StorageFloat T>
+void check_clamped_ends(std::span<const T> knots, int degree, double tol) {
+  const auto p = static_cast<std::size_t>(degree);
+  for (const T end : {knots.front(), knots.back()}) {
+    const auto [lo, hi] = std::equal_range(knots.begin(), knots.end(), end);
+    const auto copies = static_cast<std::size_t>(hi - lo);
+    if (copies > p + 1) {
+      throw value_error("to_periodic: the domain end " + py_repr(static_cast<double>(end)) +
+                        " has " + std::to_string(copies) +
+                        " copies, more than degree + 1 = " + std::to_string(p + 1) + ".");
+    }
+    check_piece_end<T>(knots, end, "domain end", static_cast<double>(end), tol);
+  }
+}
 
 /// The `double` row-major rows of the periodic change of basis, one at a time.
 ///
@@ -537,8 +600,9 @@ template <StorageFloat T>
 /// wrapped) basis to the open basis; inverting this map by QR recovers the periodic control points.
 ///
 /// Args:
-///     open_knots (std::span<const T>): Open (clamped) knot vector with multiplicity `degree + 1`
-///         at both boundaries (or a non-clamped one, which skips the seam test).
+///     open_knots (std::span<const T>): Open knot vector. One that is not clamped (without
+///         `degree + 1` equal knots at an end) is clamped first (`to_open_1d`), which leaves its
+///         spline on the domain unchanged; the result is that of the clamped form.
 ///     degree (int): Degree.
 ///     ctrl (mdview<const T, 2>): Control points, extents `(n_open, cols)`.
 ///     m_bdy (long long): Target boundary multiplicity of the periodic knot vector, in
@@ -564,8 +628,10 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `m_bdy` is outside
-///         `[1, degree]`; the control points do not match the knots; the end control points
-///         differ by more than the seam budget (clamped knots); a knot class holding a domain
+///         `[1, degree]`; the control points do not match the knots; a domain end has more than
+///         `degree + 1` copies, or a distinct knot within `tol` of it (`to_open_1d`,
+///         `detail::check_clamped_ends`); the end values differ by more than the seam budget; a
+///         knot class holding a domain
 ///         knot is wider than `tol` (a chain, each knot within `tol` of the next, which no
 ///         periodic knot vector holds as one knot without moving a knot by more than `tol`); the
 ///         factor `R` is singular (`numpy.linalg.LinAlgError` is a `ValueError`); or the residual
@@ -587,29 +653,32 @@ template <StorageFloat T>
   check_boundary_multiplicity(m_bdy, p);
   detail::check_net_matches("to_periodic", ctrl.extent(0), open_knots.size(), p);
 
-  const std::size_t n_open = ctrl.extent(0);
-  const std::size_t cols = ctrl.extent(1);
-  const std::span<const T> ctrl_flat(ctrl.data_handle(), n_open * cols);
-  const auto a = static_cast<double>(open_knots[pu]);
-  const auto b = static_cast<double>(open_knots[open_knots.size() - pu - 1]);
-
-  // Quick C^0 check when the knots are clamped (P_0 = f(a), P_{n-1} = f(b)).
-  int m_left = 0;
-  int m_right = 0;
-  for (std::size_t i = 0; i <= pu; ++i) {
-    if (static_cast<double>(std::abs(static_cast<T>(open_knots[i] - static_cast<T>(a)))) <= tol) {
-      ++m_left;
-    }
-    if (static_cast<double>(std::abs(static_cast<T>(open_knots[open_knots.size() - pu - 1 + i] -
-                                                    static_cast<T>(b)))) <= tol) {
-      ++m_right;
-    }
+  // Clamp first: the matrix below is that of a vector with `degree + 1` equal knots at each end,
+  // and the seam test reads the end values off the end control points. Any other open vector
+  // defines its spline on the domain all the same, and its clamped form is that spline exactly.
+  std::optional<KnotsAndCtrl<T>> clamped_form;
+  std::span<const T> knots = open_knots;
+  mdview<const T, 2> net = ctrl;
+  if (detail::is_clamped<T>(open_knots, p)) {
+    detail::check_clamped_ends<T>(open_knots, p, tol);
+  } else {
+    clamped_form.emplace(to_open_1d<T>(open_knots, p, ctrl, false, tol));
+    knots = clamped_form->knots;
+    net = clamped_form->ctrl.template view<2>();
   }
-  if (m_left == p + 1 && m_right == p + 1) {
+
+  const std::size_t n_open = net.extent(0);
+  const std::size_t cols = net.extent(1);
+  const std::span<const T> ctrl_flat(net.data_handle(), n_open * cols);
+  const auto a = static_cast<double>(knots[pu]);
+  const auto b = static_cast<double>(knots[knots.size() - pu - 1]);
+
+  // The C^0 test: the end control points are the end values, `P_0 = f(a)` and `P_{n-1} = f(b)`.
+  {
     const double c0_tol = seam_deviation_budget<T>(ctrl_flat) + knot_allowance;
     std::vector<T> diff(cols);
     for (std::size_t r = 0; r < cols; ++r) {
-      diff[r] = static_cast<T>(ctrl(0, r) - ctrl(n_open - 1, r));
+      diff[r] = static_cast<T>(net(0, r) - net(n_open - 1, r));
     }
     const double c0_dev = detail::max_abs_propagating<T>(diff);
     if (c0_dev > c0_tol) {
@@ -619,7 +688,7 @@ template <StorageFloat T>
     }
   }
 
-  std::vector<T> t_per = detail::periodic_knots_from_open<T>(open_knots, p, m_bdy, tol);
+  std::vector<T> t_per = detail::periodic_knots_from_open<T>(knots, p, m_bdy, tol);
 
   // The Oslo chain: T_per -> T_inter (clamping knots inserted) -> open knots.
   const auto n_ghost = static_cast<std::size_t>(static_cast<long long>(p) + 1 - m_bdy);
@@ -635,7 +704,7 @@ template <StorageFloat T>
   ColMatrix m_mat =
       ColMatrix::Zero(static_cast<Eigen::Index>(n_open), static_cast<Eigen::Index>(n_per));
   {
-    detail::PeriodicChange<T> change(p, t_per, t_inter, n_ghost, open_knots, n_open, n_per);
+    detail::PeriodicChange<T> change(p, t_per, t_inter, n_ghost, knots, n_open, n_per);
     std::vector<double> row(n_per);
     for (std::size_t r = 0; r < n_open; ++r) {
       std::fill(row.begin(), row.end(), 0.0);
@@ -651,7 +720,7 @@ template <StorageFloat T>
   for (std::size_t r = 0; r < n_open; ++r) {
     for (std::size_t c = 0; c < cols; ++c) {
       c_open(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)) =
-          static_cast<double>(ctrl(r, c));
+          static_cast<double>(net(r, c));
     }
   }
   const Eigen::HouseholderQR<ColMatrix> qr(m_mat);
@@ -768,3 +837,6 @@ template <StorageFloat T>
 }
 
 }  // namespace pantr::bspline
+
+// The definitions of `to_open_1d` and `detail::check_piece_end` (see their declarations above).
+#include "pantr/bspline/knot_insertion.hpp"  // IWYU pragma: keep
