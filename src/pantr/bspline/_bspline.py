@@ -1288,7 +1288,8 @@ class Bspline:
                 within ``tolerance`` of it and inside the domain, which the clamped
                 form would hold beside its clamped end.
             ValueError: If a ghost knot of the periodic knot vector rounds to within
-                ``tolerance`` of the domain start, which no periodic space holds.
+                ``tolerance`` of the domain start or of the domain end, which no
+                periodic space holds.
             ValueError: If a coordinate's periodic control points would exceed
                 the largest finite value of the control points' type.
         """

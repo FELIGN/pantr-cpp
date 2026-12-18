@@ -474,7 +474,9 @@ TEST_CASE("periodic projection: a ghost knot in the class of the domain start is
           sp(knots), 2, mdview<const float, 2>(net.data(), net.size(), 1), 1, 4e-5)),
       "to_periodic: a ghost knot of the periodic knot vector lies within the tolerance 4e-05 of "
       "the domain start 0.1005, whose class then holds 2 knots where the boundary multiplicity is "
-      "1; no periodic space holds that vector.",
+      "1; no periodic space holds that vector. Moving the breakpoint next to the seam farther than "
+      "the tolerance plus the rounding of the period away from it, or using double precision, "
+      "avoids it.",
       pantr::value_error);
 }
 

@@ -639,6 +639,55 @@ template <StorageFloat T>
   return build_periodic_knot_vector<T>(open_knots, degree, interior_bp, interior_mults, m_bdy);
 }
 
+/// Count the knots among the last `degree + 1` of a knot vector within `tol` of the first of them,
+/// `knots[size - degree - 1]`: the copies of the domain end, read as `num_basis` reads those of the
+/// domain start.
+///
+/// Args:
+///     knots (std::span<const T>): A knot vector of at least `degree + 1` knots.
+///     degree (int): Degree, `>= 0`.
+///     tol (double): Absolute parametric tolerance.
+///
+/// Returns:
+///     std::size_t: The count, at least one.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::size_t copies_of_domain_end(std::span<const T> knots, int degree, double tol) {
+  const T end = knots[knots.size() - static_cast<std::size_t>(degree) - 1];
+  std::size_t count = 0;
+  for (std::size_t i = knots.size() - static_cast<std::size_t>(degree) - 1; i < knots.size(); ++i) {
+    if (static_cast<double>(std::abs(static_cast<T>(knots[i] - end))) <= tol) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+/// The words of the refusal of a ghost knot that rounds into the class of a domain end.
+///
+/// Args:
+///     end (std::string_view): Which end, `"start"` or `"end"`.
+///     value (const std::string&): The end's value, as `py_repr_of` spells it.
+///     tol (double): Absolute parametric tolerance.
+///     copies (long long): The knots the end's class holds.
+///     m_bdy (long long): The boundary multiplicity it should hold.
+///
+/// Returns:
+///     std::string: The message, with the remedy.
+[[nodiscard]] inline std::string ghost_in_end_class_message(std::string_view end,
+                                                            const std::string& value, double tol,
+                                                            long long copies, long long m_bdy) {
+  return "to_periodic: a ghost knot of the periodic knot vector lies within the tolerance " +
+         py_repr(tol) + " of the domain " + std::string(end) + " " + value +
+         ", whose class then holds " + std::to_string(copies) +
+         " knots where the boundary multiplicity is " + std::to_string(m_bdy) +
+         "; no periodic space holds that vector. Moving the breakpoint next to the seam farther "
+         "than the tolerance plus the rounding of the period away from it, or using double "
+         "precision, avoids it.";
+}
+
 }  // namespace detail
 
 /// Convert an open (clamped) 1D B-spline to periodic form.
@@ -698,9 +747,10 @@ template <StorageFloat T>
 ///         than `tol` (a chain, each knot within `tol` of the next, which no periodic knot vector
 ///         holds as one knot without moving a knot by more than `tol`); the periodic knot vector
 ///         holds fewer than `degree + 1` functions, in the words of the space that would refuse it;
-///         a ghost knot lies within `tol` of the domain start, which no periodic space holds; a
-///         coordinate of finite open control points has periodic ones beyond the largest finite
-///         value of `T`; or the residual exceeds the closure budget, in main's words.
+///         a ghost knot lies within `tol` of the domain start or of the domain end, which no
+///         periodic space holds; a coordinate of finite open control points has periodic ones
+///         beyond the largest finite value of `T`; or the residual exceeds the closure budget, in
+///         main's words.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> to_periodic_1d(std::span<const T> open_knots, int degree,
                                              mdview<const T, 2> ctrl, long long m_bdy, double tol,
@@ -787,18 +837,20 @@ template <StorageFloat T>
   // The block is cut by `g = degree + 1 - m_bdy` ghost knots at each end (`periodic_rows` takes
   // `g` as the functions past `n_per`), while `n_per` counts the copies of the domain start under
   // `tol`. A ghost knot rounded into that class (the period `b - a` rounds) makes them disagree,
-  // and the vector then defines no periodic space.
+  // and the vector then defines no periodic space; so does one rounded into the class of the domain
+  // end, which must hold `m_bdy` knots as the start's does.
   const auto ghosts = static_cast<std::ptrdiff_t>(static_cast<long long>(p) + 1 - m_bdy);
   const std::size_t n_full = t_per.size() - pu - 1;
   if (n_full != n_per + static_cast<std::size_t>(ghosts)) {
+    throw value_error(detail::ghost_in_end_class_message(
+        "start", py_repr_of<T>(knots[pu]), tol,
+        static_cast<long long>(p) + 1 - static_cast<long long>(n_full - n_per), m_bdy));
+  }
+  const std::size_t end_copies = detail::copies_of_domain_end<T>(t_per, p, tol);
+  if (end_copies != static_cast<std::size_t>(m_bdy)) {
     throw value_error(
-        "to_periodic: a ghost knot of the periodic knot vector lies within the "
-        "tolerance " +
-        py_repr(tol) + " of the domain start " + py_repr_of<T>(knots[pu]) +
-        ", whose class then holds " +
-        std::to_string(static_cast<long long>(p) + 1 - static_cast<long long>(n_full - n_per)) +
-        " knots where the boundary multiplicity is " + std::to_string(m_bdy) +
-        "; no periodic space holds that vector.");
+        detail::ghost_in_end_class_message("end", py_repr_of<T>(knots[knots.size() - pu - 1]), tol,
+                                           static_cast<long long>(end_copies), m_bdy));
   }
 
   // The clamped form of the periodic vector: the knots of the open one, each class of them under
