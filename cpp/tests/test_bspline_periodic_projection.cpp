@@ -29,6 +29,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -413,6 +414,47 @@ TEST_CASE("periodic projection: an end the conversion cannot close is refused, c
   // The control: the same vectors without the extra knot convert.
   CHECK_NOTHROW(static_cast<void>(convert(with({0, 0, 0, 0}, {1, 1, 1, 1}))));
   CHECK_NOTHROW(static_cast<void>(convert(with({-1, 0, 0, 0}, {1, 1, 1, 1}))));
+}
+
+TEST_CASE("periodic projection: knots a space refuses are refused, in its words") {
+  // Only a direct call passes either. Knots out of order: every test of the ends and every class
+  // reads a sorted vector. An interior knot of more than `degree + 1` copies, equal or within
+  // `tol` of each other: a function of no support, whose column of the change of basis is zero;
+  // a periodic knot vector holding it defines no space. Clamped or not, the knot is named. A
+  // constant net, so that nothing else refuses.
+  const double tol = 1e-9;
+  const auto convert = [&](const std::vector<double>& knots, long long m_bdy) {
+    const std::vector<double> net(knots.size() - 4, 1.0);
+    return bs::to_periodic_1d<double>(
+        sp(knots), 3, mdview<const double, 2>(net.data(), net.size(), 1), m_bdy, tol);
+  };
+  const std::vector<std::vector<double>> unsorted{{0, 0, 0, 0, 0.75, 0.25, 0.5, 1, 1, 1, 1},
+                                                  {0, 0, 0, 0, 0.6, 0.5, 0.4, 1, 1, 1, 1},
+                                                  {0, 0, 0, 0, 0.5, 0, 0.75, 1, 1, 1, 1},
+                                                  {-0.2, 0, 0, 0, 0.75, 0.25, 0.5, 1, 1, 1, 1.2}};
+  for (std::size_t i = 0; i < unsorted.size(); ++i) {
+    CAPTURE(i);
+    CHECK_THROWS_WITH_AS(static_cast<void>(convert(unsorted[i], 1)), "knots must be non-decreasing",
+                         pantr::value_error);
+  }
+  const std::string repeated =
+      "the knot 0.4 repeats 5 times at degree 3: a knot may repeat at most degree + 1 = 4 times.";
+  for (const double last : {0.4, 0.4 + 1e-12}) {
+    for (const auto& [lo, hi] : std::vector<std::pair<double, double>>{{0, 1}, {-0.1, 1.1}}) {
+      for (long long m_bdy = 1; m_bdy <= 3; ++m_bdy) {
+        CAPTURE(last);
+        CAPTURE(lo);
+        CAPTURE(m_bdy);
+        const std::vector<double> knots{lo,  0,    0,   0, 0.2, 0.4, 0.4, 0.4,
+                                        0.4, last, 0.7, 1, 1,   1,   hi};
+        CHECK_THROWS_WITH_AS(static_cast<void>(convert(knots, m_bdy)), repeated.c_str(),
+                             pantr::value_error);
+      }
+    }
+  }
+  // The control: four copies, `degree + 1`, convert.
+  CHECK_NOTHROW(
+      static_cast<void>(convert({0, 0, 0, 0, 0.2, 0.4, 0.4, 0.4, 0.4, 0.7, 1, 1, 1, 1}, 1)));
 }
 
 TEST_CASE("periodic projection: the residual of periodic data is within the tier at every degree") {
