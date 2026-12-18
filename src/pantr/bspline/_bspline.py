@@ -1283,6 +1283,10 @@ class Bspline:
                 holds in its domain a run of knots each within the tolerance of the
                 next but not of each other, which no periodic knot vector holds as
                 one knot.
+            ValueError: If a converted direction's space was built with
+                ``snap_knots=False`` and holds a knot distinct from a domain end,
+                within ``tolerance`` of it and inside the domain, which the clamped
+                form would hold beside its clamped end.
             ValueError: If a coordinate's periodic control points would exceed
                 the largest finite value of the control points' type.
         """

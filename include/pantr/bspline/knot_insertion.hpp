@@ -223,6 +223,10 @@ template <StorageFloat T>
 ///
 /// Raises:
 ///     value_error: A knot of `piece` other than `end` is within `tol` of it.
+///
+/// Note:
+///     Declared again in `periodic.hpp`, which this header includes and which uses it before this
+///     definition: a change to this signature is made there too, or the two declare two overloads.
 template <StorageFloat T>
 void check_piece_end(std::span<const T> piece, T end, std::string_view what, double value,
                      double tol) {
@@ -425,6 +429,10 @@ template <StorageFloat T>
 ///         knot vector already has multiplicity `degree + 1` at both ends and is not periodic; a
 ///         domain end has more than `degree + 1` copies; or a knot distinct from a domain end
 ///         (the seam, for a periodic direction) is within `tol` of it inside the domain.
+///
+/// Note:
+///     Declared again in `periodic.hpp`, which this header includes and which uses it before this
+///     definition: a change to this signature is made there too, or the two declare two overloads.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> to_open_1d(std::span<const T> knots, int degree,
                                          mdview<const T, 2> ctrl, bool periodic, double tol) {

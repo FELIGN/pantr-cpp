@@ -360,11 +360,13 @@ template <StorageFloat T>
 /// ||m_j||_2 <= sum_ij M_ij = 2 g`, and the residual is at most `gamma~_{2 g^2} (4 g + 2 sqrt(2
 /// g))` times that larger magnitude, `|y_j|` being `|x_j|` to first order. With `c` left open, this
 /// does not show that the conservative tier's 4096 epsilons cover it: that is observed, not proved,
-/// up to the largest admitted degree (the test of the residual against the number of control
-/// points). Nor does it cover the rounding the open control points carry before the solve: from the
-/// clamping of a vector that is not clamped, from an elevation or an insertion chain, or from the
-/// rational derivative's quotient rule, whose rounding follows the products `A' w` and `A w'` and
-/// not their difference, so the derivative of a curve far from the origin can be refused.
+/// up to degree 61, the largest degree elevation admits (`elevation_max_degree`), by the test of
+/// the residual against the number of control points; above it, where a direct call can take any
+/// degree, it is not observed. Nor does it cover the rounding the open control points carry before
+/// the solve: from the clamping of a vector that is not clamped, from an elevation or an insertion
+/// chain, or from the rational derivative's quotient rule, whose rounding follows the products `A'
+/// w` and `A w'` and not their difference, so the derivative of a curve far from the origin can be
+/// refused.
 ///
 /// Both budgets read `eps` from the control points' own storage type (the expression they replace
 /// read it from `double` unconditionally, which for a `float` spline demanded of the data a
@@ -680,8 +682,8 @@ template <StorageFloat T>
 ///     control points is NaN throughout; the other coordinates are not affected, but neither
 ///     admissibility test refuses any of them then. Each coordinate is solved and compared in units
 ///     of a power of two near its own largest magnitude, against budgets from the magnitude of the
-///     whole net (as before), so the solve and its tests do not overflow
-///     or underflow at any scale where the periodic points are finite in `T`. An open form computed
+///     whole net, so the solve and its tests do not overflow or underflow at any scale where the
+///     periodic points are finite in `T`. An open form computed
 ///     below the smallest normal number carries an absolute rounding there, relative to it much
 ///     more than the budget, which covers none of the rounding the open form brings: it can be
 ///     refused, its message's figures in `T`'s units then underflowing.

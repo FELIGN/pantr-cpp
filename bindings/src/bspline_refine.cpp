@@ -157,7 +157,8 @@ double to_periodic_ops(const bspline::Bspline<T>& b,
     if (c < 0 || c > p - 1) {
       return ops;  // refused once its direction is reached, after the earlier conversions
     }
-    // At least 1: a converted direction keeps at least `degree + 2` functions.
+    // At least 1, so that a short direction still counts one row: `shape - 2 degree` is not
+    // positive below `2 degree + 1` functions.
     const double k =
         (std::max)(static_cast<double>(static_cast<long long>(b.shape()[d]) - 2 * p), 1.0);
     const double rest = values / static_cast<double>(b.shape()[d]);

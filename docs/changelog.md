@@ -1546,14 +1546,19 @@
   its spline unchanged, and converts the clamped form; its seam test now runs on every input. The
   C++ `to_periodic_1d` refuses a clamped vector with more than `degree + 1` copies of an end or with
   a distinct knot within the tolerance of one, as it refuses the same knots in a vector that is not
-  clamped; no space holds either.
-- **`to_periodic` converts a periodic spline at any finite scale** (found with issue #176). The
+  clamped; no space holds either. It also refuses, in a space's words, knots out of order and an
+  interior knot of more than `degree + 1` copies, and a ghost knot of the periodic vector within
+  the tolerance of the domain start: it converted each to a knot vector no space holds.
+- **`to_periodic` converts a periodic spline at any finite scale where its open form is exact**
+  (found with issue #176). The
   periodic control points were solved and graded in the units of the input, so control points near
   the largest double could overflow inside the solve, and the tolerance of ones below about
   `2^-1034` underflowed to zero, refusing a conversion that was exact. Each coordinate is now
   solved and graded in units of a power of two near its own largest magnitude. A coordinate of
   finite control points whose periodic ones do not fit the type raises `ValueError` saying so; it
-  was returned as infinities or NaN, which read as the policy for a non-finite input.
+  was returned as infinities or NaN, which read as the policy for a non-finite input. An open form
+  computed below the smallest normal number (by `to_open_bspline`, say) carries an absolute
+  rounding that no budget relative to the net covers, and can still be refused.
 - **`Bspline.elevate_degree` no longer amplifies rounding** (issue #163). Its kernel, Piegl and
   Tiller's algorithm A5.9, ended with inverse knot insertions whose weights leave [0, 1], and the
   error grew with the degree and with the ratios of neighboring knot spans: a degree-15 curve on
@@ -1589,10 +1594,14 @@
   and quadratic in memory. Its matrix is the identity but for one block of `2 g` rows and `g`
   columns, `g` at most the degree, whatever the number of control points: the rows of the identity
   are now copied and the block alone is factored, by the same Householder QR. The results agree
-  with the previous ones to rounding (a small multiple of the conditioning of the block). The
-  messages and the tolerances are unchanged, so on a clamped knot vector what is refused is too,
-  but for a residual within rounding of its tolerance (for one that is not, see the entry on
-  `to_periodic` under Fixed).
+  with the previous ones to rounding. The tolerances are unchanged, so on a clamped knot vector of
+  control points of normal magnitude what was refused still is, but for a residual within rounding
+  of its tolerance; nets near the largest double or below the smallest normal one now convert (see
+  the entry on scale under Fixed). The refusals of a clamped vector with more than `degree + 1`
+  copies of an end, of a periodic vector of fewer than `degree + 1` functions and of periodic
+  control points past the largest finite value are new; a knot within the tolerance of a domain
+  end, held only by a space built with `snap_knots=False`, is refused in new words, those of
+  `to_open_bspline` (for a vector that is not clamped, see the entry on `to_periodic` under Fixed).
 - **`BsplineSpace1D.insert_knots` and `subdivide` keep a periodic space periodic** (issue #159).
   They returned a non-periodic space over the merged knots, with more basis functions (11 in place
   of 9 for one knot inserted into a periodic space of degree 2 with 8), and a knot inserted near
