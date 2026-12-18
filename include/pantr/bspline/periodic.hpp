@@ -307,7 +307,8 @@ struct CoordinateUnits {
 template <StorageFloat T>
 [[nodiscard]] CoordinateUnits coordinate_units(mdview<const T, 2> net) {
   const std::size_t cols = net.extent(1);
-  CoordinateUnits out{std::vector<double>(cols, 0.0), std::vector<bool>(cols, true)};
+  CoordinateUnits out{.unit = std::vector<double>(cols, 0.0),
+                      .finite = std::vector<bool>(cols, true)};
   for (std::size_t i = 0; i < net.extent(0); ++i) {
     for (std::size_t j = 0; j < cols; ++j) {
       const double v = std::abs(static_cast<double>(net(i, j)));

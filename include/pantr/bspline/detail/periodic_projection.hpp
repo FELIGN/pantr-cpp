@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace pantr::bspline::detail {
@@ -78,24 +79,28 @@ template <StorageFloat T>
   const std::size_t n_full = t_per.size() - width;
   const OsloRows<T> oslo = oslo_rows<T>(degree, t_per, clamped);
 
-  PeriodicRows out;
-  out.n_per = n_per;
-  out.ghosts = n_full - n_per;
-  out.start.reserve(n_full + 1);
-  out.start.push_back(0);
+  std::vector<std::size_t> start;
+  std::vector<std::size_t> cols;
+  std::vector<double> values;
+  start.reserve(n_full + 1);
+  start.push_back(0);
   for (std::size_t r = 0; r < n_full; ++r) {
     const T* alpha = oslo.alphas.data() + r * width;
     const std::int64_t base = oslo.first_col[r];
     for (std::size_t l = 0; l < width; ++l) {
       const std::int64_t col = base + static_cast<std::int64_t>(l);
       if (0 <= col && col < static_cast<std::int64_t>(n_full) && alpha[l] != static_cast<T>(0)) {
-        out.cols.push_back(static_cast<std::size_t>(col) % n_per);
-        out.values.push_back(static_cast<double>(alpha[l]));
+        cols.push_back(static_cast<std::size_t>(col) % n_per);
+        values.push_back(static_cast<double>(alpha[l]));
       }
     }
-    out.start.push_back(out.cols.size());
+    start.push_back(cols.size());
   }
-  return out;
+  return PeriodicRows{.start = std::move(start),
+                      .cols = std::move(cols),
+                      .values = std::move(values),
+                      .n_per = n_per,
+                      .ghosts = n_full - n_per};
 }
 
 /// Solve `M x = b` in the least-squares sense, `M` held by its nonzeros.
