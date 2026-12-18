@@ -1396,10 +1396,6 @@ def _periodic_knots(degree: int, interior: list[float]) -> npt.NDArray[np.float6
     return np.concatenate([left, breaks, right])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#189: the conversion groups the open knots at the operands' larger tolerance",
-)
 class TestMultiDirectionBoundaryGrouping:
     """A product of several directions converts each to its boundary form like one direction.
 

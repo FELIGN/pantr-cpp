@@ -26,38 +26,37 @@
 /// system by a dense product of two Oslo matrices, cubic in the direction's number of
 /// coefficients. A periodic direction solves it by a banded QR, which costs `O(m n)` to scan the
 /// dense `m` by `n` system and `O(m (r + k) (r + k + c))` to rotate it, for degree `r`, `k`
-/// wrapped columns and `c` right-hand sides; the system has full column rank, except where the
-/// multi-direction grouping below merges two open knot classes (see `convert_product_boundary`).
-/// A product of degree 0 with a function of empty support is rank-deficient, and non-finite
-/// control points give the QR no answer either; both are solved by a dense SVD, cubic in the
-/// system's size. An unclamped direction keeps the QR only where a rank certificate holds, which
-/// it stops doing from moderate degree on, and solves the rest by that dense SVD.
+/// wrapped columns and `c` right-hand sides; the system has full column rank (see
+/// `convert_product_boundary`). A product of degree 0 with a function of empty support is
+/// rank-deficient, and non-finite control points give the QR no answer either; both are solved by a
+/// dense SVD, cubic in the system's size. An unclamped direction keeps the QR only where a rank
+/// certificate holds, which it stops doing from moderate degree on, and solves the rest by that
+/// dense SVD.
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
 /// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`;
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the system has
 /// certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by that QR
-/// where the rank is known). The one-direction and the multi-direction paths of that
-/// implementation differ in one tolerance, the one at which the open product's knots are grouped
-/// before a boundary conversion (`convert_product_boundary`); both are kept, and the
-/// multi-direction one, the operands' larger tolerance, can merge two classes of the open product's
-/// knots, which the conversion then does not reproduce exactly. Seven departures from
-/// it: each direction groups its knots at its own tolerance (that implementation used the largest
-/// of any direction), a control point of the Bézier form no element writes is zero (it was left as
-/// `numpy.empty` left it), each element reads an operand from past the copies of its start class
-/// beyond `degree + 1` (see `Breakpoints::first_live`; it read from the front), only the
-/// directions whose minimal knots differ from their Bézier knots are projected (see
-/// `multiply_open_nonrational`), each operand's multiplicity at a merged breakpoint is that
-/// of the knot the merge paired into it (see `merge_breakpoints`), the least-squares fit of a
-/// boundary conversion ignores the open functions of empty support (see
-/// `convert_product_boundary`; it fitted their rows too), and the projection onto the minimal
-/// knots and the periodic conversion keep every singular value of their systems, which have full
-/// column rank in exact arithmetic but for a degree-0 conversion with a function of empty
-/// support and a merged multi-direction class (see `multiply_open_nonrational` and
-/// `convert_product_boundary`; `numpy.linalg.lstsq` dropped those below `max(m, n) eps` times the
-/// largest, a high-degree regime only, where its coefficients were the closer to the exact
-/// product's and the spline's values match to rounding in both).
+/// where the rank is known). Eight departures from it: each direction groups its knots at its own
+/// tolerance (that implementation used the largest of any direction), a boundary conversion groups
+/// the open product's knots at the open space's own tolerance in a product of several directions
+/// as in one (see `convert_product_boundary`; that implementation used the operands' larger
+/// tolerance there, which can merge two classes of the open product's knots, so the converted
+/// spline was not the product or its space refused the merged knot), a control point of the Bézier
+/// form no element writes is zero (it was left as `numpy.empty` left it), each element reads an
+/// operand from past the copies of its start class beyond `degree + 1` (see
+/// `Breakpoints::first_live`; it read from the front), only the directions whose minimal knots
+/// differ from their Bézier knots are projected (see `multiply_open_nonrational`), each operand's
+/// multiplicity at a merged breakpoint is that of the knot the merge paired into it (see
+/// `merge_breakpoints`), the least-squares fit of a boundary conversion ignores the open functions
+/// of empty support (see `convert_product_boundary`; it fitted their rows too), and the projection
+/// onto the minimal knots and the periodic conversion keep every singular value of their systems,
+/// which have full column rank in exact arithmetic but for a degree-0 conversion with a function of
+/// empty support (see `multiply_open_nonrational` and `convert_product_boundary`;
+/// `numpy.linalg.lstsq` dropped those below `max(m, n) eps` times the largest, a high-degree regime
+/// only, where its coefficients were the closer to the exact product's and the spline's values
+/// match to rounding in both).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -476,9 +475,6 @@ template <StorageFloat T>
 ///     target (ProductBoundary): `periodic` or `nonopen`.
 ///     f (const BsplineSpace1D<T>&): The first operand's original space in the direction.
 ///     g (const BsplineSpace1D<T>&): The second operand's original space.
-///     one_direction (bool): Whether the product has one parametric direction. The Python's
-///         one-direction path grouped the open product knots at the product space's own tolerance,
-///         its multi-direction path at the operands' larger tolerance rounded to `T`.
 ///
 /// Returns:
 ///     std::pair<BsplineSpace1D<T>, NdArray<T>>: The converted space and flattened points.
@@ -488,7 +484,7 @@ template <StorageFloat T>
 template <StorageFloat T>
 [[nodiscard]] std::pair<BsplineSpace1D<T>, NdArray<T>> convert_product_boundary(
     const BsplineSpace1D<T>& open_space, mdview<const T, 2> flat, ProductBoundary target,
-    const BsplineSpace1D<T>& f, const BsplineSpace1D<T>& g, bool one_direction) {
+    const BsplineSpace1D<T>& f, const BsplineSpace1D<T>& g) {
   using Mat = linalg::RowMatrix<T>;
   const std::int64_t p = f.degree();
   const std::int64_t q = g.degree();
@@ -501,8 +497,10 @@ template <StorageFloat T>
           ? periodic_product_seam<T>(f, g)
           : (std::min)((std::max)(mf_l + q, mg_l + p), (std::max)(mf_r + q, mg_r + p));
   const auto tol_typed = static_cast<double>(static_cast<T>(tol));
-  const double class_tol = one_direction ? open_space.tolerance() : tol_typed;
-  auto [ghost, chain] = ghost_to_open<T>(open_space.knots(), r, m_bdy, class_tol);
+  // The open knots are grouped at the open space's own tolerance, in a product of any number of
+  // directions: a larger one, such as the operands', can merge two of its classes, and the ghost
+  // knot vector would then lack a breakpoint of the product.
+  auto [ghost, chain] = ghost_to_open<T>(open_space.knots(), r, m_bdy, open_space.tolerance());
   // An open function of empty support (knots `i` and `i + r + 1` coincide) does not enter the
   // spline, so its coefficient must not constrain the fit. Only a product of degree 0 has one: a
   // space of positive degree refuses a knot class of more than `r + 1` copies. The Oslo matrix
@@ -526,9 +524,9 @@ template <StorageFloat T>
   // The periodic solve below runs the banded QR without a rank certificate, which would decline
   // the system once its conditioning grows with the degree, for a dense SVD cubic in its size. The
   // system has full column rank in exact arithmetic (argued, not proved formally), but for the
-  // zero columns of degree 0 above, wherever each class `interior_classes` formed at `class_tol`
-  // is one stored value of `open_knots`: always on the one-direction path, where `class_tol` is
-  // the open space's own tolerance. Then the ghost interior knots are the open ones, so column `i`
+  // zero columns of degree 0 above, since each class `interior_classes` forms at the open space's
+  // own tolerance is one stored value of `open_knots`. So the ghost interior knots are the open
+  // ones, and column `i`
   // of `chain` holds the coefficients, in the open B-splines, of ghost B-spline `i` restricted to
   // `[a, b] = [ghost[r], ghost[N]]` for `N` ghost B-splines, knot insertion being exact (the
   // cited text proves the knot-insertion relation for regular knot vectors and leaves this case
@@ -539,11 +537,7 @@ template <StorageFloat T>
   // 6 May 2026): a combination whose open coefficients all vanish is zero there, hence has zero
   // coefficients, and `chain` is injective. The periodic wrap sends periodic coefficient `c` to
   // every ghost coefficient `i` with `i % n_per = c`, among them `i = c`, so it is injective, and
-  // so is `chain` times it. On the multi-direction path `class_tol` is the operands' larger
-  // tolerance, and two open classes closer than it merge: past `r + 1` copies a column is zero,
-  // the QR gives no answer and the dense solve serves the system before the converted space
-  // refuses its knots; at or below, `chain` is no insertion matrix and the converted spline is
-  // not the product, by either solve. As rounded to `T`, the matrix can come within rounding of
+  // so is `chain` times it. As rounded to `T`, the matrix can come within rounding of
   // rank-deficient at high degree: the coefficients are then not the exact ones, but the residual
   // stays at rounding, as at the projection in `multiply_open_nonrational`.
   if (target == ProductBoundary::periodic) {
@@ -988,7 +982,7 @@ template <StorageFloat T>
       h_open, [&](std::size_t d) { return target[d] != ProductBoundary::open; },
       [&](std::size_t d, const BsplineSpace1D<T>& space,
           mdview<const T, 2> flat) -> std::pair<BsplineSpace1D<T>, NdArray<T>> {
-        return detail::convert_product_boundary<T>(space, flat, target[d], sf[d], sg[d], one);
+        return detail::convert_product_boundary<T>(space, flat, target[d], sf[d], sg[d]);
       });
 }
 
