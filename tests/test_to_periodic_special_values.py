@@ -46,7 +46,9 @@ def _open_space() -> BsplineSpace:
     return BsplineSpace([BsplineSpace1D(_graded_knots(_DEGREE, 2 * _DEGREE + 1), _DEGREE)])
 
 
-def test_a_non_finite_point_makes_its_coordinate_nan() -> None:
+@pytest.mark.parametrize("bad", [0, 1], ids=["first-coordinate", "second-coordinate"])
+@pytest.mark.parametrize("special", [np.nan, np.inf, -np.inf], ids=["nan", "inf", "-inf"])
+def test_a_non_finite_point_makes_its_coordinate_nan(special: float, bad: int) -> None:
     """A NaN or an infinity anywhere in one coordinate makes it NaN; the other converts as alone."""
     open_space = _open_space()
     n_open = open_space.num_basis[0]
@@ -55,14 +57,12 @@ def test_a_non_finite_point_makes_its_coordinate_nan() -> None:
     rng = np.random.default_rng(3)
     net = Bspline(periodic, rng.random((n_per, 2))).to_open_bspline().control_points
     clean = Bspline(open_space, net).to_periodic().control_points
-    for special in (np.nan, np.inf, -np.inf):
-        for bad in (0, 1):
-            broken = net.copy()
-            broken[4, bad] = special
-            got = Bspline(open_space, broken).to_periodic().control_points
-            assert np.isnan(got[:, bad]).all()
-            other = 1 - bad
-            np.testing.assert_allclose(got[:, other], clean[:, other], rtol=0.0, atol=_TIER)
+    broken = net.copy()
+    broken[4, bad] = special
+    got = Bspline(open_space, broken).to_periodic().control_points
+    assert np.isnan(got[:, bad]).all()
+    other = 1 - bad
+    np.testing.assert_allclose(got[:, other], clean[:, other], rtol=0.0, atol=_TIER)
 
 
 def test_a_periodic_point_past_the_largest_finite_value_is_refused() -> None:
