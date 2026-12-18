@@ -597,27 +597,19 @@ TEST_CASE_TEMPLATE("to_periodic: the round trip of a periodic spline returns its
   }
 }
 
-TEST_CASE_TEMPLATE("to_periodic: ghost knots outside a clamped domain take the second Oslo step", T,
-                   double, float) {
+TEST_CASE_TEMPLATE("to_periodic: ghost knots outside a clamped domain are clamped away", T, double,
+                   float) {
   // The input is a B-spline whose knot vector is the clamped one of a periodic spline with `p`
   // extra knots outside the domain on each side: boundary multiplicity `p + 1`, but not open
-  // (`knots[0] != knots[p]`). It has more knots than the periodic vector the conversion builds, so
-  // the change of basis is the product of two Oslo steps (the trimmed intermediate to the input
-  // knots) and not one. The existing round trips pass through `to_open_bspline` and so never
-  // reach it.
+  // (`knots[0] != knots[p]`). The conversion clamps its input to the domain first, so the `p`
+  // basis functions at each end that lie wholly outside the domain drop out and their
+  // coefficients are never read. The existing round trips pass through `to_open_bspline` and so
+  // never reach an input of this shape.
   //
-  // Oracle, independent of both steps, for everything the domain sees. The function on the domain
-  // is that of the clamped spline `O` (control points `P`), and the stored control points of the
-  // periodic spline it came from are the expected result. The coefficients of the `p` basis
-  // functions at each end that are wholly outside the domain do not change that function, but the
-  // conversion fits all of them, so the input must give them the values it expects. At the right
-  // end that is the blossom of the last polynomial piece continued past the domain at the
-  // function's `p` inner knots: for `p = 1` it is `P_n`; for `p = 2` the two are `P_n` and
-  // `f[b, h] = P_n + (h - b)(P_{n-1} - P_n) / (t_n - b)`, `h` the ghost knot nearest the domain
-  // and `t_n` the last knot before `b` (the blossom is affine in each argument and
-  // `f[t_n, b] = P_{n-1}`). At the left end it is zero, not the continuation: the conversion
-  // treats those functions as absent, as the pure-Python implementation it replaces did (a
-  // continuation there is refused with a closure residual, on both).
+  // Oracle, independent of the conversion. The function on the domain is that of the clamped
+  // spline `O`, and the stored control points of the periodic spline it came from are the
+  // expected result. Metamorphic part: the ghost coefficients are arbitrary values unrelated to
+  // the curve, so a conversion that read them would return something else.
   struct Layout {
     int degree;
     int continuity;
@@ -638,13 +630,11 @@ TEST_CASE_TEMPLATE("to_periodic: ghost knots outside a clamped domain take the s
     const std::vector<T> ok(os.knots().begin(), os.knots().end());
     const std::vector<double> clamped_pts(open.control_points().begin(),
                                           open.control_points().end());
-    const std::size_t n_open = clamped_pts.size();
     const auto up = static_cast<std::size_t>(p);
 
     // The input: p ghost knots on each side, spaced as the first and last spans.
     const double a = static_cast<double>(ok[up]);
     const double b = static_cast<double>(ok[ok.size() - up - 1]);
-    const double tn = static_cast<double>(ok[ok.size() - up - 2]);
     std::vector<T> v;
     for (std::size_t j = 0; j < up; ++j) {
       v.push_back(static_cast<T>(a - 0.25 * static_cast<double>(up - j)));
@@ -653,13 +643,14 @@ TEST_CASE_TEMPLATE("to_periodic: ghost knots outside a clamped domain take the s
     for (std::size_t j = 0; j < up; ++j) {
       v.push_back(static_cast<T>(b + 0.25 * static_cast<double>(j + 1)));
     }
-    std::vector<double> u_pts(up, 0.0);
+    // Ghost coefficients: arbitrary, far from the curve's values (at most 1 in magnitude).
+    std::vector<double> u_pts;
+    for (std::size_t j = 0; j < up; ++j) {
+      u_pts.push_back(3.0 + static_cast<double>(j));
+    }
     u_pts.insert(u_pts.end(), clamped_pts.begin(), clamped_pts.end());
-    u_pts.push_back(clamped_pts[n_open - 1]);
-    if (p == 2) {
-      const double h = b + 0.25;
-      u_pts.push_back(clamped_pts[n_open - 1] +
-                      (h - b) * (clamped_pts[n_open - 2] - clamped_pts[n_open - 1]) / (tn - b));
+    for (std::size_t j = 0; j < up; ++j) {
+      u_pts.push_back(-5.0 - static_cast<double>(j));
     }
     REQUIRE(u_pts.size() == v.size() - up - 1);
     const std::vector<T> u_cast = cast_all<T>(u_pts);
@@ -668,8 +659,6 @@ TEST_CASE_TEMPLATE("to_periodic: ghost knots outside a clamped domain take the s
     const bs::KnotsAndCtrl<T> per =
         bs::to_periodic_1d<T>(sp(v), p, mdview<const T, 2>(u_cast.data(), u_cast.size(), 1),
                               p - lay.continuity, knot_tol);
-    // The second step ran: the periodic vector the conversion builds is not the input's size.
-    CHECK(per.knots.size() != v.size());
     REQUIRE(per.ctrl.shape()[0] == n_stored);
 
     // The stored control points come back, within the conservative tier the closure budget uses
