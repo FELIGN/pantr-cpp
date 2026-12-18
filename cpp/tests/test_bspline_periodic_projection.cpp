@@ -478,6 +478,20 @@ TEST_CASE("periodic projection: a ghost knot in the class of the domain start is
       "the tolerance plus the rounding of the period away from it, or using double precision, "
       "avoids it.",
       pantr::value_error);
+  // Two ghost knots (degree 2, `g = 2`): the breakpoint one ulp below `b`, repeated, shifts to two
+  // ghost knots under `tol` from `a`, and the class holds three knots for a multiplicity of one.
+  const std::vector<float> twice{a, a, a, 500.0F, std::nextafter(b, 0.0F), std::nextafter(b, 0.0F),
+                                 b, b, b};
+  const std::vector<float> net_twice(twice.size() - 3, 1.0F);
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::to_periodic_1d<float>(
+          sp(twice), 2, mdview<const float, 2>(net_twice.data(), net_twice.size(), 1), 1, 4e-5)),
+      "to_periodic: a ghost knot of the periodic knot vector lies within the tolerance 4e-05 of "
+      "the domain start 0.1005, whose class then holds 3 knots where the boundary multiplicity is "
+      "1; no periodic space holds that vector. Moving the breakpoint next to the seam farther than "
+      "the tolerance plus the rounding of the period away from it, or using double precision, "
+      "avoids it.",
+      pantr::value_error);
 }
 
 TEST_CASE("periodic projection: a ghost knot in the class of the domain end is refused") {
