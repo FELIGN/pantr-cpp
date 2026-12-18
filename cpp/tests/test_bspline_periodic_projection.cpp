@@ -411,6 +411,13 @@ TEST_CASE("periodic projection: an end the conversion cannot close is refused, c
   CHECK_THROWS_WITH_AS(static_cast<void>(convert(with({0, 0, 0, 0}, {1, 1, 1, 1, 1}))),
                        "to_periodic: the domain end 1.0 has 5 copies, more than degree + 1 = 4.",
                        pantr::value_error);
+  // On a vector that is not clamped the end class keeps the words of `to_open_1d`, which clamps it.
+  CHECK_THROWS_WITH_AS(static_cast<void>(convert({-1, 0, 0, 0, 0, 0, 0.25, 0.5, 0.75, 1, 1, 1, 1})),
+                       "to_open: the domain end 0.0 has 5 copies, more than degree + 1 = 4.",
+                       pantr::value_error);
+  CHECK_THROWS_WITH_AS(static_cast<void>(convert({0, 0, 0, 0, 0.25, 0.5, 0.75, 1, 1, 1, 1, 1, 2})),
+                       "to_open: the domain end 1.0 has 5 copies, more than degree + 1 = 4.",
+                       pantr::value_error);
   // The control: the same vectors without the extra knot convert.
   CHECK_NOTHROW(static_cast<void>(convert(with({0, 0, 0, 0}, {1, 1, 1, 1}))));
   CHECK_NOTHROW(static_cast<void>(convert(with({-1, 0, 0, 0}, {1, 1, 1, 1}))));
