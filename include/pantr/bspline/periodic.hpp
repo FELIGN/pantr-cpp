@@ -2,16 +2,17 @@
 /// @brief Conversion of an open (or non-periodic) B-spline to periodic form: an exact change of
 /// basis, solved by a QR factorization.
 ///
-/// The Oslo matrix maps the periodic (ghost-extended, wrapped) basis to the open one; the periodic
-/// control points are the least-squares solution of `M x = c_open`, `M = oslo W`, with `W` the
-/// wrapping matrix, `W[i, i mod n_per] = 1`. The factorization is Householder QR in `double`
-/// (`Eigen::HouseholderQR`) followed by a triangular solve, whatever the storage type, and the
-/// result is cast back. A residual check refuses an input that is not periodic to the requested
-/// regularity.
+/// The open form is clamped first. The Oslo matrix maps the periodic (ghost-extended, wrapped)
+/// basis to the clamped one; the periodic control points are the least-squares solution of
+/// `M x = c_open`, `M = oslo W`, with `W` the wrapping matrix, `W[i, i mod n_per] = 1`. `M` is the
+/// identity but for one dense block of `2 g` rows and `g <= degree` columns
+/// (`detail/periodic_projection.hpp`): the rows of the identity are copied, and the block is
+/// solved by a Householder QR in `double`, whatever the storage type, and the result is cast back.
+/// A residual check refuses an input that is not periodic to the requested regularity.
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"
-#include "pantr/bspline/detail/oslo.hpp"
+#include "pantr/bspline/detail/periodic_projection.hpp"
 #include "pantr/bspline/detail/refine_common.hpp"
 #include "pantr/bspline/knots.hpp"
 #include "pantr/bspline/space.hpp"
@@ -23,9 +24,6 @@
 #include "pantr/core/ndarray.hpp"
 #include "pantr/core/scalar.hpp"
 #include "pantr/tolerance.hpp"
-
-#include <Eigen/Core>
-#include <Eigen/QR>
 
 #include <algorithm>
 #include <cmath>
@@ -253,14 +251,33 @@ template <StorageFloat T>
 /// when the caller supplies one.
 ///
 /// **Why both vectors.** The graded quantity is the residual of a least-squares solve,
-/// `max|M x - b|`, and Householder QR is backward stable with a constant polynomial in the shape
-/// and free of `cond(M)`: the bound is `c(m, n) eps ||M|| ||x||`. Here `M = oslo W` is entrywise
-/// non-negative with unit row sums, so `||M||_inf` is exactly 1 and drops out, but the bound is
-/// against `x`, the periodic control points, not against `b`. Normalising by `b` alone would
-/// re-import the conditioning through `||x|| / ||b||`. Taking the larger of the two removes
-/// conditioning from the argument instead of budgeting for it. The conservative tier's 4096
-/// epsilons then cover the shape constant and the Oslo chain's own accumulation, the rational
-/// derivative's chain included.
+/// `max|M x - b|`. The computed `x` is the exact least-squares solution for a matrix and a
+/// right-hand side whose columns are off by at most `gamma` times their own 2-norms, `gamma =
+/// gamma~_{m n}` for a Householder QR of `m` rows and `n` columns and its triangular solve (Higham,
+/// Accuracy and Stability of Numerical Algorithms, 2nd ed., Theorem 20.3; `gamma~_k = c k u / (1 -
+/// c k u)`, `c` a small integer constant the theorem leaves open). Where `b = M y` for some
+/// periodic `y`, that solution fits the perturbed problem no worse than `y` does, so
+///
+///     ||M x - b||_2 <= gamma (sum_j ||m_j||_2 (|x_j| + |y_j|) + 2 ||b||_2),
+///
+/// `m_j` the columns of `M`: free of `cond(M)`, which enters only through the distance of `x` to
+/// `y`, small beside `|x|` while `cond(M) gamma` is small beside 1. But the bound is against the
+/// periodic control points, not against `b` alone. Normalising by `b` alone would re-import the
+/// conditioning through `||x|| / ||b||`. Taking the larger of the two removes conditioning from the
+/// argument instead of budgeting for it.
+///
+/// **The shape constant.** `M` is the identity but for a dense block of `2 g` rows and `g <=
+/// degree` columns (`detail/periodic_projection.hpp`), and the solve copies the rows of the
+/// identity: the bound holds for the block by itself, with `m = 2 g` and `n = g` above, whatever
+/// the number of control points. The block is entrywise non-negative with unit row sums, so `sum_j
+/// ||m_j||_2 <= sum_ij M_ij = 2 g`, and the residual is at most `gamma~_{2 g^2} (4 g + 2 sqrt(2
+/// g))` times that larger magnitude, `|y_j|` being `|x_j|` to first order. With `c` left open, this
+/// does not show that the conservative tier's 4096 epsilons cover it: that is observed, not proved,
+/// up to the largest admitted degree (the test of the residual against the number of control
+/// points). Nor does it cover the rounding the open control points carry before the solve: from the
+/// clamping of a vector that is not clamped, from an elevation or an insertion chain, or from the
+/// rational derivative's quotient rule, whose rounding follows the products `A' w` and `A w'` and
+/// not their difference, so the derivative of a curve far from the origin can be refused.
 ///
 /// Both budgets read `eps` from the control points' own storage type (the expression they replace
 /// read it from `double` unconditionally, which for a `float` spline demanded of the data a
@@ -447,92 +464,6 @@ void check_clamped_ends(std::span<const T> knots, int degree, double tol) {
   }
 }
 
-/// The `double` row-major rows of the periodic change of basis, one at a time.
-///
-/// Row `r` of `M = oslo W` is the sum of the columns of `oslo` that wrap onto the same periodic
-/// function. `oslo` is the Oslo matrix from the ghost-extended periodic knot vector to the open
-/// one, trimmed of the ghost region (one factor, or the product of two when the open knot vector
-/// is not the trimmed intermediate one); its rows are banded, so a row is formed from the bands,
-/// in the storage type as the dense product was, and folded in `double`.
-template <StorageFloat T>
-class PeriodicChange {
- public:
-  PeriodicChange(int degree, std::span<const T> t_per, std::span<const T> t_inter,
-                 std::size_t n_ghost, std::span<const T> open_knots, std::size_t n_open,
-                 std::size_t n_per)
-      : width_(static_cast<std::size_t>(degree) + 1),
-        n_ghost_(n_ghost),
-        n_open_(n_open),
-        n_per_(n_per),
-        n_full_(t_per.size() - static_cast<std::size_t>(degree) - 1),
-        rows1_(oslo_rows<T>(degree, t_per, t_inter)),
-        row_(n_full_, static_cast<T>(0)) {
-    // Step 3: the trimmed intermediate has as many control points as the open form unless the
-    // open knot vector is not the trimmed one; then a second Oslo step maps one to the other.
-    two_step_ = (n_full_ != n_open_);
-    if (two_step_) {
-      rows2_.emplace(
-          oslo_rows<T>(degree, t_inter.subspan(n_ghost, t_inter.size() - 2 * n_ghost), open_knots));
-    }
-  }
-
-  /// Add row `r` of `M` into `dst[0 .. n_per)` (which the caller has zeroed).
-  void add_row(std::size_t r, double* dst) {
-    std::size_t lo = n_full_;
-    std::size_t hi = 0;
-    const auto touch = [&](std::size_t col) {
-      lo = (std::min)(lo, col);
-      hi = (std::max)(hi, col + 1);
-    };
-    if (!two_step_) {
-      accumulate_row1(n_ghost_ + r, static_cast<T>(1), touch);
-    } else {
-      const T* alpha2 = rows2_->alphas.data() + r * width_;
-      const std::int64_t base2 = rows2_->first_col[r];
-      for (std::size_t l = 0; l < width_; ++l) {
-        const std::int64_t c2 = base2 + static_cast<std::int64_t>(l);
-        if (0 <= c2 && c2 < static_cast<std::int64_t>(n_full_)) {
-          accumulate_row1(n_ghost_ + static_cast<std::size_t>(c2), alpha2[l], touch);
-        }
-      }
-    }
-    // Fold in double, columns ascending: the sum `oslo @ W` forms.
-    for (std::size_t col = lo; col < hi; ++col) {
-      dst[col % n_per_] += static_cast<double>(row_[col]);
-      row_[col] = static_cast<T>(0);
-    }
-  }
-
- private:
-  template <class Touch>
-  void accumulate_row1(std::size_t t, T weight, Touch& touch) {
-    const T* alpha1 = rows1_.alphas.data() + t * width_;
-    const std::int64_t base1 = rows1_.first_col[t];
-    for (std::size_t l = 0; l < width_; ++l) {
-      const std::int64_t col = base1 + static_cast<std::int64_t>(l);
-      if (0 <= col && col < static_cast<std::int64_t>(n_full_)) {
-        const auto cu = static_cast<std::size_t>(col);
-        if (two_step_) {
-          row_[cu] += weight * alpha1[l];
-        } else {
-          row_[cu] = alpha1[l];
-        }
-        touch(cu);
-      }
-    }
-  }
-
-  std::size_t width_;
-  std::size_t n_ghost_;
-  std::size_t n_open_;
-  std::size_t n_per_;
-  std::size_t n_full_;
-  OsloRows<T> rows1_;
-  std::optional<OsloRows<T>> rows2_;
-  std::vector<T> row_;
-  bool two_step_ = false;
-};
-
 /// The periodic knot vector, ghost knots included, that closes an open knot vector.
 ///
 /// The knots half of `to_periodic_1d`, which needs no control points: the open vector's interior
@@ -598,6 +529,12 @@ template <StorageFloat T>
 /// Performs an exact change of basis from the open representation to a periodic one with boundary
 /// multiplicity `m_bdy`. The Oslo matrix defines the linear map from the periodic (ghost-extended,
 /// wrapped) basis to the open basis; inverting this map by QR recovers the periodic control points.
+/// For `n` control points of `cols` coordinates it takes `O(n degree (degree + cols))` operations
+/// and `O(n (degree + cols))` memory, counted from the loops: the Oslo rows `O(n degree^2)` and
+/// `O(n degree)` memory; the copy, the residual and the result `O(n cols)` each, a row of the
+/// identity holding one nonzero; the block's QR and its solve `O(degree^3 + degree^2 cols)`; and
+/// the clamping of a vector that is not clamped, a banded knot insertion of at most `2 degree`
+/// knots, `O(n degree (degree + cols))`.
 ///
 /// Args:
 ///     open_knots (std::span<const T>): Open knot vector. One that is not clamped (without
@@ -624,31 +561,31 @@ template <StorageFloat T>
 ///
 /// Returns:
 ///     KnotsAndCtrl<T>: The periodic knot vector (ghost knots included) and the periodic control
-///     points, extents `(n_per, cols)`.
+///     points, extents `(n_per, cols)`. A coordinate with a NaN or an infinity among its open
+///     control points is NaN throughout; the other coordinates are not affected, but neither
+///     admissibility test refuses any of them then.
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `m_bdy` is outside
 ///         `[1, degree]`; the control points do not match the knots; a domain end has more than
 ///         `degree + 1` copies, or a distinct knot within `tol` of it (`to_open_1d`,
 ///         `detail::check_clamped_ends`); the end values differ by more than the seam budget; a
-///         knot class holding a domain
-///         knot is wider than `tol` (a chain, each knot within `tol` of the next, which no
-///         periodic knot vector holds as one knot without moving a knot by more than `tol`); the
-///         factor `R` is singular (`numpy.linalg.LinAlgError` is a `ValueError`); or the residual
-///         exceeds the closure budget, in main's words.
+///         knot class holding a domain knot is wider than `tol` (a chain, each knot within `tol`
+///         of the next, which no periodic knot vector holds as one knot without moving a knot by
+///         more than `tol`); the periodic knot vector holds fewer than `degree + 1` functions, in
+///         the words of the space that would refuse it; or the residual exceeds the closure budget,
+///         in main's words.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> to_periodic_1d(std::span<const T> open_knots, int degree,
                                              mdview<const T, 2> ctrl, long long m_bdy, double tol,
                                              std::optional<double> tol_deviation = std::nullopt,
                                              double knot_allowance = 0.0) {
-  using ColMatrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic>;
   const int p = degree;
   const auto pu = static_cast<std::size_t>(p);
 
   // Before anything sized from the degree: with fewer than `2 * degree + 2` knots the domain ends
   // read below are out of order or out of range, and the Oslo matrix shapes derived from them are
-  // those of no space (an Eigen assertion in a debug build, a `std::length_error` in a release
-  // one).
+  // those of no space.
   detail::check_domain_indexable(open_knots.size(), p);
   check_boundary_multiplicity(m_bdy, p);
   detail::check_net_matches("to_periodic", ctrl.extent(0), open_knots.size(), p);
@@ -689,70 +626,46 @@ template <StorageFloat T>
   }
 
   std::vector<T> t_per = detail::periodic_knots_from_open<T>(knots, p, m_bdy, tol);
+  // A periodic vector of fewer than `degree + 1` functions is out of order or too short
+  // (`build_periodic_knot_vector`), and its block would overlap the identity below. Refused as
+  // the space built from the result refuses it, in its words.
+  detail::check_knots_and_degree<T>(t_per, p);
+  const long long n_per_count = num_basis<T>(t_per, p, true, tol);
+  if (n_per_count < static_cast<long long>(p) + 1) {
+    throw value_error("Not enough knots for the specified degree");
+  }
+  const auto n_per = static_cast<std::size_t>(n_per_count);
 
-  // The Oslo chain: T_per -> T_inter (clamping knots inserted) -> open knots.
-  const auto n_ghost = static_cast<std::size_t>(static_cast<long long>(p) + 1 - m_bdy);
-  std::vector<T> t_inter(t_per);
-  t_inter.insert(t_inter.end(), n_ghost, static_cast<T>(a));
-  t_inter.insert(t_inter.end(), n_ghost, static_cast<T>(b));
-  std::sort(t_inter.begin(), t_inter.end());
+  // The clamped form of the periodic vector: the knots of the open one, each class of them under
+  // `tol` taken at its first knot, as the periodic vector takes it.
+  const auto ghosts = static_cast<std::ptrdiff_t>(static_cast<long long>(p) + 1 - m_bdy);
+  std::vector<T> clamped(t_per);
+  std::fill_n(clamped.begin(), ghosts, static_cast<T>(a));
+  std::fill_n(clamped.end() - ghosts, ghosts, static_cast<T>(b));
 
-  const long long n_per_signed = num_basis<T>(t_per, p, true, tol);
-  const auto n_per = static_cast<std::size_t>(n_per_signed);
+  // M C_per = C_open, the identity but for a block of `2 g` rows, solved by a dense QR of the
+  // block.
+  const detail::PeriodicRows m = detail::periodic_rows<T>(p, t_per, clamped, n_per);
+  std::vector<double> per_flat = detail::periodic_solve<T>(m, net);
 
-  // M = oslo W, in double, row by row.
-  ColMatrix m_mat =
-      ColMatrix::Zero(static_cast<Eigen::Index>(n_open), static_cast<Eigen::Index>(n_per));
-  {
-    detail::PeriodicChange<T> change(p, t_per, t_inter, n_ghost, knots, n_open, n_per);
-    std::vector<double> row(n_per);
-    for (std::size_t r = 0; r < n_open; ++r) {
-      std::fill(row.begin(), row.end(), 0.0);
-      change.add_row(r, row.data());
-      for (std::size_t c = 0; c < n_per; ++c) {
-        m_mat(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)) = row[c];
-      }
+  const std::vector<double> residuals = detail::periodic_residual<T>(m, per_flat, net);
+  // A NaN or an infinity leaves its coordinate without a solution, and the check below cannot
+  // refuse it, its budget being NaN or infinite. The solve spreads it over part of the coordinate
+  // only, so the whole of it is set to NaN.
+  std::vector<bool> solved(cols, true);
+  for (std::size_t i = 0; i < residuals.size(); ++i) {
+    if (!std::isfinite(residuals[i])) {
+      solved[i % cols] = false;
     }
   }
-
-  // Exact solve by QR: M C_per = C_open.
-  ColMatrix c_open(static_cast<Eigen::Index>(n_open), static_cast<Eigen::Index>(cols));
-  for (std::size_t r = 0; r < n_open; ++r) {
-    for (std::size_t c = 0; c < cols; ++c) {
-      c_open(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)) =
-          static_cast<double>(net(r, c));
+  for (std::size_t i = 0; i < per_flat.size(); ++i) {
+    if (!solved[i % cols]) {
+      per_flat[i] = std::numeric_limits<double>::quiet_NaN();
     }
   }
-  const Eigen::HouseholderQR<ColMatrix> qr(m_mat);
-  const auto np = static_cast<Eigen::Index>(n_per);
-  const ColMatrix qt_c = qr.householderQ().transpose() * c_open;
-  const auto r_factor = qr.matrixQR().topLeftCorner(np, np).template triangularView<Eigen::Upper>();
-  for (Eigen::Index i = 0; i < np; ++i) {
-    if (qr.matrixQR()(i, i) == 0.0) {
-      throw value_error("Singular matrix");
-    }
-  }
-  const ColMatrix ctrl_per = r_factor.solve(qt_c.topRows(np));
 
   // Residual check.
-  const ColMatrix residual_mat = m_mat * ctrl_per - c_open;
-  double residual = 0.0;
-  for (Eigen::Index j = 0; j < residual_mat.cols() && !std::isnan(residual); ++j) {
-    for (Eigen::Index i = 0; i < residual_mat.rows(); ++i) {
-      const double v = std::abs(residual_mat(i, j));
-      if (std::isnan(v)) {
-        residual = v;
-        break;
-      }
-      residual = (std::max)(residual, v);
-    }
-  }
-  std::vector<double> per_flat(n_per * cols);
-  for (std::size_t i = 0; i < n_per; ++i) {
-    for (std::size_t j = 0; j < cols; ++j) {
-      per_flat[i * cols + j] = ctrl_per(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
-    }
-  }
+  const double residual = detail::max_abs_propagating<double>(residuals);
   const double residual_tol =
       closure_deviation_budget<T>(ctrl_flat, per_flat, tol_deviation) + knot_allowance;
   if (residual > residual_tol) {

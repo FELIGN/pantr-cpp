@@ -1,0 +1,485 @@
+// The least-squares problem of the conversion to periodic form (`to_periodic_1d`): the structure of
+// its matrix, the identity but for one block, and its solution by a dense QR of that block.
+//
+// Oracles: a dense Householder QR (Eigen's) of the whole matrix assembled from the dense Oslo
+// matrix and the wrapping, the solver of the conversion before the block was split off; and the
+// periodic control points a problem was built from, through `to_open_1d`, which no least-squares
+// solver takes part in.
+// Tolerances are derived where they are used.
+#include <doctest/doctest.h>
+
+#include "bspline_test_support.hpp"
+
+#include <pantr/bspline/knot_insertion.hpp>
+#include <pantr/bspline/periodic.hpp>
+#include <pantr/bspline/space_1d.hpp>
+#include <pantr/core/errors.hpp>
+#include <pantr/core/ndarray.hpp>
+#include <pantr/tolerance.hpp>
+
+#include <Eigen/Core>
+#include <Eigen/QR>
+#include <Eigen/SVD>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <optional>
+#include <random>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace bs = pantr::bspline;
+using bspline_test::sp;
+using bspline_test::values;
+using Eigen::Index;
+using Eigen::MatrixXd;
+using pantr::mdview;
+
+namespace {
+
+constexpr double kEps = std::numeric_limits<double>::epsilon();
+
+/// The knot vectors of one conversion, as `to_periodic_1d` derives them from the open one.
+template <class T>
+struct Problem {
+  std::vector<T> open;
+  std::vector<T> periodic;
+  std::vector<T> inter;
+  int degree = 0;
+  long long m_bdy = 0;
+  double tol = 0.0;
+  std::size_t ghosts = 0;
+  std::size_t n_open = 0;
+  std::size_t n_per = 0;
+
+  /// The intermediate vector without its ghost knots: the clamped form of the periodic one.
+  [[nodiscard]] std::span<const T> trimmed() const {
+    return sp(inter).subspan(ghosts, inter.size() - 2 * ghosts);
+  }
+
+  [[nodiscard]] bs::detail::PeriodicRows rows() const {
+    return bs::detail::periodic_rows<T>(degree, sp(periodic), trimmed(), n_per);
+  }
+};
+
+template <class T>
+Problem<T> problem(const std::vector<double>& open_knots, int degree, long long m_bdy, double tol) {
+  Problem<T> s;
+  s.open = bspline_test::cast_all<T>(open_knots);
+  s.degree = degree;
+  s.m_bdy = m_bdy;
+  s.tol = tol;
+  const auto width = static_cast<std::size_t>(degree) + 1;
+  s.periodic = bs::detail::periodic_knots_from_open<T>(sp(s.open), degree, m_bdy, tol);
+  s.ghosts = width - static_cast<std::size_t>(m_bdy);
+  s.inter = s.periodic;
+  s.inter.insert(s.inter.end(), s.ghosts, s.open[width - 1]);
+  s.inter.insert(s.inter.end(), s.ghosts, s.open[s.open.size() - width]);
+  std::sort(s.inter.begin(), s.inter.end());
+  s.n_open = s.open.size() - width;
+  s.n_per = static_cast<std::size_t>(bs::num_basis<T>(sp(s.periodic), degree, true, tol));
+  return s;
+}
+
+/// `M = oslo W` from the dense Oslo matrix of the periodic vector into the one with the ends
+/// inserted, its rows of the clamped functions, and the wrapping applied as a sum of columns.
+template <class T>
+MatrixXd dense_matrix(const Problem<T>& s) {
+  using RowMatrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  const auto dense = [&](std::span<const T> from, std::span<const T> to) {
+    const pantr::NdArray<T> a = bs::detail::oslo_matrix_dense<T>(s.degree, from, to);
+    return RowMatrix(Eigen::Map<const RowMatrix>(a.data(), static_cast<Index>(a.shape()[0]),
+                                                 static_cast<Index>(a.shape()[1])));
+  };
+  const RowMatrix full = dense(sp(s.periodic), sp(s.inter));
+  const RowMatrix oslo = full.middleRows(static_cast<Index>(s.ghosts), full.cols());
+  MatrixXd m = MatrixXd::Zero(oslo.rows(), static_cast<Index>(s.n_per));
+  for (Index c = 0; c < oslo.cols(); ++c) {
+    m.col(c % m.cols()) += oslo.col(c).template cast<double>();
+  }
+  return m;
+}
+
+MatrixXd scatter(const bs::detail::PeriodicRows& m) {
+  MatrixXd out = MatrixXd::Zero(static_cast<Index>(m.rows()), static_cast<Index>(m.n_per));
+  for (std::size_t r = 0; r < m.rows(); ++r) {
+    for (std::size_t e = m.start[r]; e < m.start[r + 1]; ++e) {
+      out(static_cast<Index>(r), static_cast<Index>(m.cols[e])) += m.values[e];
+    }
+  }
+  return out;
+}
+
+/// A graded clamped knot vector on [0, 1]: `count` interior breakpoints at `(i / (count + 1))^1.5`,
+/// every third one of multiplicity `min(2, degree)`. The breakpoints are not dyadic, so the Oslo
+/// recurrence rounds.
+std::vector<double> graded(int degree, int count) {
+  std::vector<bspline_test::KnotRun> runs;
+  for (int i = 1; i <= count; ++i) {
+    const double x = static_cast<double>(i) / static_cast<double>(count + 1);
+    runs.push_back({x * std::sqrt(x), i % 3 == 0 ? (std::min)(2, degree) : 1});
+  }
+  return bspline_test::clamped_runs(degree, runs);
+}
+
+/// A clamped knot vector on [0, 1] of `count` interior breakpoints drawn uniformly from `seed`,
+/// each of a multiplicity drawn from `[1, degree]`.
+std::vector<double> random_knots(int degree, int count, unsigned seed) {
+  std::mt19937 gen(seed);
+  std::uniform_real_distribution<double> where(0.0, 1.0);
+  std::uniform_int_distribution<int> mult(1, degree);
+  std::vector<double> at(static_cast<std::size_t>(count));
+  for (double& x : at) {
+    x = where(gen);
+  }
+  std::sort(at.begin(), at.end());
+  std::vector<bspline_test::KnotRun> runs;
+  for (const double x : at) {
+    runs.push_back({x, mult(gen)});
+  }
+  return bspline_test::clamped_runs(degree, runs);
+}
+
+/// Compare `to_periodic_1d` with the dense Householder solution of the same least-squares problem,
+/// for right-hand sides far from the periodic subspace, whose residual is of the order of `b`.
+///
+/// Tolerance: both are the exact solutions of problems whose data are off, in the 2-norm and
+/// relative to `||M||_2` and `||b||_2`, by at most `e = sqrt(n) gamma`, `gamma` about `(m n + n)
+/// eps` for a Householder QR of `m` rows and `n` columns and its triangular solve (Higham, Accuracy
+/// and Stability of Numerical Algorithms, 2nd ed., Theorems 19.4 and 20.3; they hold up to a small
+/// constant the theorem leaves open, taken as 1, a heuristic): the whole matrix for the oracle, the
+/// `2 g` by `g` block for the conversion, whose other rows are copied exactly. Wedin's theorem
+/// (20.1 there) bounds each
+/// solution's distance from the exact one by `kappa e (2 + (kappa + 1) rho) ||x||_2`, over
+/// `1 - kappa e`, which the factor 2 covers while `kappa e <= 1/2`. Storing the result in `T`
+/// rounds each entry once more.
+template <class T>
+void check_against_dense(const Problem<T>& s, unsigned seed) {
+  CAPTURE(s.degree);
+  CAPTURE(s.m_bdy);
+  CAPTURE(s.n_open);
+  const std::size_t cols = 2;
+  std::vector<T> b = bspline_test::cast_all<T>(values(s.n_open * cols, seed));
+  // The seam test is not under test: close the ends.
+  std::copy(b.begin(), b.begin() + static_cast<std::ptrdiff_t>(cols),
+            b.end() - static_cast<std::ptrdiff_t>(cols));
+  const mdview<const T, 2> net(b.data(), s.n_open, cols);
+  const bs::KnotsAndCtrl<T> got = bs::to_periodic_1d<T>(sp(s.open), s.degree, net, s.m_bdy, s.tol,
+                                                        std::numeric_limits<double>::infinity());
+  REQUIRE(got.knots == s.periodic);
+  REQUIRE(got.ctrl.shape()[0] == s.n_per);
+
+  const MatrixXd m = dense_matrix(s);
+  const Eigen::HouseholderQR<MatrixXd> qr(m);
+  const Eigen::JacobiSVD<MatrixXd> svd(m);
+  const double s_max = svd.singularValues()(0);
+  const double kappa = s_max / svd.singularValues()(m.cols() - 1);
+  const auto md = static_cast<double>(m.rows());
+  const auto nd = static_cast<double>(m.cols());
+  const double eps_t = static_cast<double>(std::numeric_limits<T>::epsilon());
+  const auto gd = static_cast<double>(s.ghosts);
+  const double e_block = std::sqrt(gd) * (2.0 * gd * gd + gd) * kEps;
+  const double e_dense = std::sqrt(nd) * (md * nd + nd) * kEps;
+  REQUIRE(kappa * (std::max)(e_block, e_dense) <= 0.5);
+  for (std::size_t j = 0; j < cols; ++j) {
+    Eigen::VectorXd rhs(m.rows());
+    for (std::size_t r = 0; r < s.n_open; ++r) {
+      rhs(static_cast<Index>(r)) = static_cast<double>(net(r, j));
+    }
+    const Eigen::VectorXd want = qr.solve(rhs);
+    const double norm = want.norm();
+    const double rho = (rhs - m * want).norm() / (s_max * norm);
+    const double bound =
+        2.0 * kappa * (e_block + e_dense) * (2.0 + (kappa + 1.0) * rho) * norm + eps_t * norm;
+    double off = 0.0;
+    for (std::size_t i = 0; i < s.n_per; ++i) {
+      off = std::hypot(
+          off, static_cast<double>(got.ctrl.data()[i * cols + j]) - want(static_cast<Index>(i)));
+    }
+    CHECK(off <= bound);
+    // The bound says something: it holds at least one digit of the solution (a heuristic bar).
+    CHECK(bound <= 0.1 * norm);
+  }
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE(
+    "periodic projection: the matrix of a clamped vector is diagonal but for a block", T, double,
+    float) {
+  // Derived in `detail/periodic_projection.hpp`. The zeros and ones are exact by construction (a
+  // difference of equal knots, a quotient of equal differences), so bit equality is the bar for
+  // them. Graded knots, and random ones (seeds 1 to 4) of every multiplicity up to the degree.
+  for (int p = 1; p <= 10; ++p) {
+    for (long long m_bdy = 1; m_bdy <= p; ++m_bdy) {
+      for (unsigned seed = 0; seed <= 4; ++seed) {
+        CAPTURE(p);
+        CAPTURE(m_bdy);
+        CAPTURE(seed);
+        const std::vector<double> knots =
+            seed == 0 ? graded(p, 2 * p + 1)
+                      : random_knots(p, p + 2 + static_cast<int>(seed), seed);
+        const Problem<T> s = problem<T>(knots, p, m_bdy, 1e-9);
+        const bs::detail::PeriodicRows rows = s.rows();
+        const MatrixXd m = scatter(rows);
+        const auto g = static_cast<Index>(s.ghosts);
+        REQUIRE(m.rows() == m.cols() + g);
+        CHECK((m.array() == dense_matrix(s).array()).all());
+        const Index rest = m.cols() - g;
+        CHECK(m.block(g, g, rest, rest) == MatrixXd::Identity(rest, rest));
+        CHECK(m.block(g, 0, rest, g).isZero(0.0));
+        CHECK(m.topRightCorner(g, rest).isZero(0.0));
+        CHECK(m.bottomRightCorner(g, rest).isZero(0.0));
+        // Non-negative entries, so relative errors do not cancel or grow: each level of the
+        // recurrence rounds an entry five times (two differences, a quotient, a product, a sum),
+        // and summing the row here `p` times more, `6 p` roundings of `eps / 2` each; the one more
+        // covers their products.
+        CHECK(m.minCoeff() >= 0.0);
+        const double eps_t = static_cast<double>(std::numeric_limits<T>::epsilon());
+        CHECK((m.rowwise().sum().array() - 1.0).abs().maxCoeff() <= 3.0 * (p + 1) * eps_t);
+      }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("periodic projection: the least-squares solution is the dense QR's", T, double,
+                   float) {
+  for (int p = 1; p <= 6; ++p) {
+    for (long long m_bdy = 1; m_bdy <= p; ++m_bdy) {
+      for (const int count : {p, 2 * p + 5}) {
+        check_against_dense(problem<T>(graded(p, count), p, m_bdy, 1e-6),
+                            static_cast<unsigned>(100 * p + count));
+      }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("periodic projection: the knots of an elevated spline", T, double, float) {
+  // An elevation by `t` gives each breakpoint, the seam included, multiplicity `t + 1`.
+  for (const auto& [p, mult] : std::vector<std::pair<int, int>>{{3, 2}, {5, 3}, {3, 3}, {4, 4}}) {
+    std::vector<bspline_test::KnotRun> runs;
+    for (int i = 1; i <= 8; ++i) {
+      runs.push_back({static_cast<double>(i) / 9.0, mult});
+    }
+    const Problem<T> s = problem<T>(bspline_test::clamped_runs(p, runs), p, mult, 1e-6);
+    check_against_dense(s, static_cast<unsigned>(10 * p + mult));
+  }
+}
+
+TEST_CASE_TEMPLATE("periodic projection: the periodic points an open form came from are recovered",
+                   T, double, float) {
+  // Tolerance: `x - y = M^+ ((M x - b) - (M y - b))`, for `x` the result and `y` the points the
+  // open form was computed from. The first residual is within the closure budget, or the call
+  // would have refused; the second is the rounding of `to_open_1d`, which that budget covers too.
+  // Both are zero but for the `2 g` rows of the block, hence the 2-norm. The result in `T` is
+  // rounded once more.
+  for (int p = 1; p <= 8; ++p) {
+    for (long long m_bdy = 1; m_bdy <= p; ++m_bdy) {
+      CAPTURE(p);
+      CAPTURE(m_bdy);
+      const Problem<T> s = problem<T>(graded(p, 2 * p + 1), p, m_bdy, 1e-6);
+      const std::vector<T> y = bspline_test::cast_all<T>(values(s.n_per, 7));
+      const bs::KnotsAndCtrl<T> open = bs::to_open_1d<T>(
+          sp(s.periodic), p, mdview<const T, 2>(y.data(), s.n_per, 1), true, s.tol);
+      REQUIRE(open.knots == s.open);
+      const bs::BsplineSpace1D<T> space(sp(s.periodic), p, true);
+      const bs::KnotsAndCtrl<T> back =
+          bs::to_periodic_1d<T>(sp(open.knots), p, open.ctrl.template view<2>(), m_bdy, s.tol,
+                                std::nullopt, bs::periodic_knot_allowance<T>(space, sp(y)));
+      const Eigen::JacobiSVD<MatrixXd> svd(dense_matrix(s));
+      const double budget = static_cast<double>(pantr::tolerance::get_conservative<T>()) +
+                            bs::periodic_knot_allowance<T>(space, sp(y));
+      const double bound = 2.0 * std::sqrt(2.0 * static_cast<double>(s.ghosts)) * budget /
+                               svd.singularValues().minCoeff() +
+                           static_cast<double>(std::numeric_limits<T>::epsilon());
+      CHECK(bspline_test::max_difference<T>(back.ctrl.flat(), sp(y)) <= bound);
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("periodic projection: a non-finite control point makes its coordinate NaN", T,
+                   double, float) {
+  // The policy of the dense solver: the whole coordinate, wherever the point lies, and no other.
+  for (const double special :
+       {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity()}) {
+    for (const auto& [p, m_bdy] :
+         std::vector<std::pair<int, long long>>{{1, 1}, {3, 1}, {3, 3}, {6, 2}}) {
+      CAPTURE(p);
+      CAPTURE(m_bdy);
+      const Problem<T> s = problem<T>(graded(p, 2 * p + 3), p, m_bdy, 1e-6);
+      const std::vector<T> y = bspline_test::cast_all<T>(values(s.n_per * 2, 5));
+      const bs::KnotsAndCtrl<T> open = bs::to_open_1d<T>(
+          sp(s.periodic), p, mdview<const T, 2>(y.data(), s.n_per, 2), true, s.tol);
+      // The allowance only has to exceed the seam a `float` knot vector opens (a heuristic value).
+      const auto convert = [&](const pantr::NdArray<T>& net) {
+        return bs::to_periodic_1d<T>(sp(s.open), p, net.template view<2>(), m_bdy, s.tol,
+                                     std::nullopt, 1e-3);
+      };
+      const bs::KnotsAndCtrl<T> clean = convert(open.ctrl);
+      // Two solves of one coordinate agree to the tier the conversion is graded on; a coordinate
+      // the special value reached would be NaN.
+      const double tol = static_cast<double>(pantr::tolerance::get_conservative<T>());
+      for (const std::size_t bad : {std::size_t{0}, std::size_t{1}}) {
+        for (std::size_t at = 0; at < s.n_open; ++at) {
+          CAPTURE(special);
+          CAPTURE(bad);
+          CAPTURE(at);
+          pantr::NdArray<T> net = open.ctrl;
+          net.data()[2 * at + bad] = static_cast<T>(special);
+          const bs::KnotsAndCtrl<T> got = convert(net);
+          for (std::size_t i = 0; i < s.n_per; ++i) {
+            const std::size_t other = 2 * i + 1 - bad;
+            CHECK(std::isnan(got.ctrl.data()[2 * i + bad]));
+            CHECK(std::abs(static_cast<double>(got.ctrl.data()[other]) -
+                           static_cast<double>(clean.ctrl.data()[other])) <= tol);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("periodic projection: an end the conversion cannot close is refused, clamped or not") {
+  // A knot within the tolerance of a domain end, beside its `degree + 1` copies, would join their
+  // class, one more than the periodic vector repeats: `to_open_1d` refuses it in a vector that is
+  // not clamped, and the conversion refuses it alike in one that is.
+  const double tol = 1e-6;
+  const auto convert = [&](const std::vector<double>& knots) {
+    const std::vector<double> net(knots.size() - 4, 1.0);
+    return bs::to_periodic_1d<double>(sp(knots), 3,
+                                      mdview<const double, 2>(net.data(), net.size(), 1), 1, tol);
+  };
+  const std::vector<double> inner{0.25, 0.5, 0.75};
+  const auto with = [&](std::vector<double> left, std::vector<double> right) {
+    left.insert(left.end(), inner.begin(), inner.end());
+    left.insert(left.end(), right.begin(), right.end());
+    return left;
+  };
+  const std::vector<std::vector<double>> cases{
+      with({0, 0, 0, 0, 1e-9}, {1, 1, 1, 1}), with({-1, 0, 0, 0, 1e-9}, {1, 1, 1, 1}),
+      with({0, 0, 0, 0}, {1 - 1e-9, 1, 1, 1, 1}), with({0, 0, 0, 0}, {1 - 1e-9, 1, 1, 1, 2})};
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    const std::vector<double>& knots = cases[i];
+    CAPTURE(i);
+    CHECK_THROWS_WITH_AS(static_cast<void>(convert(knots)),
+                         doctest::Contains("is within the tolerance 1e-06 of the distinct knot"),
+                         pantr::value_error);
+  }
+  // A fifth copy of an end: a function of no support, which no periodic function maps to.
+  CHECK_THROWS_WITH_AS(static_cast<void>(convert(with({0, 0, 0, 0, 0}, {1, 1, 1, 1}))),
+                       "to_periodic: the domain end 0.0 has 5 copies, more than degree + 1 = 4.",
+                       pantr::value_error);
+  // The control: the same vectors without the extra knot convert.
+  CHECK_NOTHROW(static_cast<void>(convert(with({0, 0, 0, 0}, {1, 1, 1, 1}))));
+  CHECK_NOTHROW(static_cast<void>(convert(with({-1, 0, 0, 0}, {1, 1, 1, 1}))));
+}
+
+TEST_CASE("periodic projection: the residual of periodic data is within the tier at every degree") {
+  // The tier the closure budget grades with, 4096 eps times the larger of the two nets' magnitudes,
+  // is observed, not proved, to cover the solve (`closure_deviation_budget`): held here up to the
+  // largest degree elevation admits, at the largest block (`m_bdy = 1`, `g = degree`), for few and
+  // many control points. Dyadic knots, so the periodic vector is periodic exactly and the open form
+  // carries no knot defect. Oracle for `M x`: `to_open_1d` of the periodic points, no solver.
+  const double tier = static_cast<double>(pantr::tolerance::get_conservative<double>());
+  for (const int p : {1, 2, 3, 4, 5, 6, 8, 12, 20, 30, 40, 61}) {
+    int few = 4;
+    while (few < 2 * p + 2) {
+      few *= 2;
+    }
+    for (const int intervals : {few, p <= 8 ? 1 << 14 : 1 << 11}) {
+      CAPTURE(p);
+      CAPTURE(intervals);
+      std::vector<bspline_test::KnotRun> runs;
+      for (int i = 1; i < intervals; ++i) {
+        runs.push_back({static_cast<double>(i) / static_cast<double>(intervals),
+                        i % 3 == 0 ? (std::min)(2, p) : 1});
+      }
+      const Problem<double> s = problem<double>(bspline_test::clamped_runs(p, runs), p, 1, 1e-12);
+      // Scaled by 1/3: `values` are multiples of 1/64, which dyadic knots would combine exactly.
+      std::vector<double> y = values(s.n_per * 2, 11);
+      for (double& v : y) {
+        v /= 3.0;
+      }
+      const auto open_of = [&](std::span<const double> x) {
+        return bs::to_open_1d<double>(sp(s.periodic), p,
+                                      mdview<const double, 2>(x.data(), s.n_per, 2), true, s.tol);
+      };
+      const bs::KnotsAndCtrl<double> open = open_of(sp(y));
+      REQUIRE(open.knots == s.open);
+      const bs::KnotsAndCtrl<double> back =
+          bs::to_periodic_1d<double>(sp(open.knots), p, open.ctrl.template view<2>(), 1, s.tol,
+                                     std::numeric_limits<double>::infinity());
+      const bs::KnotsAndCtrl<double> again = open_of(back.ctrl.flat());
+      const double size = (std::max)(bs::control_point_magnitude<double>(open.ctrl.flat()),
+                                     bs::control_point_magnitude<double>(back.ctrl.flat()));
+      CHECK(bspline_test::max_difference<double>(again.ctrl.flat(), open.ctrl.flat()) <=
+            tier * size);
+    }
+  }
+}
+
+TEST_CASE("periodic projection: a net periodic but in its second coordinate is refused") {
+  // Every curve has several coordinates; the seam and the closure are tested in each. Oracle: the
+  // first coordinate of a periodic curve's open form, with the second broken by more than the
+  // budget, at its end point (an open seam) or at its second point (a kink at the seam).
+  const Problem<double> s = problem<double>(graded(3, 9), 3, 1, 1e-9);
+  const std::vector<double> y = values(s.n_per * 2, 3);
+  const bs::KnotsAndCtrl<double> open = bs::to_open_1d<double>(
+      sp(s.periodic), 3, mdview<const double, 2>(y.data(), s.n_per, 2), true, s.tol);
+  const bs::BsplineSpace1D<double> space(sp(s.periodic), 3, true);
+  const double allowance = bs::periodic_knot_allowance<double>(space, sp(y));
+  const auto convert = [&](const pantr::NdArray<double>& net) {
+    return bs::to_periodic_1d<double>(sp(s.open), 3, net.template view<2>(), 1, s.tol, std::nullopt,
+                                      allowance);
+  };
+  CHECK_NOTHROW(static_cast<void>(convert(open.ctrl)));
+  pantr::NdArray<double> seam = open.ctrl;
+  seam.data()[2 * (s.n_open - 1) + 1] += 1e-3;
+  CHECK_THROWS_WITH_AS(static_cast<void>(convert(seam)),
+                       doctest::Contains("The B-spline is not periodic."), pantr::value_error);
+  pantr::NdArray<double> kink = open.ctrl;
+  kink.data()[2 * 1 + 1] += 1e-3;
+  CHECK_THROWS_WITH_AS(static_cast<void>(convert(kink)),
+                       doctest::Contains("does not have sufficient smoothness at the seam"),
+                       pantr::value_error);
+}
+
+TEST_CASE("periodic projection: the closure budget refuses just outside it and not inside") {
+  // Dyadic knots and a periodic net, so the open form is periodic to rounding far below the budget.
+  // A perturbation `d` of the second open point leaves the residual `d (I - P) e_1` on the block,
+  // `P` the projection onto its columns: `d rho`, `rho = max |(I - P) e_1|` from the dense matrix's
+  // Householder QR (the oracle). Placed at half the budget and at twice it, the rounding (a few
+  // epsilons of the net) cannot move either across.
+  const Problem<double> s = problem<double>(
+      bspline_test::clamped_runs(3, {{0.25, 1}, {0.5, 1}, {0.625, 1}, {0.75, 1}}), 3, 1, 1e-9);
+  const std::vector<double> y = values(s.n_per, 2);
+  const bs::KnotsAndCtrl<double> open = bs::to_open_1d<double>(
+      sp(s.periodic), 3, mdview<const double, 2>(y.data(), s.n_per, 1), true, s.tol);
+  const MatrixXd m = dense_matrix(s);
+  Eigen::VectorXd e1 = Eigen::VectorXd::Zero(m.rows());
+  e1(1) = 1.0;
+  const Eigen::VectorXd off = e1 - m * Eigen::HouseholderQR<MatrixXd>(m).solve(e1);
+  const double rho = off.cwiseAbs().maxCoeff();
+  REQUIRE(rho > 0.1);
+  const double budget = static_cast<double>(pantr::tolerance::get_conservative<double>()) *
+                        bs::control_point_magnitude<double>(sp(y));
+  for (const auto& [factor, refused] :
+       std::vector<std::pair<double, bool>>{{0.5, false}, {2.0, true}}) {
+    CAPTURE(factor);
+    pantr::NdArray<double> net = open.ctrl;
+    net.data()[1] += factor * budget / rho;
+    const auto convert = [&] {
+      return bs::to_periodic_1d<double>(sp(s.open), 3, net.template view<2>(), 1, s.tol);
+    };
+    if (refused) {
+      CHECK_THROWS_WITH_AS(static_cast<void>(convert()), doctest::Contains("exceeds tolerance"),
+                           pantr::value_error);
+    } else {
+      CHECK_NOTHROW(static_cast<void>(convert()));
+    }
+  }
+}

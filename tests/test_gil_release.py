@@ -950,9 +950,10 @@ SETUPS: dict[str, _Sized] = {
     "to_open_bspline": lambda s: _on_spline(
         3, [800, 800], 3 * s, lambda b: b.to_open_bspline(), periodic=True
     ),
-    # (2 / 3) (k^3 - k) for the QR of a curve of 1403 open points, k = 1403 - 3. The points grow
-    # with the cube root of the scale, so that the QR's work grows with the scale.
-    "to_periodic": lambda s: _to_periodic(round(1400 * s ** (1 / 3))),
+    # k (4 * 3 * 4 + 2 * 3) for a cubic curve of rank 3 and k = 2^17 - 3 rows of its clamped
+    # form. A power of two keeps the knots exact: on others the rounding of a knot vector this fine
+    # opens the seam by more than the conversion's budget.
+    "to_periodic": lambda s: _to_periodic(s << 17),
     # As insert_knots, for one knot halving each of the 840 intervals of each direction:
     # 2 * 2541 * (1687 * 8 - 56).
     "subdivide": lambda s: _on_spline(7, [840, 840], 3 * s, lambda b: b.subdivide([2, 2])),
@@ -1797,7 +1798,9 @@ SHORT_CALLS: dict[str, _Setup] = {
         3, [97, 97], 3, lambda b: b.insert_knots([np.linspace(0.0, 1.0, 202)[1:-1], None])
     ),
     "to_open_bspline": _on_spline(3, [100, 100], 3, lambda b: b.to_open_bspline(), periodic=True),
-    "to_periodic": _to_periodic(80),
+    # The long entry's formula at 2^12 intervals, about a twentieth of the threshold: a count of the
+    # old dense QR's cubic work would be far above it.
+    "to_periodic": _to_periodic(1 << 12),
     "subdivide": _on_spline(3, [120, 120], 3, lambda b: b.subdivide([2, 1])),
     "Bspline.restrict": _on_spline(3, [300, 300], 3, lambda b: b.restrict([(0.2, 0.7), None])),
     "Bspline.split": _on_spline(3, [200, 200], 3, lambda b: b.split(0, 0.3)),
@@ -1837,7 +1840,7 @@ SHORT_CALLS: dict[str, _Setup] = {
     "to_open_bspline refused": _refused(
         _on_spline(3, [800, 800], 3, lambda b: b.to_open_bspline()), "already open"
     ),
-    "to_periodic refused": _refused(_to_periodic(1400, continuity=9), "continuity must be in"),
+    "to_periodic refused": _refused(_to_periodic(1 << 17, continuity=9), "continuity must be in"),
     # Regularity -2, not one above the degree, for which the unmirrored estimate is negative.
     "subdivide refused": _refused(
         _on_spline(7, [840, 840], 3, lambda b: b.subdivide([2, 2], -2)), "regularity must be in"

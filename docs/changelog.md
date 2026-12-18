@@ -1573,6 +1573,18 @@
   above 61 (and of the degree-preserving derivative above it) is unchanged, but its message no
   longer says that binomial coefficients would wrap: the kernel computes none, and the message
   states the limit as the largest degree B-spline elevation accepts.
+- **Converting a spline to periodic form takes time and memory linear in the number of control
+  points** (issue #176), and with it `elevate_degree`, `insert_knots` and `subdivide` of a periodic
+  direction and `to_periodic`; `reduce_degree` and the derivative of a periodic rational B-spline
+  make the same conversion, but have larger costs of their own. The periodic control points solve a
+  least-squares system, which was held as a dense matrix and factored by a dense QR, cubic in time
+  and quadratic in memory. Its matrix is the identity but for one block of `2 g` rows and `g`
+  columns, `g` at most the degree, whatever the number of control points: the rows of the identity
+  are now copied and the block alone is factored, by the same Householder QR. The results agree
+  with the previous ones to rounding (a small multiple of the conditioning of the block). The
+  messages and the tolerances are unchanged, so on a clamped knot vector what is refused is too,
+  but for a residual within rounding of its tolerance (for one that is not, see the entry on
+  `to_periodic` under Fixed).
 - **`BsplineSpace1D.insert_knots` and `subdivide` keep a periodic space periodic** (issue #159).
   They returned a non-periodic space over the merged knots, with more basis functions (11 in place
   of 9 for one knot inserted into a periodic space of degree 2 with 8), and a knot inserted near
