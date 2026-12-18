@@ -695,7 +695,8 @@ template <StorageFloat T>
 ///         knot class holding a domain knot is wider than `tol` (a chain, each knot within `tol`
 ///         of the next, which no periodic knot vector holds as one knot without moving a knot by
 ///         more than `tol`); the periodic knot vector holds fewer than `degree + 1` functions, in
-///         the words of the space that would refuse it; a coordinate of finite open control points
+///         the words of the space that would refuse it; a ghost knot lies within `tol` of the
+///         domain start, which no periodic space holds; a coordinate of finite open control points
 ///         has periodic ones beyond the largest finite value of `T`; or the residual exceeds the
 ///         closure budget, in main's words.
 template <StorageFloat T>
@@ -781,9 +782,25 @@ template <StorageFloat T>
   }
   const auto n_per = static_cast<std::size_t>(n_per_count);
 
+  // The block is cut by `g = degree + 1 - m_bdy` ghost knots at each end (`periodic_rows` takes
+  // `g` as the functions past `n_per`), while `n_per` counts the copies of the domain start under
+  // `tol`. A ghost knot rounded into that class (the period `b - a` rounds) makes them disagree,
+  // and the vector then defines no periodic space.
+  const auto ghosts = static_cast<std::ptrdiff_t>(static_cast<long long>(p) + 1 - m_bdy);
+  const std::size_t n_full = t_per.size() - pu - 1;
+  if (n_full != n_per + static_cast<std::size_t>(ghosts)) {
+    throw value_error(
+        "to_periodic: a ghost knot of the periodic knot vector lies within the "
+        "tolerance " +
+        py_repr(tol) + " of the domain start " + py_repr_of<T>(knots[pu]) +
+        ", whose class then holds " +
+        std::to_string(static_cast<long long>(p) + 1 - static_cast<long long>(n_full - n_per)) +
+        " knots where the boundary multiplicity is " + std::to_string(m_bdy) +
+        "; no periodic space holds that vector.");
+  }
+
   // The clamped form of the periodic vector: the knots of the open one, each class of them under
   // `tol` taken at its first knot, as the periodic vector takes it.
-  const auto ghosts = static_cast<std::ptrdiff_t>(static_cast<long long>(p) + 1 - m_bdy);
   std::vector<T> clamped(t_per);
   std::fill_n(clamped.begin(), ghosts, static_cast<T>(a));
   std::fill_n(clamped.end() - ghosts, ghosts, static_cast<T>(b));
