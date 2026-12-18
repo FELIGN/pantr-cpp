@@ -28,6 +28,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -303,7 +304,7 @@ TEST_CASE_TEMPLATE("periodic projection: the periodic points an open form came f
 
 TEST_CASE_TEMPLATE("periodic projection: a non-finite control point makes its coordinate NaN", T,
                    double, float) {
-  // The policy of the dense solver: the whole coordinate, wherever the point lies, and no other.
+  // The policy the dense solve had: the whole coordinate, wherever the point lies, and no other.
   for (const double special :
        {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
         -std::numeric_limits<double>::infinity()}) {
@@ -457,8 +458,10 @@ TEST_CASE("periodic projection: the closure budget refuses just outside it and n
   // Dyadic knots and a periodic net, so the open form is periodic to rounding far below the budget.
   // A perturbation `d` of the second open point leaves the residual `d (I - P) e_1` on the block,
   // `P` the projection onto its columns: `d rho`, `rho = max |(I - P) e_1|` from the dense matrix's
-  // Householder QR (the oracle). Placed at half the budget and at twice it, the rounding (a few
-  // epsilons of the net) cannot move either across.
+  // Householder QR (the oracle). Placed at a quarter of the budget and at four times it, the
+  // rounding (a few epsilons of the net) cannot move either across. The net is scaled by powers of
+  // two (exactly), so that a budget not taken to the coordinate's units moves past one of the two
+  // factors; and a caller's budget above the floor is held the same way.
   const Problem<double> s = problem<double>(
       bspline_test::clamped_runs(3, {{0.25, 1}, {0.5, 1}, {0.625, 1}, {0.75, 1}}), 3, 1, 1e-9);
   const std::vector<double> y = values(s.n_per, 2);
@@ -470,15 +473,33 @@ TEST_CASE("periodic projection: the closure budget refuses just outside it and n
   const Eigen::VectorXd off = e1 - m * Eigen::HouseholderQR<MatrixXd>(m).solve(e1);
   const double rho = off.cwiseAbs().maxCoeff();
   REQUIRE(rho > 0.1);
-  const double budget = static_cast<double>(pantr::tolerance::get_conservative<double>()) *
-                        bs::control_point_magnitude<double>(sp(y));
-  for (const auto& [factor, refused] :
-       std::vector<std::pair<double, bool>>{{0.5, false}, {2.0, true}}) {
+  const double floor = static_cast<double>(pantr::tolerance::get_conservative<double>()) *
+                       bs::control_point_magnitude<double>(sp(y));
+  for (const auto& [e, caller, factor, refused] :
+       std::vector<std::tuple<int, double, double, bool>>{{0, 0.0, 0.25, false},
+                                                          {0, 0.0, 4.0, true},
+                                                          {-1000, 0.0, 0.25, false},
+                                                          {-1000, 0.0, 4.0, true},
+                                                          {1000, 0.0, 0.25, false},
+                                                          {1000, 0.0, 4.0, true},
+                                                          {0, 100.0, 0.25, false},
+                                                          {0, 100.0, 4.0, true},
+                                                          {-1000, 100.0, 0.25, false},
+                                                          {-1000, 100.0, 4.0, true}}) {
+    CAPTURE(e);
+    CAPTURE(caller);
     CAPTURE(factor);
+    // The caller's budget, when given, is `caller` floors: it replaces the floor.
+    const double budget = std::ldexp(caller > 0.0 ? caller * floor : floor, e);
     pantr::NdArray<double> net = open.ctrl;
+    for (std::size_t i = 0; i < s.n_open; ++i) {
+      net.data()[i] = std::ldexp(net.data()[i], e);
+    }
     net.data()[1] += factor * budget / rho;
     const auto convert = [&] {
-      return bs::to_periodic_1d<double>(sp(s.open), 3, net.template view<2>(), 1, s.tol);
+      return bs::to_periodic_1d<double>(
+          sp(s.open), 3, net.template view<2>(), 1, s.tol,
+          caller > 0.0 ? std::optional<double>(budget) : std::nullopt);
     };
     if (refused) {
       CHECK_THROWS_WITH_AS(static_cast<void>(convert()), doctest::Contains("exceeds tolerance"),
@@ -492,13 +513,13 @@ TEST_CASE("periodic projection: the closure budget refuses just outside it and n
 TEST_CASE_TEMPLATE("periodic projection: a periodic net converts at every finite scale", T, double,
                    float) {
   // Each coordinate is solved and graded in units of a power of two near its own magnitude, so the
-  // round trip of T5 holds with the net scaled by a power of two next to the largest finite value
-  // or below the smallest normal one, where the budget used to underflow to zero. The open form is
-  // made exact, so that scaling it is too: degree 2 on uniform dyadic knots, whose Oslo weights are
-  // dyadic (denominators of one and two spans), on a net of multiples of 1/64, short enough in
-  // mantissa to keep every bit below the smallest normal number. (An open form computed there
-  // carries an absolute rounding, which no budget relative to the net covers.) And a coordinate
-  // next to one 2^(max_exp - min_exp) times larger converts as it does alone.
+  // round trip of the recovery test above holds with the net scaled by a power of two next to the
+  // largest finite value or below the smallest normal one, where the budget used to underflow to
+  // zero. The open form is made exact, so that scaling it is too: degree 2 on uniform dyadic knots,
+  // whose Oslo weights are dyadic (denominators of one and two spans), on a net of multiples of
+  // 1/64, short enough in mantissa to keep every bit below the smallest normal number. (An open
+  // form computed there carries an absolute rounding, which no budget relative to the net covers.)
+  // And a coordinate next to one 2^(max_exp - min_exp) times larger converts as it does alone.
   const Problem<T> s = problem<T>(
       bspline_test::clamped_runs(
           2, {{0.125, 1}, {0.25, 1}, {0.375, 1}, {0.5, 1}, {0.625, 1}, {0.75, 1}, {0.875, 1}}),
@@ -534,29 +555,38 @@ TEST_CASE_TEMPLATE("periodic projection: a periodic net converts at every finite
     CAPTURE(e);
     const pantr::NdArray<T> back = convert({e});
     for (std::size_t i = 0; i < s.n_per; ++i) {
-      CHECK(std::abs(static_cast<double>(back.data()[i]) -
-                     std::ldexp(static_cast<double>(y[i]), e)) <= bound * std::ldexp(1.0, e));
+      // In the coordinate's units: the difference of two multiples of `2^e` is exact, and so is
+      // its scaling back, where `bound * 2^e` would underflow.
+      CHECK(std::ldexp(std::abs(static_cast<double>(back.data()[i]) -
+                                std::ldexp(static_cast<double>(y[i]), e)),
+                       -e) <= bound);
     }
   }
   const pantr::NdArray<T> alone = convert({tiny});
   const pantr::NdArray<T> mixed = convert({max_exp - 1, tiny});
   for (std::size_t i = 0; i < s.n_per; ++i) {
-    CHECK(std::abs(static_cast<double>(mixed.data()[2 * i + 1]) -
-                   static_cast<double>(alone.data()[i])) <= bound * std::ldexp(1.0, tiny));
+    CHECK(std::ldexp(std::abs(static_cast<double>(mixed.data()[2 * i]) -
+                              std::ldexp(static_cast<double>(y[i]), max_exp - 1)),
+                     1 - max_exp) <= bound);
+    CHECK(std::ldexp(std::abs(static_cast<double>(mixed.data()[2 * i + 1]) -
+                              static_cast<double>(alone.data()[i])),
+                     -tiny) <= bound);
   }
 }
 
-TEST_CASE("periodic projection: a periodic point past the largest finite value is refused") {
-  // A finite open net whose least-squares solution exceeds the largest double. On the block rows
-  // other than the two ends, the signs of the row of the block's pseudo-inverse with the largest
-  // absolute sum `a > 1` over them (from the dense matrix's Householder QR, the oracle) give a
-  // vector the solve amplifies by `a`; scaled to 0.99 of the largest double, its solution passes
-  // the largest double when `0.99 a > 1`. The ends are zero, so the seam test
-  // passes, and the closure test is lifted (an approximate caller): only the overflow refuses it.
+TEST_CASE_TEMPLATE("periodic projection: a periodic point past the largest finite value is refused",
+                   T, double, float) {
+  // For `float` the comparison runs before the cast, which is undefined out of range.
+  // A finite open net whose least-squares solution exceeds the largest finite value of `T`. On the
+  // block rows other than the two ends, the signs of the row of the block's pseudo-inverse with the
+  // largest absolute sum `a > 1` over them (from the dense matrix's Householder QR, the oracle)
+  // give a vector the solve amplifies by `a`; scaled to 0.99 of the largest value, its solution
+  // passes it when `0.99 a > 1`. The ends are zero, so the seam test passes, and the closure test
+  // is lifted (an approximate caller): only the overflow refuses it.
   bool found = false;
   for (const int p : {3, 5, 8}) {
     for (long long m_bdy = 1; m_bdy <= 2 && !found; ++m_bdy) {
-      const Problem<double> s = problem<double>(graded(p, 2 * p + 1), p, m_bdy, 1e-9);
+      const Problem<T> s = problem<T>(graded(p, 2 * p + 1), p, m_bdy, 1e-6);
       const MatrixXd m = dense_matrix(s);
       const Eigen::HouseholderQR<MatrixXd> qr(m);
       std::vector<std::size_t> rows;
@@ -581,19 +611,19 @@ TEST_CASE("periodic projection: a periodic point past the largest finite value i
       CAPTURE(m_bdy);
       CAPTURE(a);
       const auto convert = [&](double size) {
-        std::vector<double> net(s.n_open, 0.0);
+        std::vector<T> net(s.n_open, T{0});
         for (std::size_t c = 0; c < rows.size(); ++c) {
-          net[rows[c]] = pinv(best, static_cast<Index>(c)) < 0.0 ? -size : size;
+          net[rows[c]] = static_cast<T>(pinv(best, static_cast<Index>(c)) < 0.0 ? -size : size);
         }
-        return bs::to_periodic_1d<double>(sp(s.open), p,
-                                          mdview<const double, 2>(net.data(), s.n_open, 1), m_bdy,
-                                          s.tol, std::numeric_limits<double>::infinity());
+        return bs::to_periodic_1d<T>(sp(s.open), p, mdview<const T, 2>(net.data(), s.n_open, 1),
+                                     m_bdy, s.tol, std::numeric_limits<double>::infinity());
       };
-      CHECK_THROWS_WITH_AS(static_cast<void>(convert(0.99 * std::numeric_limits<double>::max())),
-                           doctest::Contains("amplifies them past the largest finite value"),
-                           pantr::value_error);
+      CHECK_THROWS_WITH_AS(
+          static_cast<void>(convert(0.99 * static_cast<double>(std::numeric_limits<T>::max()))),
+          doctest::Contains("amplifies them past the largest finite value"), pantr::value_error);
       // The control: the same net with a solution of about half the largest double converts.
-      CHECK_NOTHROW(static_cast<void>(convert(0.5 * std::numeric_limits<double>::max() / a)));
+      CHECK_NOTHROW(
+          static_cast<void>(convert(0.5 * static_cast<double>(std::numeric_limits<T>::max()) / a)));
     }
   }
   REQUIRE(found);
@@ -601,19 +631,29 @@ TEST_CASE("periodic projection: a periodic point past the largest finite value i
 
 TEST_CASE("periodic projection: the seam budget refuses just outside it and not inside") {
   // A periodic net's open form on dyadic knots, its ends equal to rounding far below the budget.
-  // Its last point moved by half the seam budget converts (the closure residual it leaves is at
-  // most that move, below the closure budget); moved by twice it, the seam test refuses.
+  // Its last point moved by a quarter of the seam budget converts (the closure residual it leaves
+  // is at most that move, below the closure budget); moved by four times it, the seam test refuses.
+  // At three scales of the net, by powers of two (exact), as the closure test above.
   const Problem<double> s = problem<double>(
       bspline_test::clamped_runs(3, {{0.25, 1}, {0.5, 1}, {0.625, 1}, {0.75, 1}}), 3, 1, 1e-9);
   const std::vector<double> y = values(s.n_per, 2);
   const bs::KnotsAndCtrl<double> open = bs::to_open_1d<double>(
       sp(s.periodic), 3, mdview<const double, 2>(y.data(), s.n_per, 1), true, s.tol);
-  const double budget = bs::seam_deviation_budget<double>(open.ctrl.flat());
-  for (const auto& [factor, refused] :
-       std::vector<std::pair<double, bool>>{{0.5, false}, {2.0, true}}) {
+  const double unit_budget = bs::seam_deviation_budget<double>(open.ctrl.flat());
+  for (const auto& [e, factor, refused] :
+       std::vector<std::tuple<int, double, bool>>{{0, 0.25, false},
+                                                  {0, 4.0, true},
+                                                  {-1000, 0.25, false},
+                                                  {-1000, 4.0, true},
+                                                  {1000, 0.25, false},
+                                                  {1000, 4.0, true}}) {
+    CAPTURE(e);
     CAPTURE(factor);
     pantr::NdArray<double> net = open.ctrl;
-    net.data()[s.n_open - 1] += factor * budget;
+    for (std::size_t i = 0; i < s.n_open; ++i) {
+      net.data()[i] = std::ldexp(net.data()[i], e);
+    }
+    net.data()[s.n_open - 1] += factor * std::ldexp(unit_budget, e);
     const auto convert = [&] {
       return bs::to_periodic_1d<double>(sp(s.open), 3, net.template view<2>(), 1, s.tol);
     };
@@ -642,5 +682,51 @@ TEST_CASE("periodic projection: fewer periodic functions than degree + 1 are ref
         static_cast<void>(bs::to_periodic_1d<double>(
             sp(knots), p, mdview<const double, 2>(net.data(), net.size(), 1), 1, 1e-9)),
         doctest::Contains(message), pantr::value_error);
+  }
+}
+
+TEST_CASE("periodic projection: a zero coordinate stays zero") {
+  // A planar curve with its third coordinate zero, and a net of zeros: a zero coordinate has no
+  // magnitude to take a unit from, and is solved in units of one. Oracle: zero, exactly (the
+  // solve of a zero right-hand side is zero), beside the round trip of the other coordinates.
+  const Problem<double> s = problem<double>(graded(3, 9), 3, 1, 1e-9);
+  const std::vector<double> y = values(s.n_per * 2, 4);
+  std::vector<double> y3(s.n_per * 3, 0.0);
+  for (std::size_t i = 0; i < s.n_per; ++i) {
+    y3[3 * i] = y[2 * i];
+    y3[3 * i + 1] = y[2 * i + 1];
+  }
+  const bs::KnotsAndCtrl<double> open = bs::to_open_1d<double>(
+      sp(s.periodic), 3, mdview<const double, 2>(y3.data(), s.n_per, 3), true, s.tol);
+  const bs::KnotsAndCtrl<double> back =
+      bs::to_periodic_1d<double>(sp(s.open), 3, open.ctrl.template view<2>(), 1, s.tol);
+  for (std::size_t i = 0; i < s.n_per; ++i) {
+    CHECK(back.ctrl.data()[3 * i + 2] == 0.0);
+    CHECK(std::abs(back.ctrl.data()[3 * i] - y3[3 * i]) <= 1e-12);
+  }
+  const std::vector<double> zeros(s.n_open * 2, 0.0);
+  const bs::KnotsAndCtrl<double> none = bs::to_periodic_1d<double>(
+      sp(s.open), 3, mdview<const double, 2>(zeros.data(), s.n_open, 2), 1, s.tol);
+  for (std::size_t i = 0; i < s.n_per * 2; ++i) {
+    CHECK(none.ctrl.data()[i] == 0.0);
+  }
+}
+
+TEST_CASE("periodic projection: control points not matching the knots are refused") {
+  // One row short and one too many, on clamped knots and on knots that are not: refused before
+  // the clamp or the solve reads a row that is not there.
+  const Problem<double> s = problem<double>(graded(3, 9), 3, 1, 1e-9);
+  std::vector<double> unclamped(s.open.begin() + 1, s.open.end() - 1);
+  for (const std::vector<double>& knots : {s.open, unclamped}) {
+    const std::size_t rows = knots.size() - 4;
+    for (const std::size_t n : {rows - 1, rows + 1}) {
+      CAPTURE(knots.size());
+      CAPTURE(n);
+      const std::vector<double> net(n, 1.0);
+      CHECK_THROWS_WITH_AS(static_cast<void>(bs::to_periodic_1d<double>(
+                               sp(knots), 3, mdview<const double, 2>(net.data(), n, 1), 1, s.tol)),
+                           doctest::Contains("control-point rows do not match"),
+                           pantr::value_error);
+    }
   }
 }

@@ -1,4 +1,4 @@
-"""The conversion to periodic form runs in memory linear in the number of control points.
+"""The conversion to periodic form runs in time and memory linear in the number of control points.
 
 ``elevate_degree`` on a periodic direction raises the open form and projects it back onto the
 periodic space (``to_periodic_1d``), a least-squares problem with one row per open control point and
@@ -145,3 +145,69 @@ def test_periodic_elevation_runs_in_linear_memory(n: int, degree: int, increment
     eps = float(np.finfo(np.float64).eps)
     tol = (4096 + _KNOT_ROUNDING * elevated * 2.0 * n) * eps
     assert float(deviation) <= tol, detail
+
+
+_TIME_CHILD = textwrap.dedent(
+    """
+    import resource
+    import time
+
+    import numpy as np
+
+    import pantr
+    from pantr.bspline import (
+        Bspline,
+        BsplineSpace,
+        BsplineSpace1D,
+        create_uniform_periodic_knots,
+    )
+
+
+    def curve(n):
+        knots = create_uniform_periodic_knots(n, 3, continuity=2)
+        space = BsplineSpace([BsplineSpace1D(knots, 3, periodic=True)])
+        return Bspline(space, np.random.default_rng(7).random((n, 2)))
+
+
+    curve(16).elevate_degree(2)  # loads what the call needs before the cap
+    small, large = curve({small}), curve({large})
+    with open("/proc/self/statm") as statm:
+        mapped = int(statm.read().split()[0]) * resource.getpagesize()
+    resource.setrlimit(resource.RLIMIT_AS, (mapped + {budget},) * 2)
+    best = {{"small": float("inf"), "large": float("inf")}}
+    with pantr.num_threads(1):
+        for _ in range(5):
+            for name, c in (("small", small), ("large", large)):
+                start = time.perf_counter()
+                c.elevate_degree(2)
+                best[name] = min(best[name], time.perf_counter() - start)
+    print(best["small"], best["large"])
+    """
+)
+
+
+def test_periodic_elevation_runs_in_linear_time() -> None:
+    """Doubling the intervals of a periodic elevation less than triples its time.
+
+    Linear time doubles it and quadratic time quadruples it; three sits between them. The best of
+    five rounds on one thread, the two sizes alternating within each round so that a change of the
+    host's load reaches both, keeps the noise below the gap. The child runs under the memory cap of
+    the larger size, so a dense solve fails its allocation rather than taking the machine.
+    """
+    small, large = 50_000, 100_000
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _TIME_CHILD.format(small=small, large=large, budget=_budget(large, 3, 2)),
+        ],
+        env=subprocess_env(),
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    detail = f"exit {proc.returncode}; stdout {proc.stdout!r}; stderr tail {proc.stderr[-400:]!r}"
+    assert proc.returncode == 0, detail
+    t_small, t_large = (float(t) for t in proc.stdout.split())
+    assert t_large < 3.0 * t_small, f"{t_small=:.4f}s {t_large=:.4f}s"
