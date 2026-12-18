@@ -196,10 +196,9 @@ _TIME_RATIO_LIMIT = 3.0
 A time ``L n + Q n^2`` has the ratio ``2 + 2 q / (1 + q)`` from ``n`` to ``2 n``, ``q = Q n / L``
 the quadratic share at the smaller size: 2 for a linear time, 4 for a quadratic one, and 3 where
 ``q = 1``, a quadratic term as large as the linear one at the smaller size, the smallest this test
-catches. The limit was checked against the spread of the linear ratio over repeated runs on a
-loaded host, which stays below it, and against a quadratic mutant at ``q`` about 1, which exceeds
-it; the measurements stay beside their command, outside the repository, since they are the
-host's."""
+catches. The limit was checked against a quadratic mutant at ``q`` about 1, which exceeds it. That
+the ratio of a linear time stays below it on a loaded host, the side of a false failure, is
+observed, not proved."""
 
 
 @pytest.mark.skipif(
