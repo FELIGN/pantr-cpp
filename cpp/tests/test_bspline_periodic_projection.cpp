@@ -457,6 +457,24 @@ TEST_CASE("periodic projection: knots a space refuses are refused, in its words"
       static_cast<void>(convert({0, 0, 0, 0, 0.2, 0.4, 0.4, 0.4, 0.4, 0.7, 1, 1, 1, 1}, 1)));
 }
 
+TEST_CASE("periodic projection: a ghost knot in the class of the domain start is refused") {
+  // The ghost knots are `degree + 1 - m_bdy` at each end, and the block is cut by that count; the
+  // number of periodic functions counts them from the copies of the domain start under `tol`.
+  // In `float`, the period `b - a` of a domain from about 0.1 to 1000 rounds by up to half an ulp
+  // of 1000, so the left ghost knot `bp - (b - a)` of a breakpoint `bp` one ulp below `b` can land
+  // closer to `a` than `bp` lies to `b`: with `tol` between the two, `bp` stays a knot of its own
+  // and the ghost joins the class of `a`. The two counts then disagree, and the vector defines no
+  // periodic space (its domain end is not the first copy of its end knot).
+  const float a = 0.1005F;
+  const float b = 1000.0F;
+  const std::vector<float> knots{a, a, a, 500.0F, std::nextafter(b, 0.0F), b, b, b};
+  const std::vector<float> net(knots.size() - 3, 1.0F);
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::to_periodic_1d<float>(
+          sp(knots), 2, mdview<const float, 2>(net.data(), net.size(), 1), 1, 4e-5)),
+      doctest::Contains("of the domain start 0.1005"), pantr::value_error);
+}
+
 TEST_CASE("periodic projection: the residual of periodic data is within the tier at every degree") {
   // The tier the closure budget grades with, 4096 eps times the larger of the two nets' magnitudes,
   // is observed, not proved, to cover the solve (`closure_deviation_budget`): held here up to the
