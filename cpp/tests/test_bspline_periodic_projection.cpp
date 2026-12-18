@@ -478,6 +478,33 @@ TEST_CASE("periodic projection: a ghost knot in the class of the domain start is
       pantr::value_error);
 }
 
+TEST_CASE("periodic projection: a ghost knot in the class of the domain end is refused") {
+  // The mirror of the test above: the right ghost knot `bp + (b - a)` of the breakpoint `bp` next
+  // to the seam can round into the class of the domain end `b`, which then holds two knots for a
+  // boundary multiplicity of one, and the vector defines no periodic space (`BsplineSpace1D`
+  // refuses it). Here `bp` lies just over `tol` from `a`, so it is a knot of its own, and the
+  // period `b - a` rounds up by an ulp of 1000: the ghost lands under `tol` from `b`.
+  const float a = 1.28141391F;
+  const float b = 1000.0F;
+  const double tol = 0.000953674316;
+  const auto convert = [&](float bp) {
+    const std::vector<float> knots{a, a, bp, 560.359314F, b, b};
+    const std::vector<float> net(knots.size() - 2, 1.0F);
+    return bs::to_periodic_1d<float>(sp(knots), 1,
+                                     mdview<const float, 2>(net.data(), net.size(), 1), 1, tol);
+  };
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(convert(1.28236949F)),
+      "to_periodic: a ghost knot of the periodic knot vector lies within the tolerance "
+      "0.000953674316 of the domain end 1000.0, whose class then holds 2 knots where the boundary "
+      "multiplicity is 1; no periodic space holds that vector. Moving the breakpoint next to the "
+      "seam farther than the tolerance plus the rounding of the period away from it, or using "
+      "double precision, avoids it.",
+      pantr::value_error);
+  // The control: the breakpoint farther from the seam converts.
+  CHECK_NOTHROW(static_cast<void>(convert(1.29F)));
+}
+
 TEST_CASE("periodic projection: the residual of periodic data is within the tier at every degree") {
   // The tier the closure budget grades with, 4096 eps times the larger of the two nets' magnitudes,
   // is observed, not proved, to cover the solve (`closure_deviation_budget`): held here up to the
