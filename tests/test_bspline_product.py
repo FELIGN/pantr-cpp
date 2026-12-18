@@ -1341,3 +1341,118 @@ class TestHighDegreeConvertedProduct:
         np.testing.assert_allclose(
             h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), rtol=1e-11, atol=1e-11
         )
+
+
+# ---------------------------------------------------------------------------
+# Boundary conversion of a product of several directions
+# ---------------------------------------------------------------------------
+
+
+def _with_open_linear_direction(f: Bspline) -> Bspline:
+    """Return ``F(x, y) = f(x)``: the 1D spline ``f`` times an open linear second direction.
+
+    Args:
+        f (Bspline): A 1D B-spline.
+
+    Returns:
+        Bspline: The 2D B-spline, its control points those of ``f`` repeated along ``y``.
+    """
+    dtype = f.control_points.dtype
+    lin = BsplineSpace1D(np.array([0.0, 0.0, 1.0, 1.0], dtype=dtype), 1)
+    ctrl = np.repeat(f.control_points[:, None, :], 2, axis=1)
+    return Bspline(BsplineSpace([f.space.spaces[0], lin]), ctrl)
+
+
+def _random_bspline(space_1d: BsplineSpace1D, seed: int) -> Bspline:
+    """Return a scalar 1D B-spline on ``space_1d`` with control points drawn from ``seed``.
+
+    Args:
+        space_1d (BsplineSpace1D): The space.
+        seed (int): The seed of the standard-normal control points.
+
+    Returns:
+        Bspline: The B-spline, in the space's dtype.
+    """
+    ctrl = np.random.default_rng(seed).standard_normal((space_1d.num_basis, 1))
+    return Bspline(BsplineSpace([space_1d]), ctrl.astype(space_1d.knots.dtype))
+
+
+def _periodic_knots(degree: int, interior: list[float]) -> npt.NDArray[np.float64]:
+    """Return a periodic knot vector on ``[0, 1]`` with the given interior knots.
+
+    The breakpoints ``0, *interior, 1`` are extended by ``degree`` knots on each side, each the
+    breakpoint one period away.
+
+    Args:
+        degree (int): The degree.
+        interior (list[float]): The interior knots, increasing, inside ``(0, 1)``.
+
+    Returns:
+        npt.NDArray[np.float64]: The knot vector.
+    """
+    breaks = np.array([0.0, *interior, 1.0])
+    left = breaks[-1 - degree : -1] - 1.0
+    right = breaks[1 : 1 + degree] + 1.0
+    return np.concatenate([left, breaks, right])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#189: the conversion groups the open knots at the operands' larger tolerance",
+)
+class TestMultiDirectionBoundaryGrouping:
+    """A product of several directions converts each to its boundary form like one direction.
+
+    The operands' knots ``0.3`` and ``0.3 + gap`` lie farther apart than the first operand's
+    tolerance and closer than the second's, which its far exterior knots make large. The open
+    product holds both knots; the conversion to the boundary form must too, in a product of two
+    directions as in one. The oracle is the operands evaluated and multiplied, a route through
+    neither the product's Bezier form nor its conversion, at the suite's ``multiply`` tolerance;
+    the knot checks are metamorphic, the 2D product's first direction against the 1D product.
+    """
+
+    @staticmethod
+    def _unclamped_operands(degree_f: int, dtype: type) -> tuple[Bspline, Bspline]:
+        """Return ``f`` and ``g``: unclamped, with knots ``0.3`` and ``0.301`` in ``f`` only."""
+        far = 1e12 if dtype == np.float64 else 1e3
+        if degree_f == 2:
+            kf = [-0.2, -0.1, 0.0, 0.3, 0.301, 0.6, 1.0, 1.1, 1.2]
+        else:
+            kf = [-0.1, 0.0, 0.3, 0.301, 1.0, 1.1]
+        sf = BsplineSpace1D(np.array(kf, dtype=dtype), degree_f)
+        sg = BsplineSpace1D(np.array([-far, 0.0, 0.5, 1.0, far], dtype=dtype), 1)
+        assert sf.tolerance < 1e-3 < sg.tolerance
+        return _random_bspline(sf, 1), _random_bspline(sg, 2)
+
+    @staticmethod
+    def _check_2d_against_1d(f: Bspline, g: Bspline, atol: float) -> None:
+        """Assert the 2D product is ``f(x) g(x)`` and keeps the 1D product's knots."""
+        x = np.linspace(0.0, 1.0, 2001, dtype=f.control_points.dtype)
+        exact = f.evaluate(x).reshape(-1) * g.evaluate(x).reshape(-1)
+        h1 = f.multiply(g)
+        h2 = _with_open_linear_direction(f).multiply(_with_open_linear_direction(g))
+        pts = np.stack([x, np.full_like(x, 0.37)], axis=1)
+        np.testing.assert_allclose(h2.evaluate(pts).reshape(-1), exact, rtol=0.0, atol=atol)
+        np.testing.assert_array_equal(h2.space.spaces[0].knots, h1.space.spaces[0].knots)
+
+    @pytest.mark.parametrize("degree_f", [2, 1], ids=["degree-2", "degree-1"])
+    def test_unclamped_float64(self, degree_f: int) -> None:
+        """Values and knots, float64; at degree 1 the merged class had once refused the space."""
+        f, g = self._unclamped_operands(degree_f, np.float64)
+        self._check_2d_against_1d(f, g, atol=1e-11)
+
+    @pytest.mark.parametrize("degree_f", [2, 1], ids=["degree-2", "degree-1"])
+    def test_unclamped_float32(self, degree_f: int) -> None:
+        """The same in float32, at the suite's float32 ``multiply`` tolerance."""
+        f, g = self._unclamped_operands(degree_f, np.float32)
+        self._check_2d_against_1d(f, g, atol=1e-5)
+
+    @pytest.mark.parametrize("degree_f", [2, 1], ids=["degree-2", "degree-1"])
+    def test_periodic_gap_of_13_eps(self, degree_f: int) -> None:
+        """Periodic operands whose knots ``0.3`` and ``0.3 + 13 eps`` sit between the tolerances."""
+        eps = float(np.finfo(np.float64).eps)
+        interior = [0.1, 0.2, 0.3, 0.3 + 13 * eps, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+        sf = BsplineSpace1D(_periodic_knots(degree_f, interior), degree_f, periodic=True)
+        sg = BsplineSpace1D(np.array([-0.5, 0.0, 0.5, 1.0, 1.5]), 1, periodic=True)
+        assert sf.tolerance < 13 * eps < sg.tolerance
+        self._check_2d_against_1d(_random_bspline(sf, 1), _random_bspline(sg, 2), atol=1e-11)
