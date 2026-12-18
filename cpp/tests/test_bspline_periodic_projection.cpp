@@ -332,6 +332,10 @@ TEST_CASE_TEMPLATE("periodic projection: a non-finite control point makes its co
           pantr::NdArray<T> net = open.ctrl;
           net.data()[2 * at + bad] = static_cast<T>(special);
           const bs::KnotsAndCtrl<T> got = convert(net);
+          // Neither test refuses then, even with the caller's budget at zero and no allowance:
+          // the clean coordinate's rounding residual would exceed it.
+          CHECK_NOTHROW(static_cast<void>(bs::to_periodic_1d<T>(
+              sp(s.open), p, net.template view<2>(), m_bdy, s.tol, 0.0, 0.0)));
           for (std::size_t i = 0; i < s.n_per; ++i) {
             const std::size_t other = 2 * i + 1 - bad;
             CHECK(std::isnan(got.ctrl.data()[2 * i + bad]));
@@ -593,4 +597,50 @@ TEST_CASE("periodic projection: a periodic point past the largest finite value i
     }
   }
   REQUIRE(found);
+}
+
+TEST_CASE("periodic projection: the seam budget refuses just outside it and not inside") {
+  // A periodic net's open form on dyadic knots, its ends equal to rounding far below the budget.
+  // Its last point moved by half the seam budget converts (the closure residual it leaves is at
+  // most that move, below the closure budget); moved by twice it, the seam test refuses.
+  const Problem<double> s = problem<double>(
+      bspline_test::clamped_runs(3, {{0.25, 1}, {0.5, 1}, {0.625, 1}, {0.75, 1}}), 3, 1, 1e-9);
+  const std::vector<double> y = values(s.n_per, 2);
+  const bs::KnotsAndCtrl<double> open = bs::to_open_1d<double>(
+      sp(s.periodic), 3, mdview<const double, 2>(y.data(), s.n_per, 1), true, s.tol);
+  const double budget = bs::seam_deviation_budget<double>(open.ctrl.flat());
+  for (const auto& [factor, refused] :
+       std::vector<std::pair<double, bool>>{{0.5, false}, {2.0, true}}) {
+    CAPTURE(factor);
+    pantr::NdArray<double> net = open.ctrl;
+    net.data()[s.n_open - 1] += factor * budget;
+    const auto convert = [&] {
+      return bs::to_periodic_1d<double>(sp(s.open), 3, net.template view<2>(), 1, s.tol);
+    };
+    if (refused) {
+      CHECK_THROWS_WITH_AS(static_cast<void>(convert()),
+                           doctest::Contains("The B-spline is not periodic."), pantr::value_error);
+    } else {
+      CHECK_NOTHROW(static_cast<void>(convert()));
+    }
+  }
+}
+
+TEST_CASE("periodic projection: fewer periodic functions than degree + 1 are refused") {
+  // One Bezier interval closed at C^(p-1): one periodic function, which no periodic space of
+  // degree p holds and whose block would overlap the identity. Refused in the words of the space
+  // that would refuse it: at degree 1 the vector is ordered but too short; above, its ghost knots
+  // run backwards.
+  for (const auto& [p, message] :
+       std::vector<std::pair<int, const char*>>{{1, "Not enough knots for the specified degree"},
+                                                {3, "knots must be non-decreasing"},
+                                                {5, "knots must be non-decreasing"}}) {
+    CAPTURE(p);
+    const std::vector<double> knots = bspline_test::clamped_runs(p, {});
+    const std::vector<double> net(static_cast<std::size_t>(p) + 1, 1.0);
+    CHECK_THROWS_WITH_AS(
+        static_cast<void>(bs::to_periodic_1d<double>(
+            sp(knots), p, mdview<const double, 2>(net.data(), net.size(), 1), 1, 1e-9)),
+        doctest::Contains(message), pantr::value_error);
+  }
 }

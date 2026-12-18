@@ -242,11 +242,24 @@ template <class T>
 /// Returns:
 ///     double: The budget, in the units of a control-point distance.
 template <StorageFloat T>
-[[nodiscard]] double seam_deviation_budget(std::span<const T> ctrl) {
-  return static_cast<double>(tolerance::get_conservative<T>()) * control_point_magnitude<T>(ctrl);
-}
+[[nodiscard]] double seam_deviation_budget(std::span<const T> ctrl);
 
 namespace detail {
+
+/// Get `seam_deviation_budget` in units of `unit`, from the control-point magnitude `size`:
+/// `get_conservative<T>() * (size / unit)`, the quotient first so that it does not underflow where
+/// `unit` is of the net's own magnitude.
+///
+/// Args:
+///     size (double): The control-point magnitude (`control_point_magnitude`).
+///     unit (double): The unit of the result, a positive power of two.
+///
+/// Returns:
+///     double: The budget, in units of `unit`.
+template <StorageFloat T>
+[[nodiscard]] double seam_budget_in(double size, double unit) {
+  return static_cast<double>(tolerance::get_conservative<T>()) * (size / unit);
+}
 
 /// Get `closure_deviation_budget` in units of `unit`, from the larger magnitude `size` of the two
 /// nets: `max(get_conservative<T>() * (size / unit), tol_deviation / unit)`.
@@ -313,6 +326,11 @@ template <StorageFloat T>
 }
 
 }  // namespace detail
+
+template <StorageFloat T>
+[[nodiscard]] double seam_deviation_budget(std::span<const T> ctrl) {
+  return detail::seam_budget_in<T>(control_point_magnitude<T>(ctrl), 1.0);
+}
 
 /// Get how far the open form may sit from the periodic subspace and still convert:
 /// `get_conservative<T>() * max(magnitude(ctrl), magnitude(ctrl_per))`, raised to `tol_deviation`
@@ -626,8 +644,9 @@ template <StorageFloat T>
 ///     KnotsAndCtrl<T>: The periodic knot vector (ghost knots included) and the periodic control
 ///     points, extents `(n_per, cols)`. A coordinate with a NaN or an infinity among its open
 ///     control points is NaN throughout; the other coordinates are not affected, but neither
-///     admissibility test refuses any of them then. Each coordinate is solved and graded in units
-///     of a power of two near its own largest magnitude, so the solve and its tests do not overflow
+///     admissibility test refuses any of them then. Each coordinate is solved and compared in units
+///     of a power of two near its own largest magnitude, against budgets from the magnitude of the
+///     whole net (as before), so the solve and its tests do not overflow
 ///     or underflow at any scale where the periodic points are finite in `T`. An open form computed
 ///     below the smallest normal number carries an absolute rounding there, relative to it much
 ///     more than the budget, which covers none of the rounding the open form brings: it can be
@@ -695,13 +714,13 @@ template <StorageFloat T>
   // A NaN or an infinity makes the budget of every coordinate NaN or infinite, and none refuses.
   {
     const double magnitude = control_point_magnitude<T>(ctrl_flat);
-    const auto tier = static_cast<double>(tolerance::get_conservative<T>());
     bool open_seam = false;
     double c0_dev = 0.0;
     for (std::size_t j = 0; j < cols; ++j) {
       const double unit = units.unit[j];
       const double dev = std::abs(rhs(0, j) - rhs(n_open - 1, j));
-      open_seam = open_seam || dev > tier * (magnitude / unit) + knot_allowance / unit;
+      open_seam =
+          open_seam || dev > detail::seam_budget_in<T>(magnitude, unit) + knot_allowance / unit;
       c0_dev = (std::max)(c0_dev, dev * unit);
     }
     if (open_seam) {
@@ -736,23 +755,26 @@ template <StorageFloat T>
   std::vector<double> per_flat = detail::periodic_solve<double>(m, rhs);
   const std::vector<double> residuals = detail::periodic_residual<double>(m, per_flat, rhs);
 
-  // A NaN or an infinity leaves its coordinate without a solution, and the check below cannot
-  // refuse it, its budget being NaN or infinite. The solve spreads it over part of the coordinate
-  // only, so the whole of it is set to NaN. A finite coordinate whose periodic points are not
-  // finite in `T` has been amplified past the type's largest value by the change of basis (or
-  // its block was singular): refused, since NaN would read as the policy above.
+  // A NaN or an infinity leaves its coordinate without a solution, and the check below does not
+  // run then. The solve spreads it over part of the coordinate only, so the whole of it is set to
+  // NaN. A finite coordinate whose periodic points pass the largest finite value of `T` has been
+  // amplified past it by the change of basis (or its block was singular, a NaN): refused, since
+  // NaN would read as the policy above. Compared before the cast, which is undefined out of range.
+  const bool all_finite =
+      std::find(units.finite.begin(), units.finite.end(), false) == units.finite.end();
+  const auto largest = static_cast<double>((std::numeric_limits<T>::max)());
   NdArray<T> out({n_per, cols}, for_overwrite);
   for (std::size_t i = 0; i < per_flat.size(); ++i) {
     const std::size_t j = i % cols;
     per_flat[i] =
         units.finite[j] ? per_flat[i] * units.unit[j] : std::numeric_limits<double>::quiet_NaN();
-    out.data()[i] = static_cast<T>(per_flat[i]);
-    if (units.finite[j] && !std::isfinite(out.data()[i])) {
+    if (units.finite[j] && !(std::abs(per_flat[i]) <= largest)) {
       throw value_error(
           "The periodic control points of a coordinate whose open control points are finite are "
           "not: the change of basis amplifies them past the largest finite value. Scale the "
           "control points down.");
     }
+    out.data()[i] = static_cast<T>(per_flat[i]);
   }
 
   // Residual check, per coordinate in its units.
@@ -771,7 +793,7 @@ template <StorageFloat T>
                                      knot_allowance / unit;
     residual = (std::max)(residual, worst * unit);
   }
-  if (exceeds) {
+  if (all_finite && exceeds) {
     const double residual_tol =
         closure_deviation_budget<T>(ctrl_flat, per_flat, tol_deviation) + knot_allowance;
     throw value_error("Residual " + py_format_exp(residual, 2) + " exceeds tolerance " +

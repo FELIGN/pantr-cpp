@@ -950,9 +950,9 @@ SETUPS: dict[str, _Sized] = {
     "to_open_bspline": lambda s: _on_spline(
         3, [800, 800], 3 * s, lambda b: b.to_open_bspline(), periodic=True
     ),
-    # k (4 * 3 * 4 + 2 * 3) for a cubic curve of rank 3 and k = 2^17 - 3 rows of its clamped
-    # form. A power of two keeps the knots exact: on others the rounding of a knot vector this fine
-    # opens the seam by more than the conversion's budget.
+    # k (4 * 3 * 4 + 2 * 3) for a cubic curve of rank 3, k = n - 2 p = 2^17 - 3 the bound on the
+    # rows of its clamped form, n = 2^17 + 3. A power of two keeps the knots exact: on others the
+    # rounding of a knot vector this fine opens the seam by more than the conversion's budget.
     "to_periodic": lambda s: _to_periodic(s << 17),
     # As insert_knots, for one knot halving each of the 840 intervals of each direction:
     # 2 * 2541 * (1687 * 8 - 56).
