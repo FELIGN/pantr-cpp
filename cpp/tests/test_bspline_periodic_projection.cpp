@@ -463,8 +463,8 @@ TEST_CASE("periodic projection: a ghost knot in the class of the domain start is
   // In `float`, the period `b - a` of a domain from about 0.1 to 1000 rounds by up to half an ulp
   // of 1000, so the left ghost knot `bp - (b - a)` of a breakpoint `bp` one ulp below `b` can land
   // closer to `a` than `bp` lies to `b`: with `tol` between the two, `bp` stays a knot of its own
-  // and the ghost joins the class of `a`. The two counts then disagree, and the vector defines no
-  // periodic space (its domain end is not the first copy of its end knot).
+  // and the ghost joins the class of `a`, which then holds two knots for a boundary multiplicity
+  // of one. The two counts disagree, and no periodic space holds the vector.
   const float a = 0.1005F;
   const float b = 1000.0F;
   const std::vector<float> knots{a, a, a, 500.0F, std::nextafter(b, 0.0F), b, b, b};
@@ -472,7 +472,10 @@ TEST_CASE("periodic projection: a ghost knot in the class of the domain start is
   CHECK_THROWS_WITH_AS(
       static_cast<void>(bs::to_periodic_1d<float>(
           sp(knots), 2, mdview<const float, 2>(net.data(), net.size(), 1), 1, 4e-5)),
-      doctest::Contains("of the domain start 0.1005"), pantr::value_error);
+      "to_periodic: a ghost knot of the periodic knot vector lies within the tolerance 4e-05 of "
+      "the domain start 0.1005, whose class then holds 2 knots where the boundary multiplicity is "
+      "1; no periodic space holds that vector.",
+      pantr::value_error);
 }
 
 TEST_CASE("periodic projection: the residual of periodic data is within the tier at every degree") {

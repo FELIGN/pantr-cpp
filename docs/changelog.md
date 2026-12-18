@@ -1546,12 +1546,13 @@
   its spline unchanged, and converts the clamped form; its seam test now runs on every input. The
   C++ `to_periodic_1d` refuses a clamped vector with more than `degree + 1` copies of an end or with
   a distinct knot within the tolerance of one, as it refuses the same knots in a vector that is not
-  clamped; no space holds either. It also refuses, in a space's words, knots out of order and an
-  interior knot of more than `degree + 1` copies, and a ghost knot of the periodic vector within
-  the tolerance of the domain start: it converted each to a knot vector no space holds.
+  clamped; no space holds either. It also refuses, in a space's words, knots out of order (one such
+  vector was converted to a different spline, others refused for another cause) and an interior
+  knot of more than `degree + 1` copies, which it converted to a knot vector no space holds; and,
+  in words of its own, a ghost knot of the periodic vector within the tolerance of the domain start,
+  which it converted to such a vector too.
 - **`to_periodic` converts a periodic spline at any finite scale where its open form is exact**
-  (found with issue #176). The
-  periodic control points were solved and graded in the units of the input, so control points near
+  (found with issue #176). The periodic control points were solved and graded in the units of the input, so control points near
   the largest double could overflow inside the solve, and the tolerance of ones below about
   `2^-1034` underflowed to zero, refusing a conversion that was exact. Each coordinate is now
   solved and graded in units of a power of two near its own largest magnitude. A coordinate of

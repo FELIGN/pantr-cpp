@@ -188,7 +188,7 @@ _TIME_CHILD = textwrap.dedent(
 
 _TIME_ROUNDS = 9
 """Rounds of the timing child, the best of which counts: more rounds narrow the spread of the ratio
-on a loaded host, each costing a few tenths of a second."""
+on a loaded host, at the cost of a longer test."""
 
 _TIME_RATIO_LIMIT = 3.0
 """The ratio of the two times above which the elevation is taken for superlinear.
@@ -196,10 +196,10 @@ _TIME_RATIO_LIMIT = 3.0
 A time ``L n + Q n^2`` has the ratio ``2 + 2 q / (1 + q)`` from ``n`` to ``2 n``, ``q = Q n / L``
 the quadratic share at the smaller size: 2 for a linear time, 4 for a quadratic one, and 3 where
 ``q = 1``, a quadratic term as large as the linear one at the smaller size, the smallest this test
-catches. The linear ratio measured at the tip of this change, best of ``_TIME_ROUNDS``, sits above 2
-(the larger size outgrows a cache) and below 3 by a margin the spread of repeated runs leaves, on
-the host loaded and with busy loops beside it; a quadratic mutant at ``q`` about 1 measured above
-3. The figures belong to the host they were taken on, so they are not recorded here."""
+catches. The limit was checked against the spread of the linear ratio over repeated runs on a
+loaded host, which stays below it, and against a quadratic mutant at ``q`` about 1, which exceeds
+it; the measurements stay beside their command, outside the repository, since they are the
+host's."""
 
 
 @pytest.mark.skipif(

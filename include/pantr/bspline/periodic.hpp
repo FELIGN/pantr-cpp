@@ -602,8 +602,8 @@ void check_interior_classes(std::span<const T> knots, int degree, double tol) {
 ///         a knot by more than `tol`).
 ///
 /// Note:
-///     The degree, the knot count and `m_bdy` are assumed to be checked
-///     (`check_domain_indexable`, `check_boundary_multiplicity`), as `to_periodic_1d` checks them.
+///     The degree, the knot count, their order and `m_bdy` are assumed to be checked
+///     (`check_knots_and_degree`, `check_boundary_multiplicity`), as `to_periodic_1d` checks them.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> periodic_knots_from_open(std::span<const T> open_knots, int degree,
                                                       long long m_bdy, double tol) {
@@ -683,10 +683,10 @@ template <StorageFloat T>
 ///     admissibility test refuses any of them then. Each coordinate is solved and compared in units
 ///     of a power of two near its own largest magnitude, against budgets from the magnitude of the
 ///     whole net, so the solve and its tests do not overflow or underflow at any scale where the
-///     periodic points are finite in `T`. An open form computed
-///     below the smallest normal number carries an absolute rounding there, relative to it much
-///     more than the budget, which covers none of the rounding the open form brings: it can be
-///     refused, its message's figures in `T`'s units then underflowing.
+///     periodic points are finite in `T`. An open form computed below the smallest normal number
+///     carries an absolute rounding there, relative to it much more than the budget, which covers
+///     none of the rounding the open form brings: it can be refused, its message's figures in
+///     `T`'s units then underflowing.
 ///
 /// Raises:
 ///     value_error: `degree < 0`, fewer than `2 * degree + 2` knots, or decreasing (or NaN)
@@ -694,14 +694,13 @@ template <StorageFloat T>
 ///         do not match the knots; a domain end has more than `degree + 1` copies, or a distinct
 ///         knot within `tol` of it (`to_open_1d`, `detail::check_clamped_ends`); an interior knot
 ///         class holds more than `degree + 1` knots (`detail::check_interior_classes`); the end
-///         values differ by more than the seam budget; a
-///         knot class holding a domain knot is wider than `tol` (a chain, each knot within `tol`
-///         of the next, which no periodic knot vector holds as one knot without moving a knot by
-///         more than `tol`); the periodic knot vector holds fewer than `degree + 1` functions, in
-///         the words of the space that would refuse it; a ghost knot lies within `tol` of the
-///         domain start, which no periodic space holds; a coordinate of finite open control points
-///         has periodic ones beyond the largest finite value of `T`; or the residual exceeds the
-///         closure budget, in main's words.
+///         values differ by more than the seam budget; a knot class holding a domain knot is wider
+///         than `tol` (a chain, each knot within `tol` of the next, which no periodic knot vector
+///         holds as one knot without moving a knot by more than `tol`); the periodic knot vector
+///         holds fewer than `degree + 1` functions, in the words of the space that would refuse it;
+///         a ghost knot lies within `tol` of the domain start, which no periodic space holds; a
+///         coordinate of finite open control points has periodic ones beyond the largest finite
+///         value of `T`; or the residual exceeds the closure budget, in main's words.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> to_periodic_1d(std::span<const T> open_knots, int degree,
                                              mdview<const T, 2> ctrl, long long m_bdy, double tol,
