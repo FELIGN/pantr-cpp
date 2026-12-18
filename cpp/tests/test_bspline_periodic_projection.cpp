@@ -28,6 +28,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -482,4 +483,114 @@ TEST_CASE("periodic projection: the closure budget refuses just outside it and n
       CHECK_NOTHROW(static_cast<void>(convert()));
     }
   }
+}
+
+TEST_CASE_TEMPLATE("periodic projection: a periodic net converts at every finite scale", T, double,
+                   float) {
+  // Each coordinate is solved and graded in units of a power of two near its own magnitude, so the
+  // round trip of T5 holds with the net scaled by a power of two next to the largest finite value
+  // or below the smallest normal one, where the budget used to underflow to zero. The open form is
+  // made exact, so that scaling it is too: degree 2 on uniform dyadic knots, whose Oslo weights are
+  // dyadic (denominators of one and two spans), on a net of multiples of 1/64, short enough in
+  // mantissa to keep every bit below the smallest normal number. (An open form computed there
+  // carries an absolute rounding, which no budget relative to the net covers.) And a coordinate
+  // next to one 2^(max_exp - min_exp) times larger converts as it does alone.
+  const Problem<T> s = problem<T>(
+      bspline_test::clamped_runs(
+          2, {{0.125, 1}, {0.25, 1}, {0.375, 1}, {0.5, 1}, {0.625, 1}, {0.75, 1}, {0.875, 1}}),
+      2, 1, 1e-6);
+  const int max_exp = std::numeric_limits<T>::max_exponent;
+  const int min_exp = std::numeric_limits<T>::min_exponent;
+  const std::vector<T> y = bspline_test::cast_all<T>(values(s.n_per, 9));
+  const bs::KnotsAndCtrl<T> open =
+      bs::to_open_1d<T>(sp(s.periodic), 2, mdview<const T, 2>(y.data(), s.n_per, 1), true, s.tol);
+  const Eigen::JacobiSVD<MatrixXd> svd(dense_matrix(s));
+  const double budget = static_cast<double>(pantr::tolerance::get_conservative<T>());
+  const double bound = 2.0 * std::sqrt(2.0 * static_cast<double>(s.ghosts)) * budget /
+                           svd.singularValues().minCoeff() +
+                       static_cast<double>(std::numeric_limits<T>::epsilon());
+  // The open form at unit scale, scaled per coordinate: exact, as said above.
+  const auto convert = [&](const std::vector<int>& exps) {
+    const std::size_t cols = exps.size();
+    std::vector<T> scaled(s.n_open * cols);
+    for (std::size_t i = 0; i < s.n_open; ++i) {
+      for (std::size_t j = 0; j < cols; ++j) {
+        scaled[i * cols + j] = std::ldexp(open.ctrl.data()[i], exps[j]);
+        REQUIRE(std::ldexp(scaled[i * cols + j], -exps[j]) == open.ctrl.data()[i]);
+      }
+    }
+    return bs::to_periodic_1d<T>(sp(open.knots), 2,
+                                 mdview<const T, 2>(scaled.data(), s.n_open, cols), 1, s.tol)
+        .ctrl;
+  };
+  // Above `max / sqrt(2 g)` a solve unscaled can overflow; below `2^-1034` the double budget
+  // underflowed (a `float` one is formed in `double` and cannot).
+  const int tiny = min_exp - (std::is_same_v<T, double> ? 20 : 10);
+  for (const int e : {0, max_exp - 1, tiny}) {
+    CAPTURE(e);
+    const pantr::NdArray<T> back = convert({e});
+    for (std::size_t i = 0; i < s.n_per; ++i) {
+      CHECK(std::abs(static_cast<double>(back.data()[i]) -
+                     std::ldexp(static_cast<double>(y[i]), e)) <= bound * std::ldexp(1.0, e));
+    }
+  }
+  const pantr::NdArray<T> alone = convert({tiny});
+  const pantr::NdArray<T> mixed = convert({max_exp - 1, tiny});
+  for (std::size_t i = 0; i < s.n_per; ++i) {
+    CHECK(std::abs(static_cast<double>(mixed.data()[2 * i + 1]) -
+                   static_cast<double>(alone.data()[i])) <= bound * std::ldexp(1.0, tiny));
+  }
+}
+
+TEST_CASE("periodic projection: a periodic point past the largest finite value is refused") {
+  // A finite open net whose least-squares solution exceeds the largest double. On the block rows
+  // other than the two ends, the signs of the row of the block's pseudo-inverse with the largest
+  // absolute sum `a > 1` over them (from the dense matrix's Householder QR, the oracle) give a
+  // vector the solve amplifies by `a`; scaled to 0.99 of the largest double, its solution passes
+  // the largest double when `0.99 a > 1`. The ends are zero, so the seam test
+  // passes, and the closure test is lifted (an approximate caller): only the overflow refuses it.
+  bool found = false;
+  for (const int p : {3, 5, 8}) {
+    for (long long m_bdy = 1; m_bdy <= 2 && !found; ++m_bdy) {
+      const Problem<double> s = problem<double>(graded(p, 2 * p + 1), p, m_bdy, 1e-9);
+      const MatrixXd m = dense_matrix(s);
+      const Eigen::HouseholderQR<MatrixXd> qr(m);
+      std::vector<std::size_t> rows;
+      for (std::size_t k = 1; k < s.ghosts; ++k) {
+        rows.push_back(k);
+        rows.push_back(s.n_open - 1 - k);
+      }
+      // The pseudo-inverse's columns on those rows.
+      MatrixXd pinv(m.cols(), static_cast<Index>(rows.size()));
+      for (std::size_t c = 0; c < rows.size(); ++c) {
+        Eigen::VectorXd e = Eigen::VectorXd::Zero(m.rows());
+        e(static_cast<Index>(rows[c])) = 1.0;
+        pinv.col(static_cast<Index>(c)) = qr.solve(e);
+      }
+      Index best = 0;
+      const double a = pinv.cwiseAbs().rowwise().sum().maxCoeff(&best);
+      if (0.99 * a <= 1.01) {
+        continue;
+      }
+      found = true;
+      CAPTURE(p);
+      CAPTURE(m_bdy);
+      CAPTURE(a);
+      const auto convert = [&](double size) {
+        std::vector<double> net(s.n_open, 0.0);
+        for (std::size_t c = 0; c < rows.size(); ++c) {
+          net[rows[c]] = pinv(best, static_cast<Index>(c)) < 0.0 ? -size : size;
+        }
+        return bs::to_periodic_1d<double>(sp(s.open), p,
+                                          mdview<const double, 2>(net.data(), s.n_open, 1), m_bdy,
+                                          s.tol, std::numeric_limits<double>::infinity());
+      };
+      CHECK_THROWS_WITH_AS(static_cast<void>(convert(0.99 * std::numeric_limits<double>::max())),
+                           doctest::Contains("amplifies them past the largest finite value"),
+                           pantr::value_error);
+      // The control: the same net with a solution of about half the largest double converts.
+      CHECK_NOTHROW(static_cast<void>(convert(0.5 * std::numeric_limits<double>::max() / a)));
+    }
+  }
+  REQUIRE(found);
 }

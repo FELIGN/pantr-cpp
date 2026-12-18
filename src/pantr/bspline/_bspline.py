@@ -1283,6 +1283,8 @@ class Bspline:
                 holds in its domain a run of knots each within the tolerance of the
                 next but not of each other, which no periodic knot vector holds as
                 one knot.
+            ValueError: If a coordinate's periodic control points would exceed
+                the largest finite value of the control points' type.
         """
         cont: list[int | None]
         if continuity is None:

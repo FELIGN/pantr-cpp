@@ -246,6 +246,74 @@ template <StorageFloat T>
   return static_cast<double>(tolerance::get_conservative<T>()) * control_point_magnitude<T>(ctrl);
 }
 
+namespace detail {
+
+/// Get `closure_deviation_budget` in units of `unit`, from the larger magnitude `size` of the two
+/// nets: `max(get_conservative<T>() * (size / unit), tol_deviation / unit)`.
+///
+/// Dividing `size` by `unit` before the product keeps a budget for a net near the smallest
+/// subnormal from underflowing to zero where `unit` is of the net's own magnitude.
+///
+/// Args:
+///     size (double): The larger of the two magnitudes, NaN propagating as Python's `max` does.
+///     tol_deviation (std::optional<double>): The caller's budget in control-point units, if any.
+///     unit (double): The unit of the result, a positive power of two.
+///
+/// Returns:
+///     double: The budget, in units of `unit`.
+template <StorageFloat T>
+[[nodiscard]] double closure_budget_in(double size, std::optional<double> tol_deviation,
+                                       double unit) {
+  const double floor = static_cast<double>(tolerance::get_conservative<T>()) * (size / unit);
+  if (!tol_deviation.has_value()) {
+    return floor;
+  }
+  const double caller = *tol_deviation / unit;
+  return (floor > caller) ? floor : caller;
+}
+
+/// The power of two each coordinate of a net is solved and graded in, and whether it is finite.
+///
+/// Attributes:
+///     unit (std::vector<double>): Per coordinate, `2^e` with `e = ilogb` of its largest magnitude,
+///         so that the coordinate divided by it is below 2 in magnitude, exactly; 1 for a
+///         coordinate that is zero or holds a NaN or an infinity.
+///     finite (std::vector<bool>): Per coordinate, whether every entry is finite.
+struct CoordinateUnits {
+  std::vector<double> unit;
+  std::vector<bool> finite;
+};
+
+/// Compute the `CoordinateUnits` of a net.
+///
+/// Args:
+///     net (mdview<const T, 2>): Control points, extents `(n, cols)`.
+///
+/// Returns:
+///     CoordinateUnits: One unit and one flag per coordinate.
+template <StorageFloat T>
+[[nodiscard]] CoordinateUnits coordinate_units(mdview<const T, 2> net) {
+  const std::size_t cols = net.extent(1);
+  CoordinateUnits out{std::vector<double>(cols, 0.0), std::vector<bool>(cols, true)};
+  for (std::size_t i = 0; i < net.extent(0); ++i) {
+    for (std::size_t j = 0; j < cols; ++j) {
+      const double v = std::abs(static_cast<double>(net(i, j)));
+      if (!std::isfinite(v)) {
+        out.finite[j] = false;
+      } else if (v > out.unit[j]) {
+        out.unit[j] = v;
+      }
+    }
+  }
+  for (std::size_t j = 0; j < cols; ++j) {
+    out.unit[j] =
+        (out.finite[j] && out.unit[j] > 0.0) ? std::ldexp(1.0, std::ilogb(out.unit[j])) : 1.0;
+  }
+  return out;
+}
+
+}  // namespace detail
+
 /// Get how far the open form may sit from the periodic subspace and still convert:
 /// `get_conservative<T>() * max(magnitude(ctrl), magnitude(ctrl_per))`, raised to `tol_deviation`
 /// when the caller supplies one.
@@ -303,12 +371,7 @@ template <StorageFloat T>
   // Python's max(a, b): a unless b > a (so a NaN first operand stays).
   const double mag_a = control_point_magnitude<T>(ctrl);
   const double mag_b = control_point_magnitude<double>(ctrl_per);
-  const double scale = (mag_b > mag_a) ? mag_b : mag_a;
-  const double floor = static_cast<double>(tolerance::get_conservative<T>()) * scale;
-  if (!tol_deviation.has_value()) {
-    return floor;
-  }
-  return (floor > *tol_deviation) ? floor : *tol_deviation;
+  return detail::closure_budget_in<T>((mag_b > mag_a) ? mag_b : mag_a, tol_deviation, 1.0);
 }
 
 /// Get how far the two end values of a periodic spline may sit apart because its stored knots are
@@ -563,7 +626,12 @@ template <StorageFloat T>
 ///     KnotsAndCtrl<T>: The periodic knot vector (ghost knots included) and the periodic control
 ///     points, extents `(n_per, cols)`. A coordinate with a NaN or an infinity among its open
 ///     control points is NaN throughout; the other coordinates are not affected, but neither
-///     admissibility test refuses any of them then.
+///     admissibility test refuses any of them then. Each coordinate is solved and graded in units
+///     of a power of two near its own largest magnitude, so the solve and its tests do not overflow
+///     or underflow at any scale where the periodic points are finite in `T`. An open form computed
+///     below the smallest normal number carries an absolute rounding there, relative to it much
+///     more than the budget, which covers none of the rounding the open form brings: it can be
+///     refused, its message's figures in `T`'s units then underflowing.
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `m_bdy` is outside
@@ -573,8 +641,9 @@ template <StorageFloat T>
 ///         knot class holding a domain knot is wider than `tol` (a chain, each knot within `tol`
 ///         of the next, which no periodic knot vector holds as one knot without moving a knot by
 ///         more than `tol`); the periodic knot vector holds fewer than `degree + 1` functions, in
-///         the words of the space that would refuse it; or the residual exceeds the closure budget,
-///         in main's words.
+///         the words of the space that would refuse it; a coordinate of finite open control points
+///         has periodic ones beyond the largest finite value of `T`; or the residual exceeds the
+///         closure budget, in main's words.
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> to_periodic_1d(std::span<const T> open_knots, int degree,
                                              mdview<const T, 2> ctrl, long long m_bdy, double tol,
@@ -610,15 +679,33 @@ template <StorageFloat T>
   const auto a = static_cast<double>(knots[pu]);
   const auto b = static_cast<double>(knots[knots.size() - pu - 1]);
 
-  // The C^0 test: the end control points are the end values, `P_0 = f(a)` and `P_{n-1} = f(b)`.
-  {
-    const double c0_tol = seam_deviation_budget<T>(ctrl_flat) + knot_allowance;
-    std::vector<T> diff(cols);
-    for (std::size_t r = 0; r < cols; ++r) {
-      diff[r] = static_cast<T>(net(0, r) - net(n_open - 1, r));
+  // Each coordinate is solved and graded in units of a power of two near its largest magnitude,
+  // which divides it exactly: the solve's sums cannot overflow where the data do not, and a budget
+  // of a few thousand epsilons of a net near the smallest subnormal does not underflow to zero.
+  const detail::CoordinateUnits units = detail::coordinate_units<T>(net);
+  std::vector<double> scaled(n_open * cols);
+  for (std::size_t i = 0; i < n_open; ++i) {
+    for (std::size_t j = 0; j < cols; ++j) {
+      scaled[i * cols + j] = static_cast<double>(net(i, j)) / units.unit[j];
     }
-    const double c0_dev = detail::max_abs_propagating<T>(diff);
-    if (c0_dev > c0_tol) {
+  }
+  const mdview<const double, 2> rhs(scaled.data(), n_open, cols);
+
+  // The C^0 test: the end control points are the end values, `P_0 = f(a)` and `P_{n-1} = f(b)`.
+  // A NaN or an infinity makes the budget of every coordinate NaN or infinite, and none refuses.
+  {
+    const double magnitude = control_point_magnitude<T>(ctrl_flat);
+    const auto tier = static_cast<double>(tolerance::get_conservative<T>());
+    bool open_seam = false;
+    double c0_dev = 0.0;
+    for (std::size_t j = 0; j < cols; ++j) {
+      const double unit = units.unit[j];
+      const double dev = std::abs(rhs(0, j) - rhs(n_open - 1, j));
+      open_seam = open_seam || dev > tier * (magnitude / unit) + knot_allowance / unit;
+      c0_dev = (std::max)(c0_dev, dev * unit);
+    }
+    if (open_seam) {
+      const double c0_tol = seam_deviation_budget<T>(ctrl_flat) + knot_allowance;
       throw value_error("Function values do not match at the domain endpoints (max deviation " +
                         py_format_exp(c0_dev, 2) + ", tolerance " + py_format_exp(c0_tol, 2) +
                         "). The B-spline is not periodic.");
@@ -646,38 +733,51 @@ template <StorageFloat T>
   // M C_per = C_open, the identity but for a block of `2 g` rows, solved by a dense QR of the
   // block.
   const detail::PeriodicRows m = detail::periodic_rows<T>(p, t_per, clamped, n_per);
-  std::vector<double> per_flat = detail::periodic_solve<T>(m, net);
+  std::vector<double> per_flat = detail::periodic_solve<double>(m, rhs);
+  const std::vector<double> residuals = detail::periodic_residual<double>(m, per_flat, rhs);
 
-  const std::vector<double> residuals = detail::periodic_residual<T>(m, per_flat, net);
   // A NaN or an infinity leaves its coordinate without a solution, and the check below cannot
   // refuse it, its budget being NaN or infinite. The solve spreads it over part of the coordinate
-  // only, so the whole of it is set to NaN.
-  std::vector<bool> solved(cols, true);
-  for (std::size_t i = 0; i < residuals.size(); ++i) {
-    if (!std::isfinite(residuals[i])) {
-      solved[i % cols] = false;
-    }
-  }
+  // only, so the whole of it is set to NaN. A finite coordinate whose periodic points are not
+  // finite in `T` has been amplified past the type's largest value by the change of basis (or
+  // its block was singular): refused, since NaN would read as the policy above.
+  NdArray<T> out({n_per, cols}, for_overwrite);
   for (std::size_t i = 0; i < per_flat.size(); ++i) {
-    if (!solved[i % cols]) {
-      per_flat[i] = std::numeric_limits<double>::quiet_NaN();
+    const std::size_t j = i % cols;
+    per_flat[i] =
+        units.finite[j] ? per_flat[i] * units.unit[j] : std::numeric_limits<double>::quiet_NaN();
+    out.data()[i] = static_cast<T>(per_flat[i]);
+    if (units.finite[j] && !std::isfinite(out.data()[i])) {
+      throw value_error(
+          "The periodic control points of a coordinate whose open control points are finite are "
+          "not: the change of basis amplifies them past the largest finite value. Scale the "
+          "control points down.");
     }
   }
 
-  // Residual check.
-  const double residual = detail::max_abs_propagating<double>(residuals);
-  const double residual_tol =
-      closure_deviation_budget<T>(ctrl_flat, per_flat, tol_deviation) + knot_allowance;
-  if (residual > residual_tol) {
+  // Residual check, per coordinate in its units.
+  const double magnitude_open = control_point_magnitude<T>(ctrl_flat);
+  const double magnitude_per = control_point_magnitude<double>(per_flat);
+  const double size = (magnitude_per > magnitude_open) ? magnitude_per : magnitude_open;
+  bool exceeds = false;
+  double residual = 0.0;
+  for (std::size_t j = 0; j < cols; ++j) {
+    const double unit = units.unit[j];
+    double worst = 0.0;
+    for (std::size_t r = 0; r < n_open; ++r) {
+      worst = (std::max)(worst, std::abs(residuals[r * cols + j]));
+    }
+    exceeds = exceeds || worst > detail::closure_budget_in<T>(size, tol_deviation, unit) +
+                                     knot_allowance / unit;
+    residual = (std::max)(residual, worst * unit);
+  }
+  if (exceeds) {
+    const double residual_tol =
+        closure_deviation_budget<T>(ctrl_flat, per_flat, tol_deviation) + knot_allowance;
     throw value_error("Residual " + py_format_exp(residual, 2) + " exceeds tolerance " +
                       py_format_exp(residual_tol, 2) +
                       ". The B-spline does not have sufficient smoothness at the seam for the "
                       "requested periodic regularity.");
-  }
-
-  NdArray<T> out({n_per, cols}, for_overwrite);
-  for (std::size_t i = 0; i < per_flat.size(); ++i) {
-    out.data()[i] = static_cast<T>(per_flat[i]);
   }
   return KnotsAndCtrl<T>{std::move(t_per), std::move(out)};
 }

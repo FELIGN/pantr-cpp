@@ -982,8 +982,9 @@
     2.0 is outside"), `True` as `1`, and list every out-of-domain knot to insert at full
     precision without NumPy's array formatting. `insert_knots` checks that every direction's
     `new_knots` is one-dimensional before inserting any.
-  - A singular least-squares system in `to_periodic` would raise `ValueError` "Singular matrix"
-    (`numpy.linalg.LinAlgError`, a `ValueError` subclass, before); no input reaching it was found.
+  - A singular least-squares system in `to_periodic` would raise `ValueError` naming periodic
+    control points past the largest finite value (`numpy.linalg.LinAlgError`, a `ValueError`
+    subclass, before); no input reaching it was found.
 - **Inputs outside the annotated types, and calls with two invalid arguments, in `Bspline` and
   `SpanwiseElementExtraction`** can raise another exception or message than
   before: a conversion error (of an index, a real value, a Lagrange variant or the orders) is
@@ -1546,6 +1547,13 @@
   C++ `to_periodic_1d` refuses a clamped vector with more than `degree + 1` copies of an end or with
   a distinct knot within the tolerance of one, as it refuses the same knots in a vector that is not
   clamped; no space holds either.
+- **`to_periodic` converts a periodic spline at any finite scale** (found with issue #176). The
+  periodic control points were solved and graded in the units of the input, so control points near
+  the largest double could overflow inside the solve, and the tolerance of ones below about
+  `2^-1034` underflowed to zero, refusing a conversion that was exact. Each coordinate is now
+  solved and graded in units of a power of two near its own largest magnitude. A coordinate of
+  finite control points whose periodic ones do not fit the type raises `ValueError` saying so; it
+  was returned as infinities or NaN, which read as the policy for a non-finite input.
 - **`Bspline.elevate_degree` no longer amplifies rounding** (issue #163). Its kernel, Piegl and
   Tiller's algorithm A5.9, ended with inverse knot insertions whose weights leave [0, 1], and the
   error grew with the degree and with the ratios of neighboring knot spans: a degree-15 curve on
