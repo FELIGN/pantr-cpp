@@ -530,6 +530,22 @@ TEST_CASE("periodic projection: a ghost knot in the class of the domain end is r
   CHECK_NOTHROW(static_cast<void>(convert(1.29F)));
 }
 
+TEST_CASE("periodic projection: an end class a space holds is not refused") {
+  // A space holds a periodic vector whose seam classes each hold at most `degree` knots
+  // (`check_periodic_seam`), equal or not. Here the right ghost knot of a breakpoint just over
+  // `tol` above `a` rounds into the class of `b`, which then holds two knots at degree 2 for a
+  // boundary multiplicity of one: a space holds that vector, so the conversion is not refused.
+  // Oracle: `BsplineSpace1D::from_state` at the same tolerance, the space the knot insertion
+  // builds from the result.
+  const double tol = 1.7763568394002505e-15;
+  const std::vector<double> knots{0, 0, 0, 1.788240310362925e-15, 0.1652942535149074, 1, 1, 1};
+  const std::vector<double> net(knots.size() - 3, 1.0);
+  const auto per = bs::to_periodic_1d<double>(
+      sp(knots), 2, mdview<const double, 2>(net.data(), net.size(), 1), 1, tol);
+  CHECK_NOTHROW(static_cast<void>(
+      bs::BsplineSpace1D<double>::from_state(std::span<const double>(per.knots), 2, true, tol)));
+}
+
 TEST_CASE("periodic projection: the residual of periodic data is within the tier at every degree") {
   // The tier the closure budget grades with, 4096 eps times the larger of the two nets' magnitudes,
   // is observed, not proved, to cover the solve (`closure_deviation_budget`): held here up to the
