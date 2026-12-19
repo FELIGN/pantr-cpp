@@ -1209,16 +1209,39 @@ def _fastest_product_seconds(f: Bspline, repeats: int) -> float:
     CPU time of this process, not wall time: at these sizes the product runs on one thread, so
     the CPU time is its cost, and a busy host that delays the call does not add to it. The
     minimum, not the mean, because what a shared host adds is never negative.
+
+    Each timing runs the product until at least ``_COST_SPAN_SECONDS`` of CPU time have passed and
+    divides by the number of calls: Windows advances this clock only at its scheduler tick (about
+    1/64 s), so one call shorter than a tick reads as 0 s. A timing is off by less than one tick,
+    so over 16 ticks by under 1/16 of itself, and a ratio of two by under 1/8: far inside the 10x
+    bars the callers hold to costs predicted at 2.4x and 3.6x.
+
+    Raises:
+        RuntimeError: If the clock has not passed the span after ``_COST_MAX_CALLS`` calls.
     """
     best = float("inf")
     for _ in range(repeats):
         start = time.process_time()
-        f.multiply(f)
-        best = min(best, time.process_time() - start)
+        calls = 0
+        elapsed = 0.0
+        while elapsed < _COST_SPAN_SECONDS:
+            if calls == _COST_MAX_CALLS:
+                msg = f"the CPU clock passed {elapsed} s in {calls} products"
+                raise RuntimeError(msg)
+            f.multiply(f)
+            calls += 1
+            elapsed = time.process_time() - start
+        best = min(best, elapsed / calls)
     return best
 
 
-@pytest.mark.xfail(strict=True, reason="a call shorter than one clock tick times as 0 s")
+_COST_SPAN_SECONDS = 16.0 / 64.0
+"""The CPU time one cost timing spans: 16 ticks of Windows' process clock (about 1/64 s)."""
+
+_COST_MAX_CALLS = 100_000
+"""Products one cost timing may run before a clock that does not advance is reported."""
+
+
 def test_fastest_product_seconds_spans_a_coarse_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """The cost helper returns a positive time on a clock that ticks every 1/64 s.
 
