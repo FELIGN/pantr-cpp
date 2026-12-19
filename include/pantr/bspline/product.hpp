@@ -496,7 +496,6 @@ template <StorageFloat T>
       target == ProductBoundary::periodic
           ? periodic_product_seam<T>(f, g)
           : (std::min)((std::max)(mf_l + q, mg_l + p), (std::max)(mf_r + q, mg_r + p));
-  const auto tol_typed = static_cast<double>(static_cast<T>(tol));
   // The open knots are grouped at the open space's own tolerance, in a product of any number of
   // directions: a larger one, such as the operands', can merge two of its classes, and the ghost
   // knot vector would then lack a breakpoint of the product.
@@ -524,24 +523,26 @@ template <StorageFloat T>
   // The periodic solve below runs the banded QR without a rank certificate, which would decline
   // the system once its conditioning grows with the degree, for a dense SVD cubic in its size. The
   // system has full column rank in exact arithmetic (argued, not proved formally), but for the
-  // zero columns of degree 0 above, since each class `interior_classes` forms at the open space's
-  // own tolerance is one stored value of `open_knots`. So the ghost interior knots are the open
-  // ones, and column `i`
-  // of `chain` holds the coefficients, in the open B-splines, of ghost B-spline `i` restricted to
-  // `[a, b] = [ghost[r], ghost[N]]` for `N` ghost B-splines, knot insertion being exact (the
-  // cited text proves the knot-insertion relation for regular knot vectors and leaves this case
-  // to its exercises). The ghost knot vector is `(r + 1)`-extended there: `N >= r + 1`,
-  // `ghost[r] = a < ghost[r + 1]`, `ghost[N - 1] < ghost[N] = b`, and no value repeats past
-  // `r + 1` times. So the ghost B-splines are linearly independent on `[a, b]` (Lyche and Mørken,
-  // Spline Methods, University of Oslo notes, Definition 3.9 and Theorem 3.10 in the edition of
-  // 6 May 2026): a combination whose open coefficients all vanish is zero there, hence has zero
-  // coefficients, and `chain` is injective. The periodic wrap sends periodic coefficient `c` to
-  // every ghost coefficient `i` with `i % n_per = c`, among them `i = c`, so it is injective, and
-  // so is `chain` times it. As rounded to `T`, the matrix can come within rounding of
-  // rank-deficient at high degree: the coefficients are then not the exact ones, but the residual
-  // stays at rounding, as at the projection in `multiply_open_nonrational`.
+  // zero columns of degree 0 above. The open space was built by the snapping constructor, which
+  // merges each class of knots within its tolerance onto one value, so each class
+  // `interior_classes` forms at that tolerance is one stored value of `open_knots`, and the ghost
+  // interior knots are the open ones. So column `i` of `chain` holds the coefficients, in the open
+  // B-splines, of ghost B-spline `i` restricted to `[a, b] = [ghost[r], ghost[N]]` for `N` ghost
+  // B-splines, knot insertion being exact (the cited text proves the knot-insertion relation for
+  // regular knot vectors and leaves this case to its exercises). The ghost knot vector is
+  // `(r + 1)`-extended there: `N >= r + 1`, `ghost[r] = a < ghost[r + 1]`,
+  // `ghost[N - 1] < ghost[N] = b`, and no value repeats past `r + 1` times. So the ghost B-splines
+  // are linearly independent on `[a, b]` (Lyche and Mørken, Spline Methods, University of Oslo
+  // notes, Definition 3.9 and Theorem 3.10 in the edition of 6 May 2026): a combination whose open
+  // coefficients all vanish is zero there, hence has zero coefficients, and `chain` is injective.
+  // The periodic wrap sends periodic coefficient `c` to every ghost coefficient `i` with
+  // `i % n_per = c`, among them `i = c`, so it is injective, and so is `chain` times it. As
+  // rounded to `T`, the matrix can come within rounding of rank-deficient at high degree: the
+  // coefficients are then not the exact ones, but the residual stays at rounding, as at the
+  // projection in `multiply_open_nonrational`.
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
+    const auto tol_typed = static_cast<double>(static_cast<T>(tol));
     const auto n_per = static_cast<Eigen::Index>(num_basis<T>(ghost, r, true, tol_typed));
     // `chain` times the wrap matrix (ghost column `i` onto periodic column `i % n_per`), with the
     // periodic columns that receive a wrapped ghost column, `[0, n_wrap)`, moved last: they are the

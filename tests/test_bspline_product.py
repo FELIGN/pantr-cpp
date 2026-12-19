@@ -1433,7 +1433,7 @@ class TestMultiDirectionBoundaryGrouping:
 
     @pytest.mark.parametrize("degree_f", [2, 1], ids=["degree-2", "degree-1"])
     def test_unclamped_float64(self, degree_f: int) -> None:
-        """Values and knots, float64; at degree 1 the merged class had once refused the space."""
+        """Values and knots, float64; at degree 1 the two knots make a class of four copies."""
         f, g = self._unclamped_operands(degree_f, np.float64)
         self._check_2d_against_1d(f, g, atol=1e-11)
 
