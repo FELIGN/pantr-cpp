@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 
 import numpy as np
@@ -1215,6 +1216,21 @@ def _fastest_product_seconds(f: Bspline, repeats: int) -> float:
         f.multiply(f)
         best = min(best, time.process_time() - start)
     return best
+
+
+@pytest.mark.xfail(strict=True, reason="a call shorter than one clock tick times as 0 s")
+def test_fastest_product_seconds_spans_a_coarse_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cost helper returns a positive time on a clock that ticks every 1/64 s.
+
+    Windows advances the process CPU clock only at its scheduler tick, so a product shorter than
+    one tick timed as 0 s and the cost tests' ratio divided by zero. The clock here is the real
+    one rounded down to whole ticks of 1/64 s, the order of that tick.
+    """
+    tick = 1.0 / 64.0
+    real = time.process_time
+    monkeypatch.setattr(time, "process_time", lambda: math.floor(real() / tick) * tick)
+    seconds = _fastest_product_seconds(_uniform_open_bspline(2), 3)
+    assert 0.0 < seconds < math.inf, seconds
 
 
 class TestHighDegreeProduct:
