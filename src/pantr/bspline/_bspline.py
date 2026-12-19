@@ -1425,10 +1425,7 @@ class Bspline:
         ``n_d^2`` operations to scan it plus ``O(n_d (r_d + k_d) (r_d + k_d +
         c_d))`` to factor it, with ``k_d`` the columns the periodic wrap makes dense
         and its rows the open product's coefficients in the direction, about
-        ``n_d``: the system has full column rank, so no rank test is needed, except
-        in a product of several directions where two of the open product's knots
-        lie closer than the operands' larger tolerance, which merges them and makes
-        the conversion inexact (it then may refuse the merged knot). A product of
+        ``n_d``: the system has full column rank, so no rank test is needed. A product of
         degree 0 whose knots give a basis function of empty support makes it
         rank-deficient, and it is then solved by a dense SVD costing ``O(n_d^3)``,
         as are non-finite control points. An unclamped direction keeps the banded
@@ -1454,10 +1451,11 @@ class Bspline:
                 the knot insertion that brings an operand to Bezier form
                 ("Inserting these knots would exceed the maximum multiplicity",
                 the operand's ``degree + 1``).
-            ValueError: If, in a product of several directions, a direction that
-                is not open has open product knots closer than the operands' larger
-                tolerance, and their merged class holds more than ``degree + 1``
-                knots: refused by the converted space, naming that knot.
+            ValueError: If a direction that is not open has open product knots
+                closer than the converted space's tolerance, which its knot vector,
+                extended past the domain, makes larger than the product's own, and
+                their merged class holds more than ``degree + 1`` knots: refused by
+                the converted space, naming that knot.
             ValueError: If a direction is periodic in both operands, of degree 0 in
                 one and positive in the other. The product's seam would be
                 discontinuous, which no periodic space of positive degree holds, so
