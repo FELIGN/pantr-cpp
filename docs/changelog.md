@@ -1022,9 +1022,7 @@
     orders its sums and products differently, and solves the least-squares projections (onto the
     minimal product knot vectors, and onto a periodic or unclamped boundary) by a banded QR where
     the previous release called LAPACK's SVD-based solver through NumPy. The projection and the
-    periodic conversion have full column rank at positive degree (but where a product of several
-    directions groups two of the open product's knots into one class: the conversion is then not
-    exact, and past `degree + 1` copies the merged class is refused), so the QR solves them
+    periodic conversion have full column rank at positive degree, so the QR solves them
     without a rank test, keeping singular values that solver's cutoff dropped at high degree,
     which moves coefficients but not values; the SVD (Eigen's) solves only what the QR cannot,
     such as a degree-0 product with a basis function of empty support. The unclamped conversion
@@ -1992,6 +1990,16 @@
   domains in a short direction differ by more than its own tolerance, and were accepted, are now
   refused ("must share the same parametric domain in direction ..."). Products whose directions
   share one tolerance are unchanged. Inherited from the previous release.
+- **`Bspline.multiply` of two or more directions converts a periodic or unclamped direction as a
+  product of one direction does** (#189). It regrouped the open product's knots at the operands'
+  larger tolerance before the conversion, so two knots of the product farther apart than its own
+  tolerance but closer than an operand's (large where that operand has far exterior knots) became
+  one: the product missed `f g` near that knot (by `9e-4` in the issue's case) with no exception,
+  or, past `degree + 1` copies, was refused ("a knot may repeat at most ..."), where the product of
+  the same operands in one direction is exact. The knots are now grouped at the product's own
+  tolerance on every path, so such a product keeps both knots and its knot vector differs from the
+  previous release's there. Products whose knots lie farther apart than both tolerances are
+  unchanged. Inherited from the previous release.
 - **`create_uniform_periodic_knots` (and the periodic `create_uniform_space`) returns a periodic
   knot vector for every continuity.** For `1 <= continuity <= degree - 2` it extended the repeated
   interior knots past both ends by distinct, evenly spaced knots, so `K[i + n m] = K[i] + L` (`n`
