@@ -1994,12 +1994,12 @@
   product of one direction does** (#189). It regrouped the open product's knots at the operands'
   larger tolerance before the conversion, so two knots of the product farther apart than its own
   tolerance but closer than an operand's (large where that operand has far exterior knots) became
-  one: the product missed `f g` near that knot (by `9e-4` in the issue's case) with no exception,
-  or, past `degree + 1` copies, was refused ("a knot may repeat at most ..."), where the product of
-  the same operands in one direction is exact. The knots are now grouped at the product's own
-  tolerance on every path, so such a product keeps both knots and its knot vector differs from the
-  previous release's there. Products whose knots lie farther apart than both tolerances are
-  unchanged. Inherited from the previous release.
+  one: the product missed `f g` near that knot with no exception, or, past `degree + 1` copies, was
+  refused ("a knot may repeat at most ..."), where the product of the same operands in one
+  direction is exact. The knots are now grouped at the product's own tolerance on every path, as
+  in one direction, so such a product keeps both knots where its one-direction counterpart does,
+  and its knot vector differs from the previous release's there. Products whose knots lie farther
+  apart than both tolerances are unchanged. Inherited from the previous release.
 - **`create_uniform_periodic_knots` (and the periodic `create_uniform_space`) returns a periodic
   knot vector for every continuity.** For `1 <= continuity <= degree - 2` it extended the repeated
   interior knots past both ends by distinct, evenly spaced knots, so `K[i + n m] = K[i] + L` (`n`
