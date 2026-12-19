@@ -121,17 +121,22 @@ double to_open_ops(const bspline::Bspline<T>& b) {
   return ops;
 }
 
-/// Work of `to_periodic`, for the GIL decision only: each direction converted solves its change of
-/// basis by a dense Householder QR of the `(n, k)` matrix that maps the `k` periodic coefficients
-/// to the `n` open ones (`to_periodic_1d`), `n` the direction's rows and `k = n - c - 1` for seam
-/// continuity `c <= degree - 1`, so `k >= n - degree`. Reflector `j` updates the `k - j - 1`
-/// columns right of it over `n - j >= k - j` rows, a product and a rank-one update of a
-/// multiply-add each per entry, `2 (k - j) (k - j - 1)` at least; summed, `(2 / 3) (k^3 - k)`.
-/// Eigen's blocked form applies each block of reflectors with at least as many. A lower bound: it
-/// leaves out the matrix's assembly, the right-hand side and the residual check. Zero when the
-/// count is not the dimension or nothing is converted, which the call refuses before any work; a
-/// continuity out of range is refused when its direction is reached, so only the directions
-/// converted before it count.
+/// Work of `to_periodic`, for the GIL decision only: a lower bound on the operations of a call that
+/// completes, over the directions converted in order, an operation being one arithmetic operation
+/// or comparison on a scalar. A direction of `n` rows and degree `p` is converted in its clamped
+/// form (`to_periodic_1d`), of `k >= n - 2 p` rows: of the `n + p + 1` knots at most `2 p + 1` lie
+/// at or before the domain start, at most as many at or after its end, and the clamped form keeps
+/// the others with `2 p + 2` copies of the ends. The change of basis is formed from the Oslo rows
+/// of those `k` functions, each on a full band of the recurrence (`bspline::detail::oslo_band`; a
+/// clamped knot is never before the periodic vector's domain): `p (p + 1) / 2` entries each, of
+/// eight operations (three differences, two quotients, two products and a sum). The residual then
+/// takes, for each of the `k` rows and of the `rest` values the other extents and the coordinates
+/// hold, a multiply-add for each nonzero of the row, at least one since its entries sum to one, and
+/// a difference. The clamping, the copy, the QR of the block and its solve are left out. The later
+/// directions see the direction at its periodic extent, at least `k - p`. Zero when the count is
+/// not the dimension or nothing is converted, which the call refuses before any work; a continuity
+/// out of range is refused when its direction is reached, so only the directions converted before
+/// it count. A direction refused for its knots or its values costs less than is counted.
 template <class T>
 double to_periodic_ops(const bspline::Bspline<T>& b,
                        const std::vector<std::optional<long long>>& continuity) {
@@ -140,6 +145,7 @@ double to_periodic_ops(const bspline::Bspline<T>& b,
   }
   const bspline::BsplineSpace<T> whole = b.space();
   double ops = 0.0;
+  auto values = static_cast<double>(b.size());
   for (std::size_t d = 0; d < b.dim(); ++d) {
     const bspline::BsplineSpace1D<T>& space = whole.spaces()[d];
     if (space.periodic() || !continuity[d].has_value()) {
@@ -151,9 +157,13 @@ double to_periodic_ops(const bspline::Bspline<T>& b,
     if (c < 0 || c > p - 1) {
       return ops;  // refused once its direction is reached, after the earlier conversions
     }
-    // At least 1: a space holds at least `degree + 1` functions (its constructor refuses fewer).
-    const auto k = static_cast<double>(static_cast<long long>(b.shape()[d]) - p);
-    ops += 2.0 / 3.0 * (k * k * k - k);
+    // At least 1, so that a short direction still counts one row: `shape - 2 degree` is not
+    // positive below `2 degree + 1` functions.
+    const double k =
+        (std::max)(static_cast<double>(static_cast<long long>(b.shape()[d]) - 2 * p), 1.0);
+    const double rest = values / static_cast<double>(b.shape()[d]);
+    ops += k * (static_cast<double>(4 * p * (p + 1)) + 2.0 * rest);
+    values = rest * (std::max)(k - static_cast<double>(p), 1.0);
   }
   return ops;
 }

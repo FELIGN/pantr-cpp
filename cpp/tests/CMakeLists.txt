@@ -41,6 +41,7 @@ set(_pantr_test_sources
     test_bspline_space_nd.cpp
     test_bspline.cpp
     test_bspline_knot_insertion.cpp
+    test_bspline_periodic_projection.cpp
     test_bspline_knot_removal.cpp
     test_bspline_degree.cpp
     test_bspline_derivative.cpp

@@ -982,8 +982,9 @@
     2.0 is outside"), `True` as `1`, and list every out-of-domain knot to insert at full
     precision without NumPy's array formatting. `insert_knots` checks that every direction's
     `new_knots` is one-dimensional before inserting any.
-  - A singular least-squares system in `to_periodic` would raise `ValueError` "Singular matrix"
-    (`numpy.linalg.LinAlgError`, a `ValueError` subclass, before); no input reaching it was found.
+  - A singular least-squares system in `to_periodic` would raise `ValueError` naming periodic
+    control points past the largest finite value (`numpy.linalg.LinAlgError`, a `ValueError`
+    subclass, before); no input reaching it was found.
 - **Inputs outside the annotated types, and calls with two invalid arguments, in `Bspline` and
   `SpanwiseElementExtraction`** can raise another exception or message than
   before: a conversion error (of an index, a real value, a Lagrange variant or the orders) is
@@ -1536,6 +1537,31 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`to_periodic` gives the right verdict on a knot vector that is not clamped** (found with issue
+  #176). An open knot vector without `degree + 1` equal knots at an end was converted with the
+  matrix of its clamped form wherever the two held as many functions, and with a second change of
+  basis otherwise: a periodic spline could be refused as not smooth enough at the seam, and a
+  spline that is not periodic could be accepted and converted, without a warning, to a different
+  function. The conversion now clamps the open form first (as `to_open_bspline` does), which leaves
+  its spline unchanged, and converts the clamped form; its seam test now runs on every input. The
+  C++ `to_periodic_1d` refuses a clamped vector with more than `degree + 1` copies of an end or with
+  a distinct knot within the tolerance of one, as it refuses the same knots in a vector that is not
+  clamped; no space holds either. It also refuses knots out of order, in a space's words (it
+  converted most of them, some to a different spline and some to a knot vector no space holds), and
+  an interior knot of more than `degree + 1` copies, in a space's words (it was refused with
+  "Singular matrix"); and, in words of its own, a ghost knot of the periodic vector within the
+  tolerance of the domain start, or of the domain end where that class then holds more than
+  `degree` knots, which it converted to a vector no space holds.
+- **`to_periodic` converts a periodic spline at any finite scale where its open form is exact**
+  (found with issue #176). The periodic control points were solved and graded in the units of the
+  input, so control points near the largest double could overflow inside the solve, and the
+  tolerance of ones below about `2^-1034` underflowed to zero, refusing a conversion that was exact.
+  Each coordinate is now solved and graded in units of a power of two near its own largest
+  magnitude. A coordinate of finite control points whose periodic ones do not fit the type raises
+  `ValueError` saying so; it was returned as infinities or NaN, which read as the policy for a
+  non-finite input. An open form computed below the smallest normal number (by `to_open_bspline`,
+  say) carries an absolute rounding that no budget relative to the net covers, and can still be
+  refused.
 - **`Bspline.elevate_degree` no longer amplifies rounding** (issue #163). Its kernel, Piegl and
   Tiller's algorithm A5.9, ended with inverse knot insertions whose weights leave [0, 1], and the
   error grew with the degree and with the ratios of neighboring knot spans: a degree-15 curve on
@@ -1563,6 +1589,22 @@
   above 61 (and of the degree-preserving derivative above it) is unchanged, but its message no
   longer says that binomial coefficients would wrap: the kernel computes none, and the message
   states the limit as the largest degree B-spline elevation accepts.
+- **Converting a spline to periodic form takes time and memory linear in the number of control
+  points** (issue #176), and with it `elevate_degree`, `insert_knots` and `subdivide` of a periodic
+  direction and `to_periodic`; `reduce_degree` and the derivative of a periodic rational B-spline
+  make the same conversion, but have larger costs of their own. The periodic control points solve a
+  least-squares system, which was held as a dense matrix and factored by a dense QR, cubic in time
+  and quadratic in memory. Its matrix is the identity but for one block of `2 g` rows and `g`
+  columns, `g` at most the degree, whatever the number of control points: the rows of the identity
+  are now copied and the block alone is factored, by the same Householder QR. The results agree
+  with the previous ones to rounding. The tolerances are unchanged, so on a clamped knot vector of
+  control points of normal magnitude what was refused still is, but for a residual within rounding
+  of its tolerance; nets near the largest double or below the smallest normal one now convert (see
+  the entry on scale under Fixed). The refusals of a clamped vector with more than `degree + 1`
+  copies of an end, of a periodic vector of fewer than `degree + 1` functions and of periodic
+  control points past the largest finite value are new; a knot within the tolerance of a domain
+  end, held only by a space built with `snap_knots=False`, is refused in new words, those of
+  `to_open_bspline` (for a vector that is not clamped, see the entry on `to_periodic` under Fixed).
 - **`BsplineSpace1D.insert_knots` and `subdivide` keep a periodic space periodic** (issue #159).
   They returned a non-periodic space over the merged knots, with more basis functions (11 in place
   of 9 for one knot inserted into a periodic space of degree 2 with 8), and a knot inserted near
