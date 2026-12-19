@@ -1550,7 +1550,8 @@
   converted most of them, some to a different spline and some to a knot vector no space holds), and
   an interior knot of more than `degree + 1` copies, in a space's words (it was refused with
   "Singular matrix"); and, in words of its own, a ghost knot of the periodic vector within the
-  tolerance of the domain start or of the domain end, which it converted to a vector no space holds.
+  tolerance of the domain start, or of the domain end where that class then holds more than
+  `degree` knots, which it converted to a vector no space holds.
 - **`to_periodic` converts a periodic spline at any finite scale where its open form is exact**
   (found with issue #176). The periodic control points were solved and graded in the units of the
   input, so control points near the largest double could overflow inside the solve, and the
