@@ -1331,11 +1331,10 @@ TEST_CASE("product: the refusal of a periodic seam names the direction that carr
 
 TEST_CASE_TEMPLATE("product: a periodic degree-0 repeat in a surface keeps its values", T, double,
                    float) {
-  // Issue #82 on the multi-direction path, which groups the open product knots at the operands'
-  // tolerance rather than the product space's own. The periodic degree-0 direction of the
-  // reproduction (a double knot in f) is paired with an open linear direction, placed first and
-  // then second. Oracle as in the reproduction's test, under the converted route's bound. Both
-  // operand orders, rational and not.
+  // Issue #82 on the multi-direction path. The periodic degree-0 direction of the reproduction (a
+  // double knot in f) is paired with an open linear direction, placed first and then second.
+  // Oracle as in the reproduction's test, under the converted route's bound. Both operand orders,
+  // rational and not.
   const Dir repeat{{0.0, 0.5, 0.5, 1.0}, 0, true};
   const Dir simple{{0.0, 0.5, 1.0}, 0, true};
   const Dir linear{{0.0, 0.0, 0.4, 1.0, 1.0}, 1};
