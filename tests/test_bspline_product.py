@@ -1433,6 +1433,139 @@ class TestHighDegreeConvertedProduct:
         )
 
 
+def _interleaved_fastest_seconds(operands: list[Bspline], rounds: int) -> list[float]:
+    """Return each operand's fastest ``f.multiply(f)`` in CPU seconds, timed in interleaved rounds.
+
+    Each round times every operand once (:func:`_fastest_product_seconds`), and each operand keeps
+    its fastest round: a burst of load on a shared host lasting a round reaches every operand of
+    it, so it cannot move a ratio alone, as in ``TestManyIntervalProduct``.
+    """
+    times = [math.inf] * len(operands)
+    for _ in range(rounds):
+        for k, f in enumerate(operands):
+            times[k] = min(times[k], _fastest_product_seconds(f, 1))
+    return times
+
+
+_CONVERSION_GROWTH_BAR = 15.0
+"""The largest cost ratio of the periodic products of degree 56 and 32 (issue #187).
+
+The product of a uniform periodic degree-``p`` operand over ``p + 1`` intervals has degree
+``r = 2p`` and about ``p^2`` coefficients ``n``. Work that follows the band costs about
+``n r^2``, so ``(56 / 32)^4``, about 9.4; the dense product of two ``n`` by ``n`` Oslo matrices
+cost ``n^3``, ``(56 / 32)^6``, about 29. The bar between them is a heuristic margin of about 1.6
+over the banded model, for timer noise and the terms the model leaves out.
+"""
+
+_NON_FINITE_COST_BAR = 3.0
+"""The largest cost ratio of a product with one non-finite control point to the finite one.
+
+A heuristic margin for timer noise: a coordinate holding a NaN or an infinity is not solved in a
+least-squares step, so its product does no more work than the finite one, a ratio of at most
+about 1. Its solves falling to a dense SVD gave about 20x periodic and 50x open (issue #188).
+"""
+
+
+class TestConvertedProductCostFollowsTheBand:
+    """Issue #187: the periodic conversion forms its system by banded products of Oslo rows."""
+
+    @pytest.mark.slow
+    def test_cost_grows_as_the_band_not_as_a_dense_product(self) -> None:
+        """Periodic degree 56 over 57 intervals costs within 15x of degree 32 over 33.
+
+        The conversion formed its system by a dense product of two Oslo matrices, cubic in the
+        number of coefficients, which broke the bar; see ``_CONVERSION_GROWTH_BAR`` for the
+        models. The ratio is measured, never a time.
+        """
+        operands = [_uniform_converted_bspline(p, periodic=True) for p in (32, 56)]
+        t_low, t_high = _interleaved_fastest_seconds(operands, 3)
+        ratio = t_high / t_low
+        assert ratio <= _CONVERSION_GROWTH_BAR, (
+            f"degree 56 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s "
+            f"(bar {_CONVERSION_GROWTH_BAR}x)"
+        )
+
+
+def _with_one_point(f: Bspline, value: float) -> Bspline:
+    """Return ``f`` with its control point 3 set to ``value`` in every coordinate."""
+    ctrl = f.control_points.copy()
+    ctrl[3] = value
+    return Bspline(f.space, ctrl)
+
+
+def _two_coordinate_operand(kind: str, degree: int) -> Bspline:
+    """Return a scalar operand of ``kind`` ``open``, ``periodic`` or ``unclamped``, two coordinates.
+
+    The first coordinate is the scalar operand of that kind, the second a copy of it, so a
+    non-finite value put in the second leaves the first's product to compare against.
+    """
+    f = (
+        _uniform_open_bspline(degree)
+        if kind == "open"
+        else _uniform_converted_bspline(degree, periodic=kind == "periodic")
+    )
+    return Bspline(f.space, np.repeat(f.control_points, 2, axis=-1))
+
+
+class TestNonFiniteControlPoints:
+    """Issue #188 (merged into #187): a NaN or infinite control point and the least-squares steps.
+
+    The policy, as ``Bspline.multiply`` states it: a NaN or an infinity is not refused. In each
+    direction re-expressed by least squares (the projection onto the minimal knots, the conversion
+    to periodic or unclamped form), a coordinate whose right-hand side holds one is NaN throughout
+    that step's result and is not solved; the other coordinates are solved as for finite data.
+    """
+
+    @pytest.mark.parametrize("kind", ["open", "periodic", "unclamped"])
+    @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf], ids=["nan", "inf", "-inf"])
+    def test_the_coordinate_is_nan_and_the_others_are_the_product(
+        self, kind: str, value: float
+    ) -> None:
+        """One coordinate holds a non-finite point: it is NaN throughout, the other is ``f f``.
+
+        Degree 3 over 4 intervals: the open product is projected (its minimal multiplicity 4 is
+        below the Bézier form's 7), and the periodic and unclamped ones are converted, so every
+        least-squares step runs. The oracle of the finite coordinate is the operand evaluated and
+        squared, at the suite's ``multiply`` tolerance.
+        """
+        f = _two_coordinate_operand(kind, 3)
+        ctrl = f.control_points.copy()
+        ctrl[3, 1] = value
+        g = Bspline(f.space, ctrl)
+        h = g.multiply(g)
+        assert np.isnan(h.control_points[:, 1]).all(), h.control_points[:, 1]
+        finite = Bspline(h.space, np.ascontiguousarray(h.control_points[:, :1]))
+        pts = np.linspace(0.0, 1.0, 101)
+        np.testing.assert_allclose(
+            finite.evaluate(pts).reshape(-1), f.evaluate(pts)[:, 0] ** 2, rtol=1e-11, atol=1e-11
+        )
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("kind", ["periodic", "open"])
+    @pytest.mark.parametrize("value", [math.nan, math.inf], ids=["nan", "inf"])
+    def test_cost_is_that_of_the_finite_product(self, kind: str, value: float) -> None:
+        """Degree 40 with one non-finite point costs within 3x of the finite operand.
+
+        The reproductions of issue #188: a periodic and an open uniform operand of degree 40 over
+        41 intervals, control point 3 made NaN or infinite. Its least-squares solves declined the
+        non-finite right-hand side for a dense SVD, cubic in the system's size. See
+        ``_NON_FINITE_COST_BAR``. The ratio is measured, never a time.
+        """
+        f = (
+            _uniform_open_bspline(40)
+            if kind == "open"
+            else _uniform_converted_bspline(40, periodic=True)
+        )
+        g = _with_one_point(f, value)
+        assert np.isnan(g.multiply(g).control_points).all()
+        t_finite, t_bad = _interleaved_fastest_seconds([f, g], 3)
+        ratio = t_bad / t_finite
+        assert ratio <= _NON_FINITE_COST_BAR, (
+            f"{kind} with {value} took {t_bad:.3g} s, {ratio:.1f}x the finite {t_finite:.3g} s "
+            f"(bar {_NON_FINITE_COST_BAR}x)"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Boundary conversion of a product of several directions
 # ---------------------------------------------------------------------------
