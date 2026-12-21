@@ -1464,8 +1464,12 @@ class Bspline:
         unclamped products.
 
         NaN and infinite control points (weights included) are not refused. The
-        Bernstein product carries them to the control points whose formula reads
-        them, and in each least-squares step above (the projection, the conversion)
+        Bernstein product carries a non-finite coefficient of an operand's Bézier
+        form to the control points whose formula reads it; an operand brought to
+        that form by knot insertion, or from periodic to open form, can spread one
+        non-finite control point to Bézier coefficients that do not depend on it,
+        so the product's non-finite entries can reach beyond those depending on
+        the point. In each least-squares step above (the projection, the conversion)
         a column of control points along the direction, at one coordinate and one
         index of the other directions, whose right-hand side holds a NaN or an
         infinity is NaN throughout and is not solved; the other columns are solved
