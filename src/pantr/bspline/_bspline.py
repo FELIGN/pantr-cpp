@@ -642,7 +642,9 @@ class Bspline:
                 higher degree than the original. Defaults to ``False``.
 
         Returns:
-            Bspline: A new B-spline representing the derivative.
+            Bspline: A new B-spline representing the derivative. A periodic direction's
+                space keeps the ``tolerance`` its knots are grouped at: the input's, or for a
+                rational B-spline that of the direction's open form.
 
         Raises:
             ValueError: If ``direction`` is out of range ``[0, dim)``.
@@ -1447,7 +1449,9 @@ class Bspline:
                 same dimension, dtype, rank, and parametric domain as ``self``.
 
         Returns:
-            Bspline: A new B-spline representing ``self * other``.
+            Bspline: A new B-spline representing ``self * other``. A periodic direction's
+                space has the ``tolerance`` of the open product's space, at which its knots
+                are grouped.
 
         Raises:
             ValueError: If the operands have different dimensions.
@@ -1550,7 +1554,7 @@ class Bspline:
 
         Returns:
             Bspline | None: The reversed B-spline, or ``None`` when
-            ``in_place=True``.
+            ``in_place=True``. A reversed periodic direction keeps its ``tolerance``.
 
         Raises:
             ValueError: If ``direction`` is out of range ``[0, dim)``.

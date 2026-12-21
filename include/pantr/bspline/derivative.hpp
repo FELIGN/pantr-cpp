@@ -140,11 +140,12 @@ void check_periodic_derivative_seam(const BsplineSpace1D<T>& space, std::size_t 
 /// `p >= 2` (`check_no_class_exceeds_degree_plus_one`; degree 0 is not limited). In a class of
 /// `m > degree + 1` knots starting at index `a`, the functions `a .. a + m - degree - 2` have all
 /// their `degree + 2` knots in the class, so they are identically zero once the class is snapped
-/// onto one value, which the space built from the result does; each other function keeps its knots,
-/// since it reaches at most `degree + 1` copies of the class and that many remain. Dropping those
-/// functions and as many copies therefore leaves the spline unchanged, whatever their control
-/// points: those are the masked zeros of `derivative_ctrl_1d` where the original's knots of the
-/// class are equal (a snapped space), and can be large where they are not (`snap_knots = false`).
+/// onto one value, which a space built from a snapped input's result does; each other function
+/// keeps its knots, since it reaches at most `degree + 1` copies of the class and that many remain.
+/// Dropping those functions and as many copies therefore leaves the spline unchanged, whatever
+/// their control points: those are the masked zeros of `derivative_ctrl_1d` where the original's
+/// knots of the class are equal (a snapped space), and can be large where they are not
+/// (`snap_knots = false`).
 ///
 /// One case is not met: in a space built with `snap_knots = false`, a class whose knots chain
 /// over more than the tolerance can split into two classes once a middle copy is dropped, and the
