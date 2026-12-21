@@ -1471,8 +1471,10 @@ class Bspline:
         infinity is NaN throughout and is not solved; the other columns are solved
         as for finite data. So where every direction is re-expressed, a coordinate
         holding a non-finite control point of a function of non-empty support is
-        NaN in every control point; in a direction that is not, an infinity can
-        stay infinite. The coefficient of a function of empty support (a degree-0
+        NaN in every control point. Where some direction is re-expressed, every
+        column along it that holds the point is NaN, so no infinity is left in
+        that coordinate; an infinity stays infinite only where no direction is
+        re-expressed. The coefficient of a function of empty support (a degree-0
         operand's repeated knot) is not read, whatever its value.
 
         Args:
