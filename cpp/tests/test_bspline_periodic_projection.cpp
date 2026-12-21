@@ -1003,20 +1003,17 @@ TEST_CASE("periodic projection: the seam budget refuses just outside it and not 
 
 TEST_CASE("periodic projection: fewer periodic functions than degree + 1 are refused") {
   // One Bezier interval closed at C^(p-1): one periodic function, which no periodic space of
-  // degree p holds and whose block would overlap the identity. Refused in the words of the space
-  // that would refuse it: at degree 1 the vector is ordered but too short; above, its ghost knots
-  // run backwards.
-  for (const auto& [p, message] :
-       std::vector<std::pair<int, const char*>>{{1, "Not enough knots for the specified degree"},
-                                                {3, "knots must be non-decreasing"},
-                                                {5, "knots must be non-decreasing"}}) {
+  // degree p holds and whose block would overlap the identity. Refused for its count, in the words
+  // of the space that would refuse it, at every degree: at degree 1 the vector is ordered but too
+  // short, and above, its ghost knots run backwards, which the count is checked ahead of.
+  for (const int p : {1, 3, 5}) {
     CAPTURE(p);
     const std::vector<double> knots = bspline_test::clamped_runs(p, {});
     const std::vector<double> net(static_cast<std::size_t>(p) + 1, 1.0);
     CHECK_THROWS_WITH_AS(
         static_cast<void>(bs::to_periodic_1d<double>(
             sp(knots), p, mdview<const double, 2>(net.data(), net.size(), 1), 1, 1e-9)),
-        doctest::Contains(message), pantr::value_error);
+        "Not enough knots for the specified degree", pantr::value_error);
   }
 }
 
