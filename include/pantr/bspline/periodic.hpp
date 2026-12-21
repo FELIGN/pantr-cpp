@@ -831,17 +831,15 @@ template <StorageFloat T>
   // around the tile and the `m_bdy` copies of the domain end, so the tile, `size - degree - 1`
   // less the ghosts, is the number of functions the vector is built for. A tile shorter than the
   // ghosts leaves the vector unsorted, which the order check would refuse in other words first.
-  const std::size_t n_built =
-      t_per.size() - pu - 1 - static_cast<std::size_t>(static_cast<long long>(p) + 1 - m_bdy);
-  if (n_built < pu + 1) {
+  // The count `num_basis` reads under `tol` below is never smaller: the `m_bdy` copies of the
+  // domain start are one class, and a ghost rounded into it only adds to it.
+  const auto ghosts = static_cast<std::ptrdiff_t>(static_cast<long long>(p) + 1 - m_bdy);
+  const std::size_t n_full = t_per.size() - pu - 1;
+  if (n_full - static_cast<std::size_t>(ghosts) < pu + 1) {
     throw value_error("Not enough knots for the specified degree");
   }
   detail::check_knots_and_degree<T>(t_per, p);
-  const long long n_per_count = num_basis<T>(t_per, p, true, tol);
-  if (n_per_count < static_cast<long long>(p) + 1) {
-    throw value_error("Not enough knots for the specified degree");
-  }
-  const auto n_per = static_cast<std::size_t>(n_per_count);
+  const auto n_per = static_cast<std::size_t>(num_basis<T>(t_per, p, true, tol));
 
   // The block is cut by `g = degree + 1 - m_bdy` ghost knots at each end (`periodic_rows` takes
   // `g` as the functions past `n_per`), while `n_per` counts the copies of the domain start under
@@ -849,8 +847,6 @@ template <StorageFloat T>
   // and the vector then defines no periodic space. One rounded into the class of the domain end
   // leaves the start's count intact; a space holds that vector unless the class then holds more
   // than `degree` knots (`check_periodic_seam`), and only then is it refused.
-  const auto ghosts = static_cast<std::ptrdiff_t>(static_cast<long long>(p) + 1 - m_bdy);
-  const std::size_t n_full = t_per.size() - pu - 1;
   if (n_full != n_per + static_cast<std::size_t>(ghosts)) {
     throw value_error(detail::ghost_in_end_class_message(
         "start", py_repr_of<T>(knots[pu]), tol,
