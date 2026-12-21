@@ -1371,10 +1371,11 @@ class TestHighDegreeConvertedProduct:
         The conversion from open form solves a least-squares system through the ghost knot
         vector and the wrap. Its banded QR used to be refused by a rank certificate between these
         degrees, though the system has full column rank, and the dense SVD it then fell to, cubic
-        in the system's size, broke the 10x the ticket allows. Without the dense SVD the cost is
-        that of the conversion's dense product of Oslo matrices, cubic in the system's size:
-        (1721 / 1121)^3, about 3.6, for the 1721 by 1681 and 1121 by 1089 systems of these two
-        products. The ratio is measured, never a time.
+        in the system's size, broke the 10x the ticket allows. Without the dense SVD the cost was
+        at most that of the conversion's dense product of Oslo matrices, cubic in the system's
+        size: (1721 / 1121)^3, about 3.6, for the 1721 by 1681 and 1121 by 1089 systems of these
+        two products (that product is banded since issue #187). The ratio is measured, never a
+        time.
         """
         low = _uniform_converted_bspline(32, periodic=True)
         high = _uniform_converted_bspline(40, periodic=True)

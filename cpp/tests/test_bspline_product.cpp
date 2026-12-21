@@ -2502,16 +2502,24 @@ TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: keeps a singular value the SVD 
 
 namespace {
 
-/// A matrix held by its banded rows, with the storage the view points into.
+/// A matrix held by its banded rows and dense trailing columns, with the storage the view points
+/// into.
 template <class T>
 struct OwnedBands {
   std::vector<T> values;
   std::vector<std::int64_t> first_col;
   Eigen::Index width;
   Eigen::Index cols;
+  std::vector<T> border{};
+  Eigen::Index border_cols{0};
 
   [[nodiscard]] la::BandedRows<T> view() const {
-    return {.values = values, .first_col = first_col, .width = width, .cols = cols};
+    return {.values = values,
+            .first_col = first_col,
+            .width = width,
+            .cols = cols,
+            .border = border,
+            .border_cols = border_cols};
   }
 };
 
@@ -2599,6 +2607,160 @@ TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: a non-finite banded entry is re
   CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(bands.view(), b).has_value());
   CHECK_THROWS_WITH_AS(static_cast<void>(la::lstsq_known_rank_banded<T>(bands.view(), b)),
                        "SVD did not converge in Linear Least Squares", pantr::value_error);
+}
+
+namespace {
+
+/// The eight by six matrix of the dense-trailing-columns case above, its first four columns held
+/// by banded rows of width 2 and its last two dense. Row `i`'s run starts at column `i / 2`; the
+/// last row's second slot falls on column 4, a dense column, and holds a NaN, which is not an
+/// entry of the matrix.
+template <class T>
+OwnedBands<T> eight_by_six_bordered() {
+  OwnedBands<T> out{
+      .values = {}, .first_col = {}, .width = 2, .cols = 6, .border = {}, .border_cols = 2};
+  for (std::int64_t i = 0; i < 8; ++i) {
+    const std::int64_t j = i / 2;
+    out.first_col.push_back(j);
+    out.values.push_back(T(2));
+    out.values.push_back(i % 2 == 1 && j + 1 < 4 ? T(1) : T(0));
+    out.border.push_back(i < 4 ? T(0.5) : T(0));
+    out.border.push_back(i % 2 == 0 ? T(1) : T(-1));
+  }
+  out.values.back() = std::numeric_limits<T>::quiet_NaN();
+  return out;
+}
+
+/// The dense matrix `eight_by_six_bordered` holds.
+template <class T>
+la::RowMatrix<T> eight_by_six_dense() {
+  std::vector<double> av(8 * 6, 0.0);
+  for (std::size_t i = 0; i < 8; ++i) {
+    const std::size_t j = i / 2;
+    av[i * 6 + j] = 2.0;
+    if (i % 2 == 1 && j + 1 < 4) {
+      av[i * 6 + j + 1] = 1.0;
+    }
+    av[i * 6 + 4] = i < 4 ? 0.5 : 0.0;
+    av[i * 6 + 5] = (i % 2 == 0) ? 1.0 : -1.0;
+  }
+  return matrix_of<T>(8, 6, av);
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("lstsq_known_rank_banded: banded rows with dense columns solve their matrix", T,
+                   double, float) {
+  // Oracle: a solution fixed by construction, X = (j + 1) by row j, B = A X in integers and
+  // halves, so exact in `T`; kappa_2(A) = 25.5 (numpy.linalg.cond), the tolerance
+  // `solve_tolerance` at it. The NaN in a slot past the banded columns is not read.
+  const OwnedBands<T> bands = eight_by_six_bordered<T>();
+  const la::RowMatrix<T> dense = eight_by_six_dense<T>();
+  const std::vector<double> want = {1, 2, 3, 4, 5, 6};
+  Eigen::VectorXd x(6);
+  for (Eigen::Index j = 0; j < 6; ++j) {
+    x(j) = static_cast<double>(j + 1);
+  }
+  const Eigen::VectorXd bd = dense.template cast<double>() * x;
+  la::RowMatrix<T> b(8, 1);
+  b.col(0) = bd.template cast<T>();
+  const double tol = solve_tolerance<T>(6, 25.6, 6.0);
+
+  const std::optional<pantr::NdArray<T>> got = la::try_lstsq_banded_known_rank<T>(bands.view(), b);
+  REQUIRE(got.has_value());
+  CHECK(solution_matches<T>(*got, 6, 1, want, tol));
+  CHECK(solution_matches<T>(la::lstsq_known_rank_banded<T>(dense, b, 2), 6, 1, want, tol));
+  CHECK(same_bits<T>(la::lstsq_min_norm<T>(la::detail::to_dense<T>(bands.view()), b),
+                     la::lstsq_min_norm<T>(dense, b)));
+}
+
+TEST_CASE_TEMPLATE(
+    "lstsq_known_rank_banded: bordered rows it refuses go to the SVD of their matrix", T, double,
+    float) {
+  // Oracle: `lstsq_min_norm` over the dense matrix the bands and dense columns hold, bit for bit,
+  // on each documented refusal: a banded column no row reaches (column 3 emptied), and a non-finite
+  // right-hand side. A non-finite dense entry is refused, and the SVD then refuses it too.
+  const T nan = std::numeric_limits<T>::quiet_NaN();
+  const la::RowMatrix<T> b = matrix_of<T>(8, 1, {1, 2, 3, 4, 5, 6, 7, 8});
+
+  OwnedBands<T> no_col3 = eight_by_six_bordered<T>();
+  la::RowMatrix<T> dense_no_col3 = eight_by_six_dense<T>();
+  for (std::size_t i = 0; i < 8; ++i) {
+    for (std::size_t l = 0; l < 2; ++l) {
+      if (no_col3.first_col[i] + static_cast<std::int64_t>(l) == 3) {
+        no_col3.values[i * 2 + l] = T(0);
+      }
+    }
+  }
+  dense_no_col3.col(3).setZero();
+  CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(no_col3.view(), b).has_value());
+  CHECK(same_bits<T>(la::lstsq_known_rank_banded<T>(no_col3.view(), b),
+                     la::lstsq_min_norm<T>(dense_no_col3, b)));
+
+  la::RowMatrix<T> b_nan = b;
+  b_nan(5, 0) = nan;
+  const OwnedBands<T> bands = eight_by_six_bordered<T>();
+  CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(bands.view(), b_nan).has_value());
+  CHECK(same_bits<T>(la::lstsq_known_rank_banded<T>(bands.view(), b_nan),
+                     la::lstsq_min_norm<T>(eight_by_six_dense<T>(), b_nan)));
+
+  OwnedBands<T> inf_border = eight_by_six_bordered<T>();
+  inf_border.border[7] = std::numeric_limits<T>::infinity();
+  CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(inf_border.view(), b).has_value());
+  CHECK_THROWS_WITH_AS(static_cast<void>(la::lstsq_known_rank_banded<T>(inf_border.view(), b)),
+                       "SVD did not converge in Linear Least Squares", pantr::value_error);
+}
+
+TEST_CASE_TEMPLATE("oslo_rows_product: the banded rows of a product of two Oslo matrices", T,
+                   double, float) {
+  // Oracle: the dense product, in double, of the two dense Oslo matrices (`oslo_matrix_dense`),
+  // the first times the rows of the second from `b_first_row`, as `ghost_to_open` chains them.
+  // The second refines an unclamped knot vector, so its first rows start before column 0 and its
+  // last rows run past the last column. Each entry of the banded product sums three products of
+  // entries in `[0, 1]` whose partial sums stay in `[0, 1]` (the rows are non-negative and the
+  // first matrix's rows sum to 1), five roundings in `T`: the tolerance is `5 u`. The knots are
+  // not dyadic, so the entries are rounded.
+  const int p = 2;
+  const std::vector<T> ghost = cast_all<T>({-0.3, -0.1, 0.0, 0.3, 0.5, 0.7, 1.0, 1.1, 1.3});
+  const std::vector<T> inter =
+      cast_all<T>({-0.3, -0.1, 0.0, 0.0, 0.0, 0.3, 0.5, 0.7, 1.0, 1.0, 1.0, 1.1, 1.3});
+  const std::size_t n_left = 2;
+  const std::span<const T> per_open = std::span<const T>(inter).subspan(n_left, 9);
+  const std::vector<T> open = cast_all<T>({0.0, 0.0, 0.0, 0.3, 0.5, 0.6, 0.6, 0.7, 1.0, 1.0, 1.0});
+  const auto n_ghost = static_cast<std::int64_t>(ghost.size()) - p - 1;
+  const auto n_per_open = static_cast<std::int64_t>(per_open.size()) - p - 1;
+
+  const bs::detail::OsloRows<T> first = bs::detail::oslo_rows<T>(p, per_open, open);
+  const bs::detail::OsloRows<T> second = bs::detail::oslo_rows<T>(p, ghost, inter);
+  REQUIRE(second.first_col.front() < 0);
+  const bs::detail::OsloRows<T> chain =
+      bs::detail::oslo_rows_product<T>(first, n_per_open, second, n_left, n_ghost);
+
+  const pantr::NdArray<T> d1 = bs::detail::oslo_matrix_dense<T>(p, per_open, open);
+  const pantr::NdArray<T> d2 = bs::detail::oslo_matrix_dense<T>(p, ghost, inter);
+  const Eigen::Index rows = static_cast<Eigen::Index>(d1.shape()[0]);
+  const auto m1 = Eigen::Map<const la::RowMatrix<T>>(d1.data(), rows, n_per_open);
+  const auto m2 = Eigen::Map<const la::RowMatrix<T>>(
+      d2.data(), static_cast<Eigen::Index>(d2.shape()[0]), n_ghost);
+  const Eigen::MatrixXd want =
+      m1.template cast<double>() *
+      m2.middleRows(static_cast<Eigen::Index>(n_left), n_per_open).template cast<double>();
+
+  REQUIRE(chain.first_col.size() == static_cast<std::size_t>(rows));
+  const la::BandedRows<T> view{
+      .values = std::span<const T>(chain.alphas.data(), chain.alphas.size()),
+      .first_col = std::span<const std::int64_t>(chain.first_col),
+      .width = static_cast<Eigen::Index>(chain.alphas.shape()[1]),
+      .cols = n_ghost};
+  const la::RowMatrix<T> got = la::detail::to_dense<T>(view);
+  const double tol = 5.0 * unit_roundoff<T>();
+  for (Eigen::Index i = 0; i < rows; ++i) {
+    for (Eigen::Index j = 0; j < n_ghost; ++j) {
+      CAPTURE(i);
+      CAPTURE(j);
+      CHECK(std::abs(static_cast<double>(got(i, j)) - want(i, j)) <= tol);
+    }
+  }
 }
 
 TEST_CASE_TEMPLATE("lstsq_min_norm: a non-finite entry of the matrix is refused", T, double,

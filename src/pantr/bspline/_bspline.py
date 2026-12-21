@@ -1434,10 +1434,11 @@ class Bspline:
         the Bernstein product needs the binomial coefficients of degree ``r_d`` as
         floats, and past that they overflow (``OverflowError``). No size limit is
         imposed. The projection below holds its matrix by its banded rows, so its
-        memory grows as ``m_d (r_d + c_d)`` (symbols below) where its QR answers, and
-        as ``m_d n_d`` where it falls back to the dense SVD; the conversion of a
-        direction that is not open holds several dense matrices of about ``n_d`` by
-        ``n_d``, so its memory grows as ``n_d^2``. The cost is that of three steps. Each
+        memory grows as ``m_d (r_d + c_d)`` where its QR answers, and as ``m_d n_d``
+        where it falls back to the dense SVD; the conversion of a periodic direction
+        holds its system by banded rows and ``k_d`` dense columns (symbols below), so
+        its memory grows as ``n_d (w_d + k_d + c_d)``, and that of an unclamped one
+        holds it dense, ``n_d^2``. The cost is that of three steps. Each
         element's Bernstein product multiplies every coefficient of one operand by
         every coefficient of the other: ``prod_d (p_d + 1) (q_d + 1)`` products per
         element and component. Each direction whose minimal knots differ from the
@@ -1445,22 +1446,31 @@ class Bspline:
         With ``m_d`` the number of Bezier coefficients in the direction, ``n_d`` the
         product's control points there and ``c_d`` the number of coefficients of the
         other directions times the components, it costs ``O(m_d r_d (r_d + c_d))``
-        to build the matrix's banded rows and factor it by a QR. Non-finite control
-        points, or a solution that is not finite, make the QR decline, and the
-        projection is then solved by a dense SVD costing ``O(m_d n_d (n_d + c_d))``,
-        its matrix formed dense. Last, a direction
-        that is not open is converted to its periodic or unclamped form. Its system
-        is formed by a dense matrix product, cubic in ``n_d``. A periodic direction
-        solves it by a banded QR costing ``n_d^2`` operations to scan it plus
-        ``O(n_d (r_d + k_d) (r_d + k_d + c_d))`` to factor it, with ``k_d`` the
-        columns the periodic wrap makes dense
-        and its rows the open product's coefficients in the direction, about
-        ``n_d``: the system has full column rank, so no rank test is needed. A product of
+        to build the matrix's banded rows and factor it by a QR. A solution that is
+        not finite makes the QR decline, and the projection is then solved by a dense
+        SVD costing ``O(m_d n_d (n_d + c_d))``, its matrix formed dense. Last, a
+        direction that is not open is converted to its periodic or unclamped form.
+        Its system is formed as the product of two refinement matrices' banded
+        rows, ``O(n_d r_d^2)``, its rows the open product's coefficients in the
+        direction, about ``n_d``. A periodic direction solves it by a banded QR
+        costing ``O(n_d (w_d + k_d) (w_d + k_d + c_d))``, with ``w_d`` the band width
+        of the system's rows and ``k_d`` the columns the periodic wrap makes dense:
+        the system has full column rank, so no rank test is needed. A product of
         degree 0 whose knots give a basis function of empty support makes it
-        rank-deficient, and it is then solved by a dense SVD costing ``O(n_d^3)``,
-        as are non-finite control points. An unclamped direction keeps the banded
-        QR only where a rank certificate holds and otherwise takes that dense SVD,
-        so from moderate degree on this last step dominates for unclamped products.
+        rank-deficient, and it is then solved by a dense SVD costing ``O(n_d^3)``.
+        An unclamped direction scatters the system dense, ``O(n_d^2)``, keeps the
+        banded QR only where a rank certificate holds and otherwise takes that
+        dense SVD, so from moderate degree on this last step dominates for
+        unclamped products.
+
+        NaN and infinite control points (weights included) are not refused. The
+        Bernstein product carries them to the control points whose formula reads
+        them, and in each least-squares step above (the projection, the conversion)
+        a column of control points along the direction, at one coordinate and one
+        index of the other directions, whose right-hand side holds a NaN or an
+        infinity is NaN throughout and is not solved; the other columns are solved
+        as for finite data. For a scalar curve, any non-finite control point in a
+        projected or converted product makes every control point NaN.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
