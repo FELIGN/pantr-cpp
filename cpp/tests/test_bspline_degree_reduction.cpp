@@ -16,7 +16,6 @@
 
 #include <pantr/bspline/bspline.hpp>
 #include <pantr/bspline/degree.hpp>
-#include <pantr/core/binomial.hpp>
 #include <pantr/core/errors.hpp>
 #include <pantr/tolerance.hpp>
 
