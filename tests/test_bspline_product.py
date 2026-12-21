@@ -2122,8 +2122,8 @@ class TestUnclampedEndsOfDifferentMultiplicity:
 
         The operands' tolerances are ``8 eps32`` times their spans, at most ``2``: at most 32 units,
         below every gap, so the near knot stays apart from the end. Held to the suite's float32
-        ``multiply`` tolerance. A guard on the per-end ghost in float32: before the fix these
-        products already met the bar (observed at these gaps), so this test does not pin #198.
+        ``multiply`` tolerance. The end with the near knot repeats ``2 + 2 = 4`` times and the other
+        ``3``; one multiplicity for both ends gave each 3.
         """
         f32, unit = np.float32, 2.0**-24
         gap = gap_units * unit
@@ -2138,6 +2138,10 @@ class TestUnclampedEndsOfDifferentMultiplicity:
         assert max(sf.tolerance, sg.tolerance) < gap, "premise: the tolerances reach the gap"
         f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
         h = f.multiply(g)
+        knots = h.space.spaces[0].knots
+        near_end, far_end = (1.0, 0.0) if end == "right" else (0.0, 1.0)
+        assert np.count_nonzero(knots == near_end) == 4, knots
+        assert np.count_nonzero(knots == far_end) == 3, knots
         x = np.concatenate([np.array(near), np.linspace(0.0, 1.0, 2001)]).astype(f32)
         np.testing.assert_allclose(
             h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-5
@@ -2222,6 +2226,13 @@ class TestPeriodicDegreeZeroRepeatedSeamIsRefused:
         """Times an unclamped linear operand: the open form refuses the double end."""
         f = self._f()
         g = _random_bspline(BsplineSpace1D(np.array([-0.5, 0.0, 0.5, 1.0, 1.5]), 1), 2)
+        with pytest.raises(ValueError, match=r"^to_open: the domain end 0\.0 has 2 copies"):
+            f.multiply(g)
+
+    def test_times_periodic_degree_0_is_refused_by_the_open_form(self) -> None:
+        """Times a periodic degree-0 one: the seam rule skips degree 0, the open form refuses."""
+        f = self._f()
+        g = _random_bspline(BsplineSpace1D(np.array([0.0, 0.5, 1.0]), 0, True), 2)
         with pytest.raises(ValueError, match=r"^to_open: the domain end 0\.0 has 2 copies"):
             f.multiply(g)
 
