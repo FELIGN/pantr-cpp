@@ -643,15 +643,15 @@ template <StorageFloat T>
 ///
 /// Every operation returning a periodic direction groups, snaps or counts the result's knots at
 /// some tolerance `tol` (the input space's, or, for a product, the open product's), and the result
-/// is built here at that same `tol`, so the classes the space stores, its basis count and its
-/// refusals are the ones the operation computed. A caller that needs the periodic basis count
-/// reads it from the returned space. The constructor would read its tolerance off the periodic
-/// knot vector instead (`knot_tolerance`, `8 eps` times the vector's scale), and the ghost knots
-/// past the domain widen that scale: the tolerance it reads can exceed `tol` and merge knots kept
-/// apart at `tol`, such as a breakpoint near the seam with the seam, so the space refuses a class
-/// of more than `degree + 1` knots or counts a basis the control points do not match (#152, #193,
-/// #194). The knots are stored as given, without the constructor's snapping, since the control
-/// points were computed for them.
+/// is built here at that same `tol`, so its basis count and its refusals (a class of more than
+/// `degree + 1` knots) read the classes the operation computed. A caller that needs the periodic
+/// basis count reads it from the returned space. The constructor would read its tolerance off the
+/// periodic knot vector instead (`knot_tolerance`, `8 eps` times the vector's scale), and the ghost
+/// knots past the domain widen that scale: the tolerance it reads can exceed `tol` and merge knots
+/// kept apart at `tol`, such as a breakpoint near the seam with the seam, so the space refuses a
+/// class of more than `degree + 1` knots or counts a basis the control points do not match (#152,
+/// #193, #194). The knots are stored as given, without the constructor's snapping, since the
+/// control points were computed for them.
 ///
 /// Args:
 ///     knots (std::span<const T>): The periodic knot vector, ghost knots included.

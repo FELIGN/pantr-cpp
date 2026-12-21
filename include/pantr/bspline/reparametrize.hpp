@@ -117,8 +117,7 @@ template <StorageFloat T>
   }
   std::vector<BsplineSpace1D<T>> spaces = whole.spaces();
   // The direction keeps its tolerance, at which `reflected_seam_shift` classed a periodic seam
-  // (`periodic_result_space`): the one the reflected knots give can be larger and merge two of its
-  // classes.
+  // (`periodic_result_space`).
   spaces[d] = old_space.periodic()
                   ? detail::periodic_result_space<T>(std::span<const T>(reflected),
                                                      old_space.degree(), old_space.tolerance())

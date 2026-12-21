@@ -608,9 +608,8 @@ template <StorageFloat T>
   //
   // The converted space carries the open space's tolerance (`periodic_result_space`, which says
   // why), the one the ghost was grouped at, and the periodic basis is counted by that space, so its
-  // classes are the open product's; a larger one, such as the operands', could merge two of them.
-  // The ghost is stored as built,
-  // without the snapping the constructor does; none is owed, since each of its classes is already
+  // classes are the open product's. The ghost is stored as built, without the snapping the
+  // constructor does; none is owed, since each of its classes is already
   // one value. In the domain a class is one open knot. Outside it, each side takes `r + 1 - m <=
   // min(p, q)` knots, `m >= 1 + max(p, q)` that end's multiplicity, while every interior class of
   // the open product repeats at least `1 + min(p, q)` times, so each side holds copies of one open
