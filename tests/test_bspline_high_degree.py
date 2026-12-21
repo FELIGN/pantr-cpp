@@ -6,12 +6,22 @@ names its own limit; the classes below hold each to one or the other, at ``DEGRE
 
 Most operations reach no binomial coefficient of the degree at all: evaluation, the non-rational
 derivative, knot insertion and removal, elevation, restriction, splitting, reversal, slicing,
-subdivision, the periodic conversions, the Bézier and Lagrange extraction operators, the
-hierarchical (THB) space and its extraction, and the approximations. The product forms binomial
-coefficients of the product degree in ``double``, which are finite up to a product degree of 1029,
-where it raises ``OverflowError``; the derivative of a rational B-spline multiplies operands of its
-degree, so it stops there too, at degree 515. The cardinal extraction operators solve a
-Vandermonde-like system and refuse past their own degree, 14 in ``float64``.
+subdivision, the affine transformation, the permutation of directions, the periodic conversions,
+the knot and space factories, the Bézier and Lagrange extraction operators and their application,
+the distribution helpers, the hierarchical (THB) space with its refinement, coarsening,
+tabulation, prolongation and extraction, the CAD constructions that extrude, revolve, sweep or
+blend, and the approximations. The product forms binomial coefficients of the product degree in
+``double``, which are finite up to a product degree of 1029, where it raises ``OverflowError``; the
+derivative of a rational B-spline multiplies operands of its degree, so it stops there too, at
+degree 515. The cardinal extraction operators solve a Vandermonde-like system and refuse past their
+own degree, 14 in ``float64`` and 8 in ``float32``.
+
+The operations on ``float32`` data have a closed-form check only where the data is exact: the knot
+and space factories. The others are held at ``float32`` by no test yet, for want of a tolerance
+derived for it.
+
+Not tested at ``DEGREE``: ``Bspline.plot``, which renders; the MPI-distributed code of
+``pantr.mpi``, which needs a launcher.
 
 Two operations neither work nor refuse at ``DEGREE``, and are recorded as strict expected failures:
 the quasi-interpolants, B-spline and THB.
@@ -39,16 +49,31 @@ from pantr.bspline import (
     MultiLevelExtraction,
     SpanwiseElementExtraction,
     THBSpline,
+    THBSplineSpace,
+    build_local,
+    compute_halo,
+    coupling_graph,
+    create_cardinal_knots,
     create_from_bezier,
+    create_greville_lattice,
     create_thb_space,
+    create_uniform_open_knots,
+    create_uniform_periodic_knots,
+    create_uniform_space,
+    dof_owner,
+    dof_owner_windowed,
     fit_bspline,
     get_greville_abscissae,
     interpolate_bspline,
     l2_project_bspline,
+    make_struct_view,
+    partition_graph,
     quasi_interpolate_bspline,
     quasi_interpolate_thb_spline,
 )
+from pantr.grid import Partition
 from pantr.quad import PointsLattice
+from pantr.transform import AffineTransform
 from tests.test_bincoeff_envelope import WIRING_ATOL
 
 DEGREE: Final = 70
@@ -81,6 +106,12 @@ QI_XFAIL_REASON: Final = (
 
 CARDINAL_LIMIT_MSG: Final = "degree <= 14 in float64"
 """The refusal of the cardinal extraction operators past their own degree limit."""
+
+CARDINAL_LIMIT_MSG_F32: Final = "degree <= 8 in float32"
+"""The same refusal for ``float32`` data, whose limit is lower."""
+
+EXTRACTION_SEED: Final = 20261221
+"""The seed of the random matrices the matrix-free extraction products are applied to."""
 
 
 def _knots(degree: int, intervals: int = 2) -> npt.NDArray[np.float64]:
@@ -115,6 +146,51 @@ def _close(got: npt.ArrayLike, expected: npt.ArrayLike, what: str) -> None:
         atol=WIRING_ATOL,
         err_msg=what,
     )
+
+
+def _axis_line(axis: int, degree: int = DEGREE, rank: int = 2) -> Bspline:
+    """Get the curve that maps ``x`` to the point with ``x`` on ``axis`` and 0 elsewhere."""
+    line = _identity(degree)
+    ctrl = np.zeros((np.asarray(line.control_points).shape[0], rank))
+    ctrl[:, axis] = np.asarray(line.control_points)[:, 0]
+    return Bspline(line.space, ctrl)
+
+
+def _identity_surface() -> Bspline:
+    """Get the map ``(x, y) -> (x, y)`` on ``[0, 1]**2``, of degree ``(DEGREE, 2)``."""
+    space = create_uniform_space([DEGREE, 2], [2, 2])
+    greville = [np.asarray(get_greville_abscissae(axis), dtype=np.float64) for axis in space.spaces]
+    return Bspline(space, np.stack(np.meshgrid(*greville, indexing="ij"), axis=-1))
+
+
+def _thb_identity() -> tuple[THBSplineSpace, THBSplineSpace, npt.NDArray[np.float64]]:
+    """Get the one-level THB space of the identity, its refinement of cell 0 and the identity there.
+
+    Cell 0 of the two-interval space is the unit interval's first half, ``[0, 0.5]``, so the
+    refinement has three active cells: ``[0.5, 1]`` at level 0 and two children of it at level 1.
+    The third value holds the coefficients of the identity in the refined basis: the prolongation
+    of the control points, which is the same function.
+    """
+    identity = _identity()
+    coarse = create_thb_space(identity.space)
+    fine = coarse.refine([0])
+    return coarse, fine, coarse.prolongation_to(fine) @ np.asarray(identity.control_points)
+
+
+def _element_data() -> tuple[
+    SpanwiseElementExtraction, npt.NDArray[np.float64], npt.NDArray[np.float64]
+]:
+    """Get the Bézier extraction of the identity, and each element's local coefficients and answer.
+
+    The answer of element ``e`` is the Bézier control points of the identity on its half of
+    ``[0, 1]``, ``(e + i / DEGREE) / 2`` for ``i = 0..DEGREE``.
+    """
+    identity = _identity()
+    first = identity.space.spaces[0].first_basis_per_interval()
+    coefficients = np.asarray(identity.control_points, dtype=np.float64).ravel()
+    local = np.stack([coefficients[i : i + DEGREE + 1] for i in first])
+    bezier = np.stack([0.5 * cell + 0.5 * np.arange(DEGREE + 1) / DEGREE for cell in range(2)])
+    return SpanwiseElementExtraction(identity.space, "bezier"), local, bezier
 
 
 class TestEvaluation:
@@ -443,3 +519,507 @@ class TestHierarchical:
             create_thb_space(_identity().space),
         )
         _close(got.evaluate(POINTS.reshape(-1, 1)), POINTS, "quasi_interpolate_thb_spline")
+
+
+class TestTransformations:
+    """The affine transformation and the permutation of directions keep the map's closed form."""
+
+    def test_transform(self) -> None:
+        """``(x, 0)`` scaled by ``(2, 3)`` and shifted by ``(1, 2)`` is ``(2x + 1, 2)``."""
+        curve = _axis_line(0)
+        affine = AffineTransform.translation([1.0, 2.0]) @ AffineTransform.scaling([2.0, 3.0])
+
+        moved = curve.transform(affine)
+
+        assert moved.degree == (DEGREE,)
+        _close(
+            moved.evaluate(POINTS), np.stack([2.0 * POINTS + 1.0, np.full(5, 2.0)], 1), "transform"
+        )
+        _close(curve.evaluate(POINTS), np.stack([POINTS, np.zeros(5)], axis=1), "original kept")
+
+    def test_transform_in_place(self) -> None:
+        """The in-place transformation returns ``None`` and moves the curve itself."""
+        curve = _axis_line(0)
+
+        assert curve.transform(AffineTransform.scaling([2.0, 3.0]), in_place=True) is None
+        _close(curve.evaluate(POINTS), np.stack([2.0 * POINTS, np.zeros(5)], axis=1), "in place")
+
+    def test_transform_rational(self) -> None:
+        """A rational identity with weight 2, translated by 1, is ``x + 1``."""
+        plain = _identity()
+        ctrl = np.asarray(plain.control_points)
+        weights = np.full_like(ctrl, 2.0)
+        curve = Bspline(
+            plain.space, np.concatenate([ctrl * weights, weights], axis=1), is_rational=True
+        )
+
+        moved = curve.transform(AffineTransform.translation([1.0]))
+
+        _close(moved.evaluate(POINTS), POINTS + 1.0, "rational transform")
+
+    def test_permute_directions(self) -> None:
+        """Swapping the directions of ``(x, y) -> (x, y)`` swaps the degrees and the arguments."""
+        surface = _identity_surface()
+        points = np.stack([POINTS, POINTS[::-1]], axis=1)
+
+        swapped = surface.permute_directions([1, 0])
+
+        assert swapped.degree == (2, DEGREE)
+        _close(surface.evaluate(points), points, "original")
+        _close(swapped.evaluate(points[:, ::-1]), points, "permute_directions")
+
+    def test_permute_directions_in_place(self) -> None:
+        """The in-place permutation returns ``None`` and swaps the surface's own degrees."""
+        surface = _identity_surface()
+
+        assert surface.permute_directions([1, 0], in_place=True) is None
+        assert surface.degree == (2, DEGREE)
+
+
+class TestConstructions:
+    """The CAD constructions that extrude, sweep, revolve or blend a degree-``DEGREE`` curve."""
+
+    def test_create_extrusion(self) -> None:
+        """Extruding ``(x, 0)`` by ``(0, 1)`` is the map ``(x, t) -> (x, t)``."""
+        surface = cad.create_extrusion(_axis_line(0), [0.0, 1.0, 0.0])
+        points = np.stack([POINTS, POINTS[::-1]], axis=1)
+
+        assert surface.degree == (DEGREE, 1)
+        _close(surface.evaluate(points), points, "create_extrusion")
+
+    @pytest.mark.parametrize("trajectory_degree", [2, DEGREE])
+    def test_create_sweep(self, trajectory_degree: int) -> None:
+        """Sweeping ``(x, 0)`` along ``(0, t)`` is the map ``(x, t) -> (x, t)``."""
+        surface = cad.create_sweep(_axis_line(0), _axis_line(1, trajectory_degree))
+        points = np.stack([POINTS, POINTS[::-1]], axis=1)
+
+        assert surface.degree == (DEGREE, trajectory_degree)
+        _close(surface.evaluate(points), points, f"create_sweep, trajectory {trajectory_degree}")
+
+    def test_create_revolution(self) -> None:
+        """A quarter turn about the z axis takes ``(x, 0, 0)`` along the arc of radius ``x``.
+
+        The oracle is geometric: every point of the surface is at distance ``x`` from the axis, in
+        the plane ``z = 0``, and the arc starts at ``(x, 0, 0)`` and ends at ``(0, x, 0)``.
+        """
+        surface = cad.create_revolution(
+            _axis_line(0, rank=3), [0.0, 0.0, 0.0], 2, (0.0, np.pi / 2.0)
+        )
+        around = np.linspace(0.0, 1.0, POINTS.size)
+        points = surface.evaluate(np.stack([POINTS, around], axis=1))
+        start = surface.evaluate(np.stack([POINTS, np.zeros(5)], axis=1))
+        end = surface.evaluate(np.stack([POINTS, np.ones(5)], axis=1))
+
+        assert surface.degree == (DEGREE, 2)
+        _close(np.hypot(points[:, 0], points[:, 1]), POINTS, "radius")
+        _close(points[:, 2], 0.0, "plane")
+        _close(start, np.stack([POINTS, np.zeros(5), np.zeros(5)], axis=1), "start of the arc")
+        _close(end, np.stack([np.zeros(5), POINTS, np.zeros(5)], axis=1), "end of the arc")
+
+    def test_create_coons_volume(self) -> None:
+        """The Coons volume of the unit cube's faces, of degree ``DEGREE`` in ``u``, is the map."""
+
+        def face(axis: int, side: float) -> Bspline:
+            others = [direction for direction in range(3) if direction != axis]
+            degrees = [DEGREE if direction == 0 else 1 for direction in others]
+            spaces = [
+                BsplineSpace1D(_knots(degree, 2 if degree > 1 else 1), degree) for degree in degrees
+            ]
+            greville = [np.asarray(get_greville_abscissae(space)) for space in spaces]
+            lattice = np.meshgrid(*greville, indexing="ij")
+            ctrl = np.zeros((*lattice[0].shape, 3))
+            for slot, direction in enumerate(others):
+                ctrl[..., direction] = lattice[slot]
+            ctrl[..., axis] = side
+            return Bspline(BsplineSpace(spaces), ctrl)
+
+        volume = cad.create_coons_volume(
+            (
+                (face(0, 0.0), face(0, 1.0)),
+                (face(1, 0.0), face(1, 1.0)),
+                (face(2, 0.0), face(2, 1.0)),
+            )
+        )
+        points = np.stack([POINTS, POINTS[::-1], np.array([0.2, 0.4, 0.6, 0.8, 0.5])], axis=1)
+
+        assert volume.degree == (DEGREE, 1, 1)
+        _close(volume.evaluate(points), points, "create_coons_volume")
+
+
+class TestFactories:
+    """The knot and space factories at ``DEGREE``, whose knots are exact in both precisions."""
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    def test_uniform_open_knots(self, dtype: type[np.floating]) -> None:
+        """Two intervals give ``DEGREE + 1`` zeros, one half and ``DEGREE + 1`` ones, exactly."""
+        knots = create_uniform_open_knots(2, DEGREE, dtype=dtype)
+
+        assert knots.dtype == dtype
+        np.testing.assert_array_equal(knots, _knots(DEGREE).astype(dtype))
+
+    def test_uniform_periodic_knots(self) -> None:
+        """Four intervals give ``4 + 2 DEGREE + 1`` knots, uniformly spaced by a quarter."""
+        knots = create_uniform_periodic_knots(4, DEGREE)
+
+        assert knots.size == 4 + 2 * DEGREE + 1
+        _close(np.diff(knots), 0.25, "create_uniform_periodic_knots")
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    def test_cardinal_knots(self, dtype: type[np.floating]) -> None:
+        """Two intervals give the integers from ``-DEGREE`` to ``2 + DEGREE``, exactly."""
+        knots = create_cardinal_knots(2, DEGREE, dtype=dtype)
+
+        assert knots.dtype == dtype
+        np.testing.assert_array_equal(knots, np.arange(-DEGREE, 2 + DEGREE + 1, dtype=dtype))
+
+    def test_uniform_space(self) -> None:
+        """A one- and a two-direction space have ``DEGREE + intervals`` basis functions each."""
+        assert create_uniform_space(DEGREE, 2).num_basis == (DEGREE + 2,)
+        mixed = create_uniform_space([DEGREE, 2], [2, 2])
+        assert mixed.degrees == (DEGREE, 2)
+        assert mixed.num_basis == (DEGREE + 2, 4)
+
+    def test_uniform_space_float32(self) -> None:
+        """The ``float32`` space has the ``float32`` knots of the ``float64`` one, exactly."""
+        single = create_uniform_space(DEGREE, 2, dtype=np.float32)
+
+        assert single.dtype == np.float32
+        np.testing.assert_array_equal(single.spaces[0].knots, _knots(DEGREE).astype(np.float32))
+
+    def test_uniform_periodic_space(self) -> None:
+        """A periodic space has one basis function per interval, from ``DEGREE + 1`` intervals."""
+        space = create_uniform_space(DEGREE, DEGREE + 1, periodic=True)
+
+        assert space.spaces[0].periodic
+        assert space.num_basis == (DEGREE + 1,)
+
+    def test_uniform_periodic_space_refuses_too_few_intervals(self) -> None:
+        """``DEGREE`` intervals are too few for a periodic space of degree ``DEGREE``."""
+        with pytest.raises(ValueError, match="Not enough knots for the specified degree"):
+            create_uniform_space(DEGREE, DEGREE, periodic=True)
+
+    def test_greville_abscissae_and_lattice(self) -> None:
+        """The abscissae are 0, ``(i - 1/2) / DEGREE`` for ``i = 1..DEGREE``, and 1.
+
+        Each is the mean of ``DEGREE`` consecutive knots of the two-interval vector: the interior
+        ones contain the knot one half once and ``i - 1`` knots 1. The lattice holds the same.
+        """
+        space = BsplineSpace1D(_knots(DEGREE), DEGREE)
+        expected = np.concatenate([[0.0], (np.arange(1, DEGREE + 1) - 0.5) / DEGREE, [1.0]])
+
+        _close(get_greville_abscissae(space), expected, "get_greville_abscissae")
+        _close(
+            create_greville_lattice(BsplineSpace([space])).pts_per_dir[0],
+            expected,
+            "create_greville_lattice",
+        )
+
+    def test_cardinal_extraction_refuses_float32_with_its_own_limit(self) -> None:
+        """The ``float32`` cardinal extraction refuses ``DEGREE``, naming its limit, 8."""
+        space = BsplineSpace1D(_knots(DEGREE).astype(np.float32), DEGREE)
+
+        with pytest.raises(ValueError, match=CARDINAL_LIMIT_MSG_F32):
+            space.tabulate_cardinal_extraction_operators()
+
+    def test_space_properties(self) -> None:
+        """The two intervals, their first basis functions and the knot multiplicities."""
+        space = BsplineSpace1D(_knots(DEGREE), DEGREE)
+        unique, multiplicity = space.get_unique_knots_and_multiplicity()
+
+        np.testing.assert_array_equal(space.first_basis_per_interval(), [0, 1])
+        np.testing.assert_array_equal(unique, [0.0, 0.5, 1.0])
+        np.testing.assert_array_equal(multiplicity, [DEGREE + 1, 1, DEGREE + 1])
+        np.testing.assert_array_equal(space.get_cardinal_intervals(), [False, False])
+
+
+class TestExtractionApplication:
+    """The Bézier extraction operators of the two-interval identity, applied to its coefficients.
+
+    The operator ``M`` of an element has the element's B-spline functions as rows and the Bernstein
+    basis as columns, so ``M^T`` takes the B-spline coefficients of a function to its Bézier
+    control points on the element, which for the identity are ``lo + (hi - lo) i / DEGREE``.
+    """
+
+    def test_apply_transpose(self) -> None:
+        """``M^T`` of the local coefficients is the element's Bézier control points."""
+        extraction, local, bezier = _element_data()
+        for cell in range(2):
+            _close(
+                extraction.apply_transpose(local[cell], cell),
+                bezier[cell],
+                f"apply_transpose, element {cell}",
+            )
+
+    def test_apply_transpose_many(self) -> None:
+        """The batched ``M^T`` gives both elements' Bézier control points at once."""
+        extraction, local, bezier = _element_data()
+        _close(
+            extraction.apply_transpose_many(local, [0, 1]),
+            bezier,
+            "apply_transpose_many",
+        )
+
+    def test_operator_and_tabulate(self) -> None:
+        """The materialized operators map the same way, and ``tabulate`` stacks them."""
+        extraction, local, bezier = _element_data()
+        tabulated = extraction.tabulate()
+
+        assert tabulated.shape == (2, DEGREE + 1, DEGREE + 1)
+        for cell in range(2):
+            _close(
+                extraction.operator(cell).T @ local[cell],
+                bezier[cell],
+                f"operator, element {cell}",
+            )
+            np.testing.assert_array_equal(tabulated[cell], extraction.operator(cell))
+
+    def test_apply_matches_the_dense_operator(self) -> None:
+        """``M v`` agrees with the dense operator, single and batched; a second implementation."""
+        extraction, local, bezier = _element_data()
+        v = np.random.default_rng(EXTRACTION_SEED).random((2, DEGREE + 1))
+        batched = extraction.apply_many(v, [0, 1])
+
+        for cell in range(2):
+            expected = extraction.operator(cell) @ v[cell]
+            _close(extraction.apply(v[cell], cell), expected, f"apply, element {cell}")
+            _close(batched[cell], expected, f"apply_many, element {cell}")
+
+    def test_congruences_of_the_matrix_of_ones(self) -> None:
+        """``M^T (1 1^T) M`` is ``1 1^T``: the columns of ``M`` sum to 1, a partition of unity."""
+        extraction, local, bezier = _element_data()
+        ones = np.ones((DEGREE + 1, DEGREE + 1))
+
+        for cell in range(2):
+            _close(extraction.apply_MT_K_M(ones, cell), 1.0, f"apply_MT_K_M, element {cell}")
+        _close(
+            extraction.apply_MT_K_M_many(np.stack([ones, ones]), [0, 1]),
+            1.0,
+            "apply_MT_K_M_many",
+        )
+
+    def test_congruence_against_the_dense_operator(self) -> None:
+        """``M K M^T`` agrees with the dense operator, single and batched; a second implementation.
+
+        ``K`` is symmetric, and its entries are below 1, so the products stay within the
+        dense operator's own rounding.
+        """
+        extraction, local, bezier = _element_data()
+        rng = np.random.default_rng(EXTRACTION_SEED)
+        raw = rng.random((2, DEGREE + 1, DEGREE + 1))
+        k = raw + raw.transpose(0, 2, 1)
+        batched = extraction.apply_M_K_MT_many(k, [0, 1])
+
+        for cell in range(2):
+            m = extraction.operator(cell)
+            _close(extraction.apply_M_K_MT(k[cell], cell), m @ k[cell] @ m.T, "apply_M_K_MT")
+            _close(batched[cell], m @ k[cell] @ m.T, f"apply_M_K_MT_many, element {cell}")
+
+    def test_struct_view(self) -> None:
+        """The struct view carries the shapes: two elements, ``DEGREE + 1`` functions each."""
+        extraction, local, bezier = _element_data()
+        view = make_struct_view(extraction)
+
+        assert view.num_intervals == (2,)
+        assert view.input_shape_per_dir == view.output_shape_per_dir == (DEGREE + 1,)
+        assert view.compact_ops_1d[0].shape == (2, DEGREE + 1, DEGREE + 1)
+
+
+class TestDistribution:
+    """The distribution helpers on the two-interval space, whose two cells share most functions.
+
+    Cell 0 supports functions ``0..DEGREE`` and cell 1 supports ``1..DEGREE + 1``, so they share
+    ``DEGREE`` functions, which fixes each helper's answer in closed form.
+    """
+
+    def test_cell_supports_and_boundary_dofs(self) -> None:
+        """Each cell supports ``DEGREE + 1`` functions; the ends hold the first and last."""
+        space = _identity().space
+        supports = space.cell_supports([0, 1])
+
+        np.testing.assert_array_equal(supports, [np.arange(DEGREE + 1), np.arange(1, DEGREE + 2)])
+        np.testing.assert_array_equal(space.boundary_dofs(0, 0), [0])
+        np.testing.assert_array_equal(space.boundary_dofs(0, 1), [DEGREE + 1])
+        np.testing.assert_array_equal(space.boundary_dofs(0, 0, 3), [0, 1, 2])
+
+    def test_restrict_to_a_cell(self) -> None:
+        """The window of cell 1 holds the functions ``1..DEGREE + 1``, of degree ``DEGREE``."""
+        space = _identity().space
+        window = space.restrict([1])
+
+        np.testing.assert_array_equal(window.local_to_global_dof, np.arange(1, DEGREE + 2))
+        assert window.space.degrees == (DEGREE,)
+
+    def test_tabulate_basis_of_the_space(self) -> None:
+        """The tabulated basis of the space sums to 1, with the interval's first function."""
+        space = _identity().space
+        values, first = space.tabulate_basis(POINTS.reshape(-1, 1))
+
+        _close(np.asarray(values).sum(axis=-1), 1.0, "BsplineSpace.tabulate_basis")
+        np.testing.assert_array_equal(np.asarray(first).ravel(), [0, 0, 1, 1, 1])
+
+    def test_compute_halo(self) -> None:
+        """The halo of cell 0 is cell 1, which shares ``DEGREE`` functions with it; and back."""
+        space = _identity().space
+        np.testing.assert_array_equal(compute_halo(space, [0]), [1])
+        np.testing.assert_array_equal(compute_halo(space, [1]), [0])
+
+    def test_dof_owner(self) -> None:
+        """The first active cell owns each function: rank 0 all but the last, rank 1 the last."""
+        space, partition = _identity().space, Partition([0, 1], 2)
+        expected = np.array([0] * (DEGREE + 1) + [1])
+
+        np.testing.assert_array_equal(dof_owner(space, partition), expected)
+        np.testing.assert_array_equal(
+            dof_owner_windowed(space, partition, [0, DEGREE, DEGREE + 1]), [0, 0, 1]
+        )
+
+    @pytest.mark.parametrize("rank", [0, 1])
+    def test_build_local(self, rank: int) -> None:
+        """Each rank's local space sees both cells and all functions, and owns its own."""
+        space, partition = _identity().space, Partition([0, 1], 2)
+        local = build_local(space, partition, rank)
+        owned = local.owned_dof_mask
+
+        np.testing.assert_array_equal(local.local_to_global_cell, [0, 1])
+        np.testing.assert_array_equal(local.local_to_global_dof, np.arange(DEGREE + 2))
+        np.testing.assert_array_equal(local.owned_cell_mask, [rank == 0, rank == 1])
+        assert owned.sum() == (DEGREE + 1 if rank == 0 else 1)
+        expected_owned = [0, DEGREE] if rank == 0 else [DEGREE + 1, DEGREE + 1]
+        np.testing.assert_array_equal(np.flatnonzero(owned)[[0, -1]], expected_owned)
+
+    def test_coupling_graph_and_partition(self) -> None:
+        """The two cells are adjacent, with weight ``DEGREE``; a two-part partition splits them."""
+        graph = coupling_graph(_identity().space)
+
+        np.testing.assert_array_equal(graph.xadj, [0, 1, 2])
+        np.testing.assert_array_equal(graph.adjncy, [1, 0])
+        np.testing.assert_array_equal(graph.edge_weights, [DEGREE, DEGREE])
+        parts = partition_graph(graph, 2)
+        assert parts.n_parts == 2
+        np.testing.assert_array_equal(np.sort(parts.cell_owner), [0, 1])
+
+
+class TestHierarchicalOperations:
+    """Refinement, coarsening, tabulation, prolongation and extraction of a THB space at ``DEGREE``.
+
+    ``_thb_identity`` refines cell 0 of the two-interval space; its three active cells are
+    ``[0.5, 1]`` at level 0 and ``[0, 0.25]``, ``[0.25, 0.5]`` at level 1. The identity is in every
+    space of the hierarchy, so each operation has the identity as its closed-form answer.
+    """
+
+    def test_refine(self) -> None:
+        """The refined space has a second level, one more function, and three active cells."""
+        coarse, fine, _ = _thb_identity()
+
+        assert fine.num_levels == 2
+        assert fine.grid.num_cells == 3
+        assert fine.num_total_basis == coarse.num_total_basis + 1
+
+    def test_refine_region_matches_refine(self) -> None:
+        """Refining the box ``[0, 1)`` of level 0 is refining cell 0."""
+        coarse, fine, _ = _thb_identity()
+
+        region = coarse.refine_region(0, [0], [1])
+
+        assert region.num_levels == fine.num_levels
+        assert region.num_total_basis == fine.num_total_basis
+        assert region.grid.num_cells == fine.grid.num_cells
+
+    def test_coarsen_undoes_the_refinement(self) -> None:
+        """Coarsening the two children recovers a one-level space of the same size."""
+        coarse, fine, _ = _thb_identity()
+
+        for admissible_class in (None, 2):
+            back = fine.coarsen([1, 2], admissible_class=admissible_class)
+
+            assert back.num_levels == 1
+            assert back.num_total_basis == coarse.num_total_basis
+            assert back.grid.num_cells == coarse.grid.num_cells
+
+    def test_tabulate_basis(self) -> None:
+        """On each cell the basis and its derivative, against the coefficients, give ``x`` and 1."""
+        _, fine, coefficients = _thb_identity()
+
+        for cell in range(fine.grid.num_cells):
+            lo, hi = (float(np.asarray(bound).ravel()[0]) for bound in fine.grid.cell_bounds(cell))
+            points = (lo + (hi - lo) * np.array([0.2, 0.5, 0.8])).reshape(-1, 1)
+            values, dofs = fine.tabulate_basis(cell, points)
+            slopes, slope_dofs = fine.tabulate_basis_derivatives(cell, points, 1)
+
+            _close(np.asarray(values) @ coefficients[dofs, 0], points, f"tabulate_basis, {cell}")
+            _close(
+                np.asarray(slopes) @ coefficients[slope_dofs, 0], 1.0, f"derivatives, cell {cell}"
+            )
+
+    def test_prolongation_and_restriction(self) -> None:
+        """The prolongation of the identity is the identity; the restriction undoes it."""
+        coarse, fine, coefficients = _thb_identity()
+        control = np.asarray(_identity().control_points)
+        prolongation = coarse.prolongation_to(fine)
+        restriction = fine.restriction_to(coarse)
+
+        _close(
+            THBSpline(fine, coefficients).evaluate(POINTS.reshape(-1, 1)), POINTS, "prolongation"
+        )
+        _close(restriction @ coefficients, control, "restriction of the prolonged identity")
+        _close(
+            restriction @ prolongation, np.eye(prolongation.shape[1]), "restriction @ prolongation"
+        )
+        _close(coarse.prolongation_to_sparse(fine).toarray(), prolongation, "sparse prolongation")
+
+    def test_spline_refinement(self) -> None:
+        """A THB spline refined by cell or by region is the same map, with derivative 1."""
+        coarse, _, _ = _thb_identity()
+        spline = THBSpline(coarse, np.asarray(_identity().control_points))
+        points = POINTS.reshape(-1, 1)
+
+        for what, refined in (
+            ("refine", spline.refine([0])),
+            ("refine_region", spline.refine_region(0, [0], [1])),
+        ):
+            assert refined.space.num_levels == 2
+            _close(refined.evaluate(points), POINTS, what)
+            _close(refined.evaluate_derivatives(points, 1), 1.0, f"{what}, derivative")
+
+    def test_multilevel_extraction_operator(self) -> None:
+        """``C^T`` of the active coefficients gives each cell's reference-basis coefficients.
+
+        For the equispaced Lagrange target the nodal values of the identity are the same numbers as
+        the Bézier control points: ``lo + (hi - lo) i / DEGREE``.
+        """
+        _, fine, coefficients = _thb_identity()
+
+        for target in ("bezier", "lagrange"):
+            extraction = MultiLevelExtraction(fine, target)
+            for cell in range(extraction.num_elements):
+                lo, hi = (
+                    float(np.asarray(bound).ravel()[0]) for bound in fine.grid.cell_bounds(cell)
+                )
+                active = extraction.active_basis(cell)
+                _close(
+                    extraction.operator(cell).T @ coefficients[active, 0],
+                    lo + (hi - lo) * np.arange(DEGREE + 1) / DEGREE,
+                    f"{target} operator, cell {cell}",
+                )
+
+    def test_multilevel_operator(self) -> None:
+        """``M^T`` of the active coefficients gives the level's Greville points.
+
+        The cell's level-``L`` functions are those of ``level_space(L)`` from the interval's first
+        function on, and the identity's coefficients in that space are its Greville abscissae.
+        """
+        _, fine, coefficients = _thb_identity()
+        extraction = MultiLevelExtraction(fine, "bezier")
+
+        for cell in range(extraction.num_elements):
+            level_space = fine.level_space(fine.grid.cell_level(cell)).spaces[0]
+            interval = int(fine.grid.cell_multi_index(cell)[0])
+            first = int(level_space.first_basis_per_interval()[interval])
+            greville = np.asarray(get_greville_abscissae(level_space))[first : first + DEGREE + 1]
+
+            _close(
+                extraction.multilevel_operator(cell).T
+                @ coefficients[extraction.active_basis(cell), 0],
+                greville,
+                f"multilevel_operator, cell {cell}",
+            )
