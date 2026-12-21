@@ -1,10 +1,10 @@
 """An operation that rebuilds a non-periodic space from computed knots keeps its tolerance.
 
-``insert_knots``, ``elevate_degree``, ``reduce_degree`` and ``remove_knots`` compute the result's
-knots at the tolerance of the space they act on. Rebuilt by the constructor, the result space takes
-the tolerance its knots give (``8 eps`` times their scale) instead, which can be larger than the
-space's own: two knots the space keeps apart then form one class, and the rebuild refuses a valid
-result or snaps one knot onto the other (#202, from #199).
+``insert_knots``, ``elevate_degree``, ``reduce_degree``, ``remove_knots`` and ``reverse`` compute
+the result's knots at the tolerance of the space they act on. Rebuilt by the constructor, the
+result space takes the tolerance its knots give (``8 eps`` times their scale) instead, which can be
+larger than the space's own: two knots the space keeps apart then form one class, and the rebuild
+refuses a valid result or snaps one knot onto the other (#202, from #199).
 
 The space here is rebuilt from a stored state at ``4 eps``, below the ``8 eps`` its knots on
 ``[0, 1]`` give, with knots ``0.3`` and ``0.3 + 6 eps``: two classes at ``4 eps``, one at ``8 eps``.
@@ -123,3 +123,12 @@ def test_remove_knots_keeps_the_tolerance() -> None:
     space = removed.space.spaces[0]
     assert space.tolerance == _TOL
     assert space.num_basis == bsp.space.spaces[0].num_basis - 1
+
+
+def test_reverse_keeps_the_tolerance_and_the_values() -> None:
+    """``reverse`` keeps ``4 eps``, and the reversed spline at ``t`` is the input at ``1 - t``."""
+    bsp = _spline(_space(_DOUBLE, 2))
+    rev = bsp.reverse(0)
+    assert rev.space.spaces[0].tolerance == _TOL
+    t: npt.NDArray[np.float64] = np.linspace(0.0, 1.0, 2001)
+    assert float(np.max(np.abs(rev.evaluate(t) - bsp.evaluate(1.0 - t)))) <= 1e-11
