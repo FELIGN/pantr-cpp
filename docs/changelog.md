@@ -2151,6 +2151,18 @@
   `compute_bernstein_to_lagrange_1d(0)` return `[[1.]]`. The previous release refused degree 0 in
   both Lagrange builders with "Degree must at least 1". A negative degree is refused with "Degree
   must be non-negative", the message of the other change-of-basis builders.
+- **`Bspline.to_periodic`, and `elevate_degree` and `reduce_degree` of a periodic direction, keep
+  the input space's tolerance** (#194). They built the result at the tolerance of the periodic knot
+  vector itself, whose ghost knots beyond the domain widen its span, so knots the input keeps
+  apart could be merged with no exception: `to_periodic` refused a breakpoint just over one input
+  tolerance from a domain end ("repeats its seam knot ... more than degree"), returned a seam of
+  lower continuity than asked for when one lay that close to the seam, and merged two interior
+  knots 1.5 tolerances apart; a periodic `reduce_degree`, whose result's ghost knots spread wider,
+  merged a breakpoint that close to the seam into it. The result's `tolerance` is now the input's,
+  as `insert_knots` and `restrict` already kept it, so the reported `tolerance` of a periodic
+  result of these three changes even where its knots and control points do not. `to_periodic` with
+  fewer periodic functions than `degree + 1` now raises "Not enough knots for the specified
+  degree" in every case, where some raised "knots must be non-decreasing".
 
 ### Documentation
 - **The `Bspline.remove_knots` docstring states what `tol=None` guarantees for a rational
