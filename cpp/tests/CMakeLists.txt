@@ -51,6 +51,8 @@ set(_pantr_test_sources
     test_bspline_periodic_projection.cpp
     test_bspline_knot_removal.cpp
     test_bspline_degree.cpp
+    test_bspline_degree_reduction.cpp
+    test_bspline_degree_random.cpp
     test_bspline_derivative.cpp
     test_bspline_slice.cpp
     test_bspline_reparametrize.cpp
