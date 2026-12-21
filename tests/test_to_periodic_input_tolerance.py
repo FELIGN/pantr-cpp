@@ -356,13 +356,25 @@ def _rational_derivative(f: Bspline) -> Bspline:
     return Bspline(f.space, ctrl, is_rational=True).derivative(0)
 
 
+def _reverse(f: Bspline) -> Bspline:
+    """Return ``f`` with its parameter reversed.
+
+    Args:
+        f (Bspline): The spline.
+
+    Returns:
+        Bspline: The reversed spline.
+    """
+    return f.reverse(0)
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("tolerances", [1.25, 1.75])
-@pytest.mark.parametrize("operation", [_product, _derivative, _rational_derivative])
+@pytest.mark.parametrize("operation", [_product, _derivative, _rational_derivative, _reverse])
 def test_operations_on_a_converted_spline_keep_a_breakpoint_next_to_the_seam(
     dtype: type[np.floating], tolerances: float, operation: Callable[[Bspline], Bspline]
 ) -> None:
-    """Product and derivatives of a ``to_periodic`` result keep its knots and its tolerance.
+    """Product, derivatives and reversal of a ``to_periodic`` result keep its knots and tolerance.
 
     The result of ``to_periodic`` carries a tolerance smaller than its vector's own. A periodic
     result built at its own vector's tolerance, wider again, merges the breakpoint into the seam.
