@@ -9,6 +9,7 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
+from pantr._testing import knot_tolerance
 from pantr.bspline import (
     Bspline,
     BsplineSpace,
@@ -1608,12 +1609,16 @@ def _interior_classes_at(space: BsplineSpace1D, tol: float) -> list[tuple[float,
 class TestConversionAtOpenProductTolerance:
     """A non-open direction converts with the classes the open product has at its own tolerance.
 
-    Each ``f`` has two knots a few eps apart: farther than the open product's tolerance, closer
-    than another tolerance the conversion could read (the operands' larger one, which counted the
-    periodic basis, or one taken from the ghost knot vector, which extends past the domain). Read
-    at either, the two knots were one class: the periodic count was one too many for the converted
-    space, or the unclamped space refused a class of more than ``degree + 1`` knots (issue #193).
-    The wider gaps are the controls, above every tolerance involved.
+    Each ``f`` has two knots a few eps apart, or an exterior knot just outside the domain: farther
+    apart than ``f``'s tolerance and the open product's, closer than another tolerance the
+    conversion could read (the operands' larger one, which counted the periodic basis and each
+    operand's seam and end runs, or one taken from the ghost knot vector, which extends past the
+    domain). Read at it, the two knots were one class: the periodic count was one too many for the
+    converted space, the unclamped space refused a class of more than ``degree + 1`` knots, the
+    seam was refused as repeated past the degree, or an exterior knot was counted as an end copy
+    (issue #193). The controls put the gap above every tolerance involved. Every case checks its
+    premise against those tolerances, so a drifted literal fails loudly instead of leaving the
+    window.
 
     The oracle is the operands evaluated and multiplied, at the suite's ``multiply`` tolerance; the
     knot check groups the converted and the open products' knots by a chain of steps written here,
@@ -1621,12 +1626,15 @@ class TestConversionAtOpenProductTolerance:
     """
 
     @staticmethod
-    def _check(f: Bspline, g: Bspline) -> None:
+    def _check(f: Bspline, g: Bspline) -> Bspline:
         """Assert the 1D and 2D products are ``f(x) g(x)`` and keep the open product's classes.
 
         Args:
             f (Bspline): The first 1D operand.
             g (Bspline): The second, of ``f``'s domain.
+
+        Returns:
+            Bspline: The 1D product.
         """
         h_open = f.to_open_bspline().multiply(g.to_open_bspline())
         h1 = f.multiply(g)
@@ -1642,38 +1650,110 @@ class TestConversionAtOpenProductTolerance:
         )
         open_space = h_open.space.spaces[0]
         tol = open_space.tolerance
+        assert h1.space.spaces[0].tolerance == tol, "the converted space's tolerance"
         expected = _interior_classes_at(open_space, tol)
         assert _interior_classes_at(h1.space.spaces[0], tol) == expected
         np.testing.assert_array_equal(
             h2.space.spaces[0].knots, h1.space.spaces[0].knots, err_msg="2D knots against 1D"
         )
+        return h1
 
-    @pytest.mark.parametrize("gap_eps", [15, 16, 20], ids=["15eps", "16eps", "control-20eps"])
-    def test_periodic_knot_below_the_end(self, gap_eps: int) -> None:
-        """Periodic, degree 2 by 1: an interior knot ``gap_eps`` eps below the domain's end."""
+    @staticmethod
+    def _check_premise(f: Bspline, g: Bspline, gap: float, window: float | None) -> None:
+        """Assert the gap is above ``f``'s and the open product's tolerances and in its window.
+
+        Args:
+            f (Bspline): The first 1D operand.
+            g (Bspline): The second.
+            gap (float): The distance between the two knots the conversion must keep apart.
+            window (float | None): The tolerance the gap must not exceed for the case to reach the
+                bug, or None for a control, whose gap must exceed every tolerance involved.
+        """
+        sf, sg = f.space.spaces[0], g.space.spaces[0]
+        h1 = f.multiply(g)
+        h_open = f.to_open_bspline().multiply(g.to_open_bspline())
+        tols = {
+            "f": sf.tolerance,
+            "g": sg.tolerance,
+            "open product": h_open.space.spaces[0].tolerance,
+            "ghost knot vector": knot_tolerance(h1.space.spaces[0].knots),
+        }
+        for name in ("f", "open product"):
+            assert tols[name] < gap, f"premise: the gap {gap} is not above the {name} tolerance"
+        if window is None:
+            assert gap > max(tols.values()), f"premise: the control gap {gap} against {tols}"
+        else:
+            assert gap <= window, f"premise: the gap {gap} is above its window {window}"
+
+    @pytest.mark.parametrize(
+        ("gap_eps", "control"),
+        [(15, False), (16, False), (20, True)],
+        ids=["15eps", "16eps", "control-20eps"],
+    )
+    def test_periodic_knot_below_the_end(self, gap_eps: int, control: bool) -> None:
+        """Periodic, degree 2 by 1: an interior knot ``gap_eps`` eps below the domain's end.
+
+        Its window is the operands' larger tolerance, at which the periodic basis was counted.
+        """
         knots = _periodic_knots(2, [0.2, 0.5, 0.7, 1.0 - gap_eps * _EPS64])
         sf = BsplineSpace1D(knots, 2, periodic=True)
         sg = BsplineSpace1D(np.array([-0.5, 0.0, 0.5, 1.0, 1.5]), 1, periodic=True)
-        self._check(_random_bspline(sf, 1), _random_bspline(sg, 2))
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        window = None if control else max(sf.tolerance, sg.tolerance)
+        self._check_premise(f, g, float(sf.knots[-3]) - float(sf.knots[-4]), window)
+        self._check(f, g)
 
     @pytest.mark.parametrize(
-        "gap_eps", [9, 10, 14, 16], ids=["9eps", "10eps", "14eps", "control-16eps"]
+        ("gap_eps", "control"),
+        [(9, False), (10, False), (14, False), (16, True)],
+        ids=["9eps", "10eps", "14eps", "control-16eps"],
     )
-    def test_unclamped_close_interior_knots(self, gap_eps: int) -> None:
-        """Unclamped, degree 1 by 1: knots ``0.3`` and ``0.3 + gap_eps`` eps."""
+    def test_unclamped_close_interior_knots(self, gap_eps: int, control: bool) -> None:
+        """Unclamped, degree 1 by 1: knots ``0.3`` and ``0.3 + gap_eps`` eps.
+
+        Its window is the tolerance of the converted ghost knot vector, which the space took.
+        """
         sf = BsplineSpace1D(np.array([-0.05, 0.0, 0.3, 0.3 + gap_eps * _EPS64, 1.0, 1.05]), 1)
         sg = BsplineSpace1D(np.array([-0.05, 0.0, 0.5, 1.0, 1.05]), 1)
-        self._check(_random_bspline(sf, 1), _random_bspline(sg, 2))
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        h1 = self._check(f, g)
+        window = None if control else knot_tolerance(h1.space.spaces[0].knots)
+        self._check_premise(f, g, float(sf.knots[3]) - float(sf.knots[2]), window)
 
-    @pytest.mark.parametrize("gap_eps", [13, 17, 19], ids=["13eps", "17eps", "control-19eps"])
-    def test_periodic_seam_counted_at_each_operands_tolerance(self, gap_eps: int) -> None:
+    @pytest.mark.parametrize(
+        ("gap_eps", "control"),
+        [(13, False), (17, False), (19, True)],
+        ids=["13eps", "17eps", "control-19eps"],
+    )
+    def test_periodic_seam_counted_at_each_operands_tolerance(
+        self, gap_eps: int, control: bool
+    ) -> None:
         """Periodic, degree 1 by 2: ``f``'s knot ``gap_eps`` eps below the end is not a seam copy.
 
         ``f``'s own tolerance keeps the knot apart from the seam, and ``g``'s, larger, would take
         its wrapped copy for a second seam copy: counted there, the product's seam repeated four
-        times at degree 3 and the call refused it.
+        times at degree 3 and the call refused it. Its window is ``g``'s tolerance.
         """
         sf = BsplineSpace1D(_periodic_knots(1, [0.5, 1.0 - gap_eps * _EPS64]), 1, periodic=True)
         sg = BsplineSpace1D(_periodic_knots(2, [0.3, 0.6]), 2, periodic=True)
-        assert sf.tolerance < gap_eps * _EPS64, "premise: f keeps the knot apart from its seam"
-        self._check(_random_bspline(sf, 1), _random_bspline(sg, 2))
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        window = None if control else sg.tolerance
+        self._check_premise(f, g, float(sf.knots[-2]) - float(sf.knots[-3]), window)
+        self._check(f, g)
+
+    def test_unclamped_exterior_knot_is_not_an_end_copy(self) -> None:
+        """Unclamped, degree 1 by 1: ``f``'s exterior knots lie ``1e-4`` outside the domain.
+
+        ``g``'s far exterior knots make its tolerance larger than that, ``f``'s is smaller. Counted
+        at ``g``'s, each exterior knot of ``f`` was a second copy of the domain end and the
+        converted ends repeated three times. Both operands have a simple knot at each end, so they
+        are continuous there and their product, of degree 2, repeats each end ``2 - 0 = 2`` times.
+        """
+        delta = 1e-4
+        sf = BsplineSpace1D(np.array([-delta, 0.0, 0.5, 1.0, 1.0 + delta]), 1)
+        sg = BsplineSpace1D(np.array([-1e12, 0.0, 0.3, 1.0, 1e12]), 1)
+        assert sf.tolerance < delta <= sg.tolerance, "premise: delta between the two tolerances"
+        h1 = self._check(_random_bspline(sf, 1), _random_bspline(sg, 2))
+        knots = h1.space.spaces[0].knots
+        assert np.count_nonzero(knots == 0.0) == 2, f"copies of the start: {knots}"
+        assert np.count_nonzero(knots == 1.0) == 2, f"copies of the end: {knots}"
