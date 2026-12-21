@@ -1536,8 +1536,8 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
-- **`insert_knots`, `elevate_degree`, `reduce_degree` and `remove_knots` keep the tolerance of a
-  non-periodic space** (issue #202). Each computed the result's knots at the space's tolerance and
+- **`insert_knots`, `elevate_degree`, `reduce_degree`, `remove_knots` and `reverse` keep the
+  tolerance of a non-periodic space** (issue #202). Each computed the result's knots at the space's tolerance and
   then built the result at the one its knots give, `8 eps` times their scale, which can be larger:
   a space stored at a smaller tolerance (the unclamped direction of a product, or a pickled state)
   with two knots between the two had a valid result refused, as a knot repeated more than
