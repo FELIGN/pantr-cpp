@@ -18,6 +18,14 @@
 /// degree 0 does. A repeat of its first knot puts identically zero functions before its first
 /// element, whose coefficients the product does not read (`Breakpoints::first_live`).
 ///
+/// A direction whose minimal knots differ from its Bézier knots is projected onto them by a
+/// least-squares solve whose matrix, the Oslo matrix from the minimal to the Bézier knots, is held
+/// by its banded rows (`detail::oslo_rows`, `linalg::BandedRows`): for `m` Bézier coefficients,
+/// degree `r` and `c` right-hand sides it costs `O(m r (r + c))` time and `O(m (r + c))` memory
+/// where the banded QR answers (see `multiply_open_nonrational`). It declines non-finite control
+/// points, or a solution that is not finite, and the dense matrix is then formed and solved by a
+/// dense SVD, cubic in its size.
+///
 /// Rational operands are multiplied in homogeneous form: numerators and weights separately, a
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
 /// operand open gives an open direction, both periodic a periodic one, otherwise unclamped. The
@@ -69,6 +77,7 @@
 
 #include "pantr/bezier/product.hpp"
 #include "pantr/bspline/bspline.hpp"
+#include "pantr/bspline/detail/oslo.hpp"
 #include "pantr/bspline/detail/refine_common.hpp"
 #include "pantr/bspline/knot_insertion.hpp"
 #include "pantr/bspline/knots.hpp"
@@ -822,11 +831,21 @@ template <StorageFloat T>
           mdview<const T, 2> flat) -> std::pair<BsplineSpace1D<T>, NdArray<T>> {
         using Mat = linalg::RowMatrix<T>;
         const int r = static_cast<int>(deg_h[d]);
-        const NdArray<T> oslo = oslo_matrix<T>(r, knots_opt[d], knots_full[d]);
+        // The Oslo matrix is held by its banded rows, `r + 1` entries each, so filling and
+        // scanning it is linear in the direction's intervals, where the dense `m` by `n` matrix,
+        // both linear in them, is quadratic. Both knot vectors come from
+        // `clamped_product_knots`, `r + 1` copies of each end, and `kept_knots` leaves `r + 1`
+        // copies of a class that had more (`excess_copies`), so each holds at least `2 (r + 1)`
+        // knots, the `r + 2` that `oslo_rows` assumes.
+        const OsloRows<T> oslo = oslo_rows<T>(r, knots_opt[d], knots_full[d]);
+        const linalg::BandedRows<T> a{
+            .values = std::span<const T>(oslo.alphas.data(), oslo.alphas.size()),
+            .first_col = std::span<const std::int64_t>(oslo.first_col),
+            .width = static_cast<Eigen::Index>(r) + 1,
+            .cols = static_cast<Eigen::Index>(knots_opt[d].size()) - r - 1};
         const Mat rhs =
             Eigen::Map<const Mat>(flat.data_handle(), static_cast<Eigen::Index>(flat.extent(0)),
                                   static_cast<Eigen::Index>(flat.extent(1)));
-        const Mat a(linalg::as_matrix(oslo));
         // Only a direction whose minimal knots differ from its Bézier knots gets here, so
         // `r >= 1` (at degree 0 the Bézier multiplicities are the product's). The Bézier knots
         // repeat no value past `r + 1` times (their space, built above, refuses it) and the

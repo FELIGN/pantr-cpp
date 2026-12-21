@@ -2498,6 +2498,107 @@ TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: keeps a singular value the SVD 
   CHECK(solution_matches<T>(la::lstsq_min_norm<T>(a, b), 2, 1, {1, 0}, 1e-6));
 }
 
+namespace {
+
+/// A matrix held by its banded rows, with the storage the view points into.
+template <class T>
+struct OwnedBands {
+  std::vector<T> values;
+  std::vector<std::int64_t> first_col;
+  Eigen::Index width;
+  Eigen::Index cols;
+
+  [[nodiscard]] la::BandedRows<T> view() const {
+    return {.values = values, .first_col = first_col, .width = width, .cols = cols};
+  }
+};
+
+/// Five rows of width 3 over four columns, row `i` starting at column `i - 1`: the first row's run
+/// starts before column 0 and the last two end past column 3, and every slot outside the matrix
+/// holds a NaN, which the matrix does not contain. Dense, it is
+/// `[[4,1,0,0],[1,4,1,0],[0,1,4,1],[0,0,1,4],[0,0,0,2]]`.
+template <class T>
+OwnedBands<T> five_by_four_bands() {
+  const T nan = std::numeric_limits<T>::quiet_NaN();
+  return {.values = {nan, 4, 1, 1, 4, 1, 1, 4, 1, 1, 4, nan, 2, nan, nan},
+          .first_col = {-1, 0, 1, 2, 3},
+          .width = 3,
+          .cols = 4};
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("lstsq_known_rank_banded: banded rows give the solution of their matrix", T,
+                   double, float) {
+  // Oracle: a solution fixed by construction, X = (1, 2, -1, 3), B = A X in integers, so exact in
+  // `T`. The NaNs in the slots outside the matrix are not entries of it, so the solve answers.
+  // The tolerance is `solve_tolerance` at the matrix's own 2-norm condition number, from its SVD.
+  const OwnedBands<T> bands = five_by_four_bands<T>();
+  const la::RowMatrix<T> dense =
+      matrix_of<T>(5, 4, {4, 1, 0, 0, 1, 4, 1, 0, 0, 1, 4, 1, 0, 0, 1, 4, 0, 0, 0, 2});
+  const la::RowMatrix<T> b = matrix_of<T>(5, 1, {6, 8, 1, 11, 6});
+  const Eigen::JacobiSVD<Eigen::MatrixXd> svd(dense.template cast<double>());
+  const double kappa = svd.singularValues()(0) / svd.singularValues()(3);
+  const double tol = solve_tolerance<T>(4, kappa, 3.0);
+  const std::vector<double> want = {1, 2, -1, 3};
+
+  const std::optional<pantr::NdArray<T>> got = la::try_lstsq_banded_known_rank<T>(bands.view(), b);
+  REQUIRE(got.has_value());
+  CHECK(solution_matches<T>(*got, 4, 1, want, tol));
+  CHECK(solution_matches<T>(la::lstsq_known_rank_banded<T>(bands.view(), b), 4, 1, want, tol));
+  CHECK(solution_matches<T>(la::lstsq_known_rank_banded<T>(dense, b), 4, 1, want, tol));
+}
+
+TEST_CASE_TEMPLATE("lstsq_known_rank_banded: banded rows it refuses go to the SVD of their matrix",
+                   T, double, float) {
+  // Oracle: `lstsq_min_norm` over the dense matrix the bands hold, bit for bit: the fallback hands
+  // it that same matrix. Each input is one of the documented refusals: a column no row's run
+  // reaches, a non-finite right-hand side, fewer rows than columns.
+  const T nan = std::numeric_limits<T>::quiet_NaN();
+  struct Refusal {
+    const char* what;
+    OwnedBands<T> bands;
+    la::RowMatrix<T> dense;
+    la::RowMatrix<T> b;
+  };
+  la::RowMatrix<T> b_nan = matrix_of<T>(5, 1, {6, 8, 1, 11, 6});
+  b_nan(2, 0) = nan;
+  const std::vector<Refusal> cases = {
+      {"zero column",
+       {.values = {1, 2, 3}, .first_col = {0, 0, 0}, .width = 1, .cols = 2},
+       matrix_of<T>(3, 2, {1, 0, 2, 0, 3, 0}),
+       matrix_of<T>(3, 1, {1, 0, 1})},
+      {"non-finite b", five_by_four_bands<T>(),
+       matrix_of<T>(5, 4, {4, 1, 0, 0, 1, 4, 1, 0, 0, 1, 4, 1, 0, 0, 1, 4, 0, 0, 0, 2}), b_nan},
+      {"wide",
+       {.values = {1, 1, 1, 1}, .first_col = {0, 1}, .width = 2, .cols = 3},
+       matrix_of<T>(2, 3, {1, 1, 0, 0, 1, 1}),
+       matrix_of<T>(2, 1, {1, 2})},
+  };
+  for (const Refusal& c : cases) {
+    CAPTURE(c.what);
+    CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(c.bands.view(), c.b).has_value());
+    CHECK(same_bits<T>(la::lstsq_known_rank_banded<T>(c.bands.view(), c.b),
+                       la::lstsq_min_norm<T>(c.dense, c.b)));
+  }
+}
+
+TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: a non-finite banded entry is refused", T, double,
+                   float) {
+  // Oracle: the documented refusal, then `lstsq_min_norm`'s own refusal of the dense matrix. A =
+  // diag(inf, 1) by rows of width 1, as in the dense case above: the infinite pivot is never
+  // rotated against, so without the input check the back substitution would give the finite
+  // (0, 1) and the output check would not catch it.
+  const OwnedBands<T> bands{.values = {std::numeric_limits<T>::infinity(), 1},
+                            .first_col = {0, 1},
+                            .width = 1,
+                            .cols = 2};
+  const la::RowMatrix<T> b = matrix_of<T>(2, 1, {1, 1});
+  CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(bands.view(), b).has_value());
+  CHECK_THROWS_WITH_AS(static_cast<void>(la::lstsq_known_rank_banded<T>(bands.view(), b)),
+                       "SVD did not converge in Linear Least Squares", pantr::value_error);
+}
+
 TEST_CASE_TEMPLATE("lstsq_min_norm: a non-finite entry of the matrix is refused", T, double,
                    float) {
   // Oracle: the documented refusal, with numpy's message. Eigen's SVD would return NaN singular

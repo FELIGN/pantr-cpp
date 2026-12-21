@@ -18,14 +18,148 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace pantr::linalg {
 
+/// A matrix held as one run of `width` consecutive columns per row, viewed rather than owned.
+///
+/// Row `i` holds `values[i * width + l]` in column `first_col[i] + l`, for `l < width`; every
+/// other entry of the row is zero, as is every entry of the run whose column falls outside
+/// `[0, cols)`, whatever `values` holds there. This is the layout of the rows a knot-insertion
+/// (Oslo) recurrence produces (`bspline::detail::OsloRows`), whose first column can be negative.
+///
+/// Attributes:
+///     values (std::span<const T>): `first_col.size() * width` entries, row-major.
+///     first_col (std::span<const std::int64_t>): One entry per row.
+///     width (Eigen::Index): Entries per row, `>= 1`.
+///     cols (Eigen::Index): Columns of the matrix.
+template <StorageFloat T>
+struct BandedRows {
+  std::span<const T> values;
+  std::span<const std::int64_t> first_col;
+  Eigen::Index width;
+  Eigen::Index cols;
+};
+
 namespace detail {
+
+/// What `banded_qr_rows` reads a matrix through: its extents, its finiteness, its entries and, per
+/// row, its nonzero run and first nonzero among the first `n0` columns.
+template <class S, class T>
+concept RowSource = requires(const S& s, Eigen::Index i) {
+  { s.rows() } -> std::same_as<Eigen::Index>;
+  { s.cols() } -> std::same_as<Eigen::Index>;
+  { s.all_finite() } -> std::same_as<bool>;
+  { s.at(i, i) } -> std::same_as<T>;
+  { s.nonzero_run(i, i) } -> std::same_as<std::pair<Eigen::Index, Eigen::Index>>;
+  { s.first_nonzero(i, i) } -> std::same_as<Eigen::Index>;
+};
+
+/// The rows of a dense matrix, as `banded_qr_rows` reads them.
+///
+/// Attributes:
+///     a (const RowMatrix<T>&): The matrix.
+template <StorageFloat T>
+struct DenseRowSource {
+  const RowMatrix<T>& a;
+
+  /// Rows of the matrix.
+  [[nodiscard]] Eigen::Index rows() const { return a.rows(); }
+  /// Columns of the matrix.
+  [[nodiscard]] Eigen::Index cols() const { return a.cols(); }
+  /// Whether every entry is finite.
+  [[nodiscard]] bool all_finite() const { return a.allFinite(); }
+  /// Entry `(i, j)`.
+  [[nodiscard]] T at(Eigen::Index i, Eigen::Index j) const { return a(i, j); }
+  /// The first nonzero column of row `i` in `[0, n0)`, or `n0` where there is none.
+  [[nodiscard]] Eigen::Index first_nonzero(Eigen::Index i, Eigen::Index n0) const {
+    Eigen::Index j = 0;
+    while (j < n0 && a(i, j) == T(0)) {
+      ++j;
+    }
+    return j;
+  }
+  /// The first and last nonzero column of row `i` in `[0, n0)`, or `(n0, -1)` where there is none.
+  [[nodiscard]] std::pair<Eigen::Index, Eigen::Index> nonzero_run(Eigen::Index i,
+                                                                  Eigen::Index n0) const {
+    Eigen::Index first = n0;
+    Eigen::Index last = -1;
+    for (Eigen::Index j = 0; j < n0; ++j) {
+      if (a(i, j) != T(0)) {
+        first = (std::min)(first, j);
+        last = j;
+      }
+    }
+    return {first, last};
+  }
+};
+
+/// The rows of a `BandedRows` matrix, as `banded_qr_rows` reads them: each read touches its row's
+/// run alone, so a pass over the matrix costs `O(m w)` rather than `O(m n)`.
+///
+/// Attributes:
+///     a (const BandedRows<T>&): The matrix.
+template <StorageFloat T>
+struct BandRowSource {
+  const BandedRows<T>& a;
+
+  /// Rows of the matrix.
+  [[nodiscard]] Eigen::Index rows() const { return static_cast<Eigen::Index>(a.first_col.size()); }
+  /// Columns of the matrix.
+  [[nodiscard]] Eigen::Index cols() const { return a.cols; }
+  /// The columns `[lo, hi)` row `i`'s run covers inside the matrix.
+  [[nodiscard]] std::pair<Eigen::Index, Eigen::Index> run(Eigen::Index i) const {
+    const auto base = static_cast<Eigen::Index>(a.first_col[static_cast<std::size_t>(i)]);
+    return {(std::max)(base, Eigen::Index{0}), (std::min)(base + a.width, a.cols)};
+  }
+  /// Entry `(i, j)`, for `j` in `[0, cols)`: zero outside the row's run. Every caller reads inside
+  /// the matrix, so only the run's own bounds are tested.
+  [[nodiscard]] T at(Eigen::Index i, Eigen::Index j) const {
+    const auto base = static_cast<Eigen::Index>(a.first_col[static_cast<std::size_t>(i)]);
+    const Eigen::Index l = j - base;
+    if (l < 0 || l >= a.width) {
+      return T(0);
+    }
+    return a.values[static_cast<std::size_t>(i * a.width + l)];
+  }
+  /// Whether every entry inside the matrix is finite.
+  [[nodiscard]] bool all_finite() const {
+    for (Eigen::Index i = 0; i < rows(); ++i) {
+      const auto [lo, hi] = run(i);
+      for (Eigen::Index j = lo; j < hi; ++j) {
+        if (!std::isfinite(at(i, j))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+  /// The first and last nonzero column of row `i` in `[0, n0)`, or `(n0, -1)` where there is none.
+  [[nodiscard]] std::pair<Eigen::Index, Eigen::Index> nonzero_run(Eigen::Index i,
+                                                                  Eigen::Index n0) const {
+    const auto [lo, hi] = run(i);
+    Eigen::Index first = n0;
+    Eigen::Index last = -1;
+    for (Eigen::Index j = lo; j < (std::min)(hi, n0); ++j) {
+      if (at(i, j) != T(0)) {
+        first = (std::min)(first, j);
+        last = j;
+      }
+    }
+    return {first, last};
+  }
+  /// The first nonzero column of row `i` in `[0, n0)`, or `n0` where there is none.
+  [[nodiscard]] Eigen::Index first_nonzero(Eigen::Index i, Eigen::Index n0) const {
+    return nonzero_run(i, n0).first;
+  }
+};
 
 /// An upper-triangular `R` stored as a band plus dense trailing columns, with `Q^T B` beside it.
 ///
@@ -102,8 +236,12 @@ struct Rotation {
 /// The last `border` columns of `A` are treated as dense; in the others, the band width is the
 /// widest run, over the rows, from a row's first to its last nonzero.
 ///
+/// The matrix is read through `a`, a `DenseRowSource` or a `BandRowSource`: both give the same
+/// entries, nonzero runs and finiteness verdict for the same matrix, so the factor is the same
+/// whichever holds it, and only the cost of reading differs.
+///
 /// Args:
-///     a (const RowMatrix<T>&): Extents `(m, n)`.
+///     a (const Source&): The rows of `A`, extents `(m, n)`.
 ///     b (const RowMatrix<T>&): Extents `(m, cols)`.
 ///     border (Eigen::Index): Trailing columns of `a` held dense, in `[0, n]`.
 ///
@@ -115,13 +253,13 @@ struct Rotation {
 /// Note:
 ///     `a` and `b` are assumed to have the same number of rows and `border` to be in range (no
 ///     validation performed).
-template <StorageFloat T>
-[[nodiscard]] std::optional<BandedQr> banded_qr(const RowMatrix<T>& a, const RowMatrix<T>& b,
-                                                Eigen::Index border) {
+template <StorageFloat T, RowSource<T> Source>
+[[nodiscard]] std::optional<BandedQr> banded_qr_rows(const Source& a, const RowMatrix<T>& b,
+                                                     Eigen::Index border) {
   const Eigen::Index m = a.rows();
   const Eigen::Index n = a.cols();
   const Eigen::Index nb = b.cols();
-  if (m < n || !a.allFinite() || !b.allFinite()) {
+  if (m < n || !a.all_finite() || !b.allFinite()) {
     return std::nullopt;
   }
 
@@ -131,14 +269,7 @@ template <StorageFloat T>
   qr.n0 = n - border;
   qr.w = 1;
   for (Eigen::Index i = 0; i < m; ++i) {
-    Eigen::Index first = qr.n0;
-    Eigen::Index last = -1;
-    for (Eigen::Index j = 0; j < qr.n0; ++j) {
-      if (a(i, j) != T(0)) {
-        first = (std::min)(first, j);
-        last = j;
-      }
-    }
+    const auto [first, last] = a.nonzero_run(i, qr.n0);
     qr.w = (std::max)(qr.w, last - first + 1);
   }
   qr.band = Eigen::MatrixXd::Zero(n, qr.w);
@@ -151,16 +282,13 @@ template <StorageFloat T>
   Eigen::VectorXd wr(nb);
   qr.a_norm_sq = 0.0;
   for (Eigen::Index i = 0; i < m; ++i) {
-    Eigen::Index j = 0;
-    while (j < qr.n0 && a(i, j) == T(0)) {
-      ++j;
-    }
+    Eigen::Index j = a.first_nonzero(i, qr.n0);
     wb.setZero();
     for (Eigen::Index t = 0; t < qr.w && j + t < qr.n0; ++t) {
-      wb(t) = static_cast<double>(a(i, j + t));
+      wb(t) = static_cast<double>(a.at(i, j + t));
     }
     for (Eigen::Index t = 0; t < qr.k; ++t) {
-      wk(t) = static_cast<double>(a(i, qr.n0 + t));
+      wk(t) = static_cast<double>(a.at(i, qr.n0 + t));
     }
     for (Eigen::Index c = 0; c < nb; ++c) {
       wr(c) = static_cast<double>(b(i, c));
@@ -237,6 +365,47 @@ template <StorageFloat T>
     return std::nullopt;
   }
   return qr;
+}
+
+/// `banded_qr_rows` over a dense `A`.
+///
+/// Args:
+///     a (const RowMatrix<T>&): Extents `(m, n)`.
+///     b (const RowMatrix<T>&): Extents `(m, cols)`.
+///     border (Eigen::Index): Trailing columns of `a` held dense, in `[0, n]`.
+///
+/// Returns:
+///     std::optional<BandedQr>: As `banded_qr_rows`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed), as at `banded_qr_rows`.
+template <StorageFloat T>
+[[nodiscard]] std::optional<BandedQr> banded_qr(const RowMatrix<T>& a, const RowMatrix<T>& b,
+                                                Eigen::Index border) {
+  return banded_qr_rows<T>(DenseRowSource<T>{a}, b, border);
+}
+
+/// Scatter a `BandedRows` matrix into a dense one.
+///
+/// Args:
+///     a (const BandedRows<T>&): The matrix.
+///
+/// Returns:
+///     RowMatrix<T>: Extents `(rows, a.cols)`, zero outside each row's run.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] RowMatrix<T> to_dense(const BandedRows<T>& a) {
+  const BandRowSource<T> src{a};
+  RowMatrix<T> out = RowMatrix<T>::Zero(src.rows(), a.cols);
+  for (Eigen::Index i = 0; i < src.rows(); ++i) {
+    const auto [lo, hi] = src.run(i);
+    for (Eigen::Index j = lo; j < hi; ++j) {
+      out(i, j) = src.at(i, j);
+    }
+  }
+  return out;
 }
 
 /// Back-substitute the solution out of a factor and round it to `T`.
@@ -378,6 +547,35 @@ template <StorageFloat T>
   return x ? std::move(*x) : lstsq_min_norm<T>(a, b);
 }
 
+namespace detail {
+
+/// The known-rank solve's answer from a factor: its solution where finite.
+///
+/// Args:
+///     qr (std::optional<BandedQr>): A factor from `banded_qr_rows`, or none.
+///
+/// Returns:
+///     std::optional<NdArray<T>>: The solution rounded to `T`, or no value where `qr` holds none
+///     or the solution is not finite.
+template <StorageFloat T>
+[[nodiscard]] std::optional<NdArray<T>> known_rank_solution(std::optional<BandedQr> qr) {
+  if (!qr) {
+    return std::nullopt;
+  }
+  // A filled row's pivot is a nonzero entry or the `hypot` of it and another, so it is nonzero
+  // unless `hypot` overflows. A pivot left tiny by cancellation gives a finite answer (not
+  // detected here); a division that overflows, or a finite `double` that overflows `T`, leaves a
+  // non-finite entry, which this answers with no value.
+  NdArray<T> out = detail::banded_solution<T>(*qr);
+  const std::span<const T> values(out.data(), out.size());
+  if (!std::all_of(values.begin(), values.end(), [](T v) { return std::isfinite(v); })) {
+    return std::nullopt;
+  }
+  return out;
+}
+
+}  // namespace detail
+
 /// Solve `A X = B` by the banded Givens QR alone, for an `A` its caller knows to have full column
 /// rank.
 ///
@@ -426,20 +624,32 @@ template <StorageFloat T>
 [[nodiscard]] std::optional<NdArray<T>> try_lstsq_banded_known_rank(const RowMatrix<T>& a,
                                                                     const RowMatrix<T>& b,
                                                                     Eigen::Index border = 0) {
-  std::optional<detail::BandedQr> qr = detail::banded_qr<T>(a, b, border);
-  if (!qr) {
-    return std::nullopt;
-  }
-  // A filled row's pivot is a nonzero entry or the `hypot` of it and another, so it is nonzero
-  // unless `hypot` overflows. A pivot left tiny by cancellation gives a finite answer (not
-  // detected here); a division that overflows, or a finite `double` that overflows `T`, leaves a
-  // non-finite entry, which this answers with no value.
-  NdArray<T> out = detail::banded_solution<T>(*qr);
-  const std::span<const T> values(out.data(), out.size());
-  if (!std::all_of(values.begin(), values.end(), [](T v) { return std::isfinite(v); })) {
-    return std::nullopt;
-  }
-  return out;
+  return detail::known_rank_solution<T>(detail::banded_qr<T>(a, b, border));
+}
+
+/// Solve `A X = B` as `try_lstsq_banded_known_rank` does, for an `A` held by its banded rows.
+///
+/// The answer and the cases given none are those of the dense overload over the same matrix:
+/// the factorization reads the same entries in the same order, with no `m` by `n` array formed.
+/// Where each row's run starts at or after the previous row's, as in an Oslo matrix's rows, it
+/// costs `O(m w (w + c))` time and `O(n w + m c)` memory: a row's rotations then stop within `w +
+/// 1` columns of its first nonzero. Rows in another order can each rotate across up to `n` columns.
+///
+/// Args:
+///     a (const BandedRows<T>&): Extents `(m, n)`.
+///     b (const RowMatrix<T>&): Extents `(m, cols)`.
+///
+/// Returns:
+///     std::optional<NdArray<T>>: Extents `(n, cols)`, or no value as the dense overload.
+///
+/// Note:
+///     `a` and `b` are assumed to have the same number of rows, and `a` to hold
+///     `first_col.size() * width` values with `width >= 1` (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] std::optional<NdArray<T>> try_lstsq_banded_known_rank(const BandedRows<T>& a,
+                                                                    const RowMatrix<T>& b) {
+  return detail::known_rank_solution<T>(
+      detail::banded_qr_rows<T>(detail::BandRowSource<T>{a}, b, 0));
 }
 
 /// Solve `A X = B` for an `A` of full column rank by a theorem the caller cites: by
@@ -464,6 +674,29 @@ template <StorageFloat T>
                                                  Eigen::Index border = 0) {
   std::optional<NdArray<T>> x = try_lstsq_banded_known_rank<T>(a, b, border);
   return x ? std::move(*x) : lstsq_min_norm<T>(a, b);
+}
+
+/// Solve `A X = B` as `lstsq_known_rank_banded` does, for an `A` held by its banded rows: by
+/// `try_lstsq_banded_known_rank` where it gives an answer, else by `lstsq_min_norm` over the
+/// dense matrix, formed only then.
+///
+/// Args:
+///     a (const BandedRows<T>&): Extents `(m, n)`.
+///     b (const RowMatrix<T>&): Extents `(m, cols)`.
+///
+/// Returns:
+///     NdArray<T>: Extents `(n, cols)`.
+///
+/// Raises:
+///     value_error: As `lstsq_min_norm`, on the inputs that reach it.
+///
+/// Note:
+///     `a` and `b` are assumed to have the same number of rows, and `a` to hold
+///     `first_col.size() * width` values with `width >= 1` (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] NdArray<T> lstsq_known_rank_banded(const BandedRows<T>& a, const RowMatrix<T>& b) {
+  std::optional<NdArray<T>> x = try_lstsq_banded_known_rank<T>(a, b);
+  return x ? std::move(*x) : lstsq_min_norm<T>(detail::to_dense<T>(a), b);
 }
 
 }  // namespace pantr::linalg

@@ -1419,23 +1419,27 @@ class Bspline:
         The product degree ``r_d = p_d + q_d`` of each direction is limited to 1029:
         the Bernstein product needs the binomial coefficients of degree ``r_d`` as
         floats, and past that they overflow (``OverflowError``). No size limit is
-        imposed, but the projection below holds a dense ``m_d`` by ``n_d`` matrix,
-        so its memory grows as their product, and the conversion of a direction that
-        is not open holds several dense matrices of about ``n_d`` by ``n_d``, so its
-        memory grows as ``n_d^2``. The cost is that of three steps. Each
+        imposed. The projection below holds its matrix by its banded rows, so its
+        memory grows as ``m_d (r_d + c_d)`` (symbols below) where its QR answers, and
+        as ``m_d n_d`` where it falls back to the dense SVD; the conversion of a
+        direction that is not open holds several dense matrices of about ``n_d`` by
+        ``n_d``, so its memory grows as ``n_d^2``. The cost is that of three steps. Each
         element's Bernstein product multiplies every coefficient of one operand by
         every coefficient of the other: ``prod_d (p_d + 1) (q_d + 1)`` products per
         element and component. Each direction whose minimal knots differ from the
         Bezier ones is then projected onto them by a banded least-squares solve.
         With ``m_d`` the number of Bezier coefficients in the direction, ``n_d`` the
         product's control points there and ``c_d`` the number of coefficients of the
-        other directions times the components, it costs ``m_d n_d`` operations, paid
-        always, to build and scan its matrix, held dense, plus ``O(m_d r_d (r_d +
-        c_d))`` for the QR. Last, a direction that is not open is converted to its
-        periodic or unclamped form. Its system is formed by a dense matrix product,
-        cubic in ``n_d``. A periodic direction solves it by a banded QR costing
-        ``n_d^2`` operations to scan it plus ``O(n_d (r_d + k_d) (r_d + k_d +
-        c_d))`` to factor it, with ``k_d`` the columns the periodic wrap makes dense
+        other directions times the components, it costs ``O(m_d r_d (r_d + c_d))``
+        to build the matrix's banded rows and factor it by a QR. Non-finite control
+        points, or a solution that is not finite, make the QR decline, and the
+        projection is then solved by a dense SVD costing ``O(m_d n_d (n_d + c_d))``,
+        its matrix formed dense. Last, a direction
+        that is not open is converted to its periodic or unclamped form. Its system
+        is formed by a dense matrix product, cubic in ``n_d``. A periodic direction
+        solves it by a banded QR costing ``n_d^2`` operations to scan it plus
+        ``O(n_d (r_d + k_d) (r_d + k_d + c_d))`` to factor it, with ``k_d`` the
+        columns the periodic wrap makes dense
         and its rows the open product's coefficients in the direction, about
         ``n_d``: the system has full column rank, so no rank test is needed. A product of
         degree 0 whose knots give a basis function of empty support makes it
