@@ -775,12 +775,14 @@ class Bspline:
             ValueError: If a knot of a direction to be elevated repeats more than
                 ``degree + 1`` times (a space of degree 0 accepts one; its elevated
                 form would repeat it more than the new degree allows).
-            ValueError: If a periodic direction to be elevated has a knot vector that is
-                not periodic (its seam repeated a different number of times at the
-                two ends, or knots past the domain that are not the images of its
-                own) and its result, closed again as :meth:`to_periodic` closes it,
-                does not match at the seam ("Function values do not match at the
-                domain endpoints").
+            ValueError: If a periodic direction to be elevated has stored knots that are
+                periodic only to rounding (``knots[i + n] - knots[i]`` off the period by
+                up to about one unit in its last place), next to knot intervals at the
+                seam narrow enough to amplify that defect: its result, closed again,
+                does not match at the seam ("Function values do not match at the domain
+                endpoints"). The allowance for such knots computes the defect as a
+                difference of rounded doubles, which can read it as zero. Seen in
+                ``float64`` only.
         """
         if isinstance(degree_increments, int):
             increments = (degree_increments,) * self.dim
@@ -861,12 +863,14 @@ class Bspline:
                 and each interior breakpoint of multiplicity ``m`` count
                 ``max(1, m - decrement)`` each. The call refuses before building the
                 space, naming the count; reduce :meth:`to_open_bspline` instead.
-            ValueError: If a periodic direction to be reduced has a knot vector that is
-                not periodic (its seam repeated a different number of times at the
-                two ends, or knots past the domain that are not the images of its
-                own) and its result, closed again as :meth:`to_periodic` closes it,
-                does not match at the seam ("Function values do not match at the
-                domain endpoints").
+            ValueError: If a periodic direction to be reduced has stored knots that are
+                periodic only to rounding (``knots[i + n] - knots[i]`` off the period by
+                up to about one unit in its last place), next to knot intervals at the
+                seam narrow enough to amplify that defect: its result, closed again,
+                does not match at the seam ("Function values do not match at the domain
+                endpoints"). The allowance for such knots computes the defect as a
+                difference of rounded doubles, which can read it as zero. Seen in
+                ``float64`` only.
         """
         if isinstance(degree_decrements, int):
             decrements = (degree_decrements,) * self.dim
@@ -939,12 +943,14 @@ class Bspline:
                 where a periodic knot vector has no ghost knots, so the refined
                 direction cannot be closed again; insert into
                 :meth:`to_open_bspline` instead.
-            ValueError: If a periodic direction to be refined has a knot vector that is
-                not periodic (its seam repeated a different number of times at the
-                two ends, or knots past the domain that are not the images of its
-                own) and its result, closed again as :meth:`to_periodic` closes it,
-                does not match at the seam ("Function values do not match at the
-                domain endpoints").
+            ValueError: If a periodic direction to be refined has stored knots that are
+                periodic only to rounding (``knots[i + n] - knots[i]`` off the period by
+                up to about one unit in its last place), next to knot intervals at the
+                seam narrow enough to amplify that defect: its result, closed again,
+                does not match at the seam ("Function values do not match at the domain
+                endpoints"). The allowance for such knots computes the defect as a
+                difference of rounded doubles, which can read it as zero. Seen in
+                ``float64`` only.
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.
