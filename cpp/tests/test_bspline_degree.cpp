@@ -27,7 +27,6 @@
 
 #include <pantr/bspline/bspline.hpp>
 #include <pantr/bspline/degree.hpp>
-#include <pantr/core/binomial.hpp>
 #include <pantr/core/errors.hpp>
 #include <pantr/tolerance.hpp>
 
@@ -353,25 +352,41 @@ TEST_CASE_TEMPLATE("degree elevation: a periodic direction is elevated through i
 }
 
 TEST_CASE("degree elevation: the largest degree it accepts, and one past it") {
-  // A quadratic elevated to the degree limit of elevation (61) is the same mapping; one past it is
-  // refused, in the direction it names, with the message that states the limit.
+  // A quadratic elevated past 61, the binomial envelope, is the same mapping, within the bound.
   const std::vector<Dir> dirs = {{clamped(2, {}), 2}};
   const bs::Bspline<double> b = make_spline<double>(dirs, 1, false, 2U);
-  const bs::Bspline<double> e = elevate<double>(b, {pantr::bincoeff_max_n - 2});
-  REQUIRE(e.degrees()[0] == static_cast<std::size_t>(pantr::bincoeff_max_n));
+  constexpr int high = 70;
+  const bs::Bspline<double> e = elevate<double>(b, {high - 2});
+  REQUIRE(e.degrees()[0] == static_cast<std::size_t>(high));
   CHECK(exact_difference<double>(b, e) <=
-        elevation_error_bound<double>(2, pantr::bincoeff_max_n - 2,
-                                      oracle::max_abs_control_point<double>(b)));
+        elevation_error_bound<double>(2, high - 2, oracle::max_abs_control_point<double>(b)));
+
+  // The limit is where the rounding bound stops holding from degree 0: `3 n^2 - n < 2^53`.
+  constexpr long long limit = bs::elevation_max_degree;
+  static_assert(limit == 54'794'158);
+  // At the limit the degree check passes and the next check, on the order of the knots, refuses
+  // the deliberately unsorted vector before any work; one past it, the degree check refuses.
+  const std::vector<double> unsorted = {0, 0, 0, 1, 1, 0.5};
+  const std::vector<double> ones(3, 1.0);
+  const auto raw = [&](long long elevated) {
+    return message_of([&] {
+      static_cast<void>(
+          bs::elevate_degree_1d<double>(2, pantr::mdview<const double, 2>(ones.data(), 3, 1),
+                                        sp(unsorted), static_cast<int>(elevated - 2)));
+    });
+  };
+  CHECK(raw(limit) == "knots must be non-decreasing");
+  const std::string tail =
+      " exceeds the largest degree that B-spline elevation accepts, 54794158, the largest at "
+      "which its rounding bound holds from any starting degree.";
+  CHECK(raw(limit + 1) == "Degree elevation to degree 54794159" + tail);
 
   const auto message = [](long long inc) {
     const std::vector<Dir> d = {{clamped(2, {}), 2}};
     const bs::Bspline<double> s = make_spline<double>(d, 1, false, 2U);
     return message_of([&] { static_cast<void>(elevate<double>(s, {inc})); });
   };
-  const std::string tail =
-      " exceeds the largest degree that B-spline elevation accepts, 61, a limit fixed by policy.";
-  CHECK(message(pantr::bincoeff_max_n - 1) ==
-        "Degree elevation to degree 62 in direction 0" + tail);
+  CHECK(message(limit - 1) == "Degree elevation to degree 54794159 in direction 0" + tail);
   // A degree that is exactly the largest `long long` is refused with that number, which is true.
   constexpr long long top = (std::numeric_limits<long long>::max)();
   CHECK(message(top - 2).find("Degree elevation to degree 9223372036854775807 in direction 0 "
@@ -380,14 +395,15 @@ TEST_CASE("degree elevation: the largest degree it accepts, and one past it") {
   // bound the request exceeds and not a degree it is not: `2 + top` is not `top`.
   CHECK(message(top) ==
         "Degree elevation to a degree above 9223372036854775807 in direction 0 is far beyond the "
-        "largest degree that B-spline elevation accepts, 61, a limit fixed by policy.");
+        "largest degree that B-spline elevation accepts, 54794158, the largest at which its "
+        "rounding bound holds from any starting degree.");
 
   // The direction is named: the second of two.
   const std::vector<Dir> two = {{clamped(2, {}), 2}, {clamped(2, {}), 2}};
   const bs::Bspline<double> s = make_spline<double>(two, 1, false, 2U);
   CHECK(message_of([&] {
-          static_cast<void>(elevate<double>(s, {0, pantr::bincoeff_max_n - 1}));
-        }).find("Degree elevation to degree 62 in direction 1 exceeds") == 0);
+          static_cast<void>(elevate<double>(s, {0, limit - 1}));
+        }).find("Degree elevation to degree 54794159 in direction 1 exceeds") == 0);
 }
 
 TEST_CASE("degree elevation: refusals and their messages") {

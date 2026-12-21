@@ -211,8 +211,7 @@ double derivative_ops(const bspline::Bspline<T>& b, long long direction) {
 /// direction's interior multiplicities, to degree `p` (`elevation_blends`), and its averaged
 /// control points (`elevation_averaged_rows`). The walk of the blends is one step, linear in the
 /// knots, the order of the rows it follows, so it is not bounded first as in `elevation_ops`. Zero
-/// where `derivative_ops` is, and for a degree above `bspline::elevation_max_degree`, which the
-/// call refuses before any work.
+/// where `derivative_ops` is.
 template <class T>
 double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direction) {
   const double hodograph = derivative_ops(b, direction);
@@ -221,9 +220,6 @@ double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direct
   }
   const auto d = static_cast<std::size_t>(direction);
   const bspline::BsplineSpace1D<T> space = b.space().spaces()[d];
-  if (space.degree() > bspline::elevation_max_degree) {
-    return 0.0;
-  }
   const std::size_t n = b.shape()[d];
   const auto rest = static_cast<double>(b.size() / n);
   const auto rows = static_cast<double>(n - 1) + static_cast<double>(space.num_intervals());
