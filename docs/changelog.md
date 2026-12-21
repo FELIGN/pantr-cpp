@@ -2016,21 +2016,25 @@
   every converted direction's `tolerance` is now the open product's; the previous release's was
   larger or equal, being set by the exterior knots. Products whose knots lie farther apart than
   every tolerance keep their knot vectors. Inherited from the previous release.
-- **`Bspline.multiply` of two periodic directions counts each operand's seam wherever its knot
-  vector stores the copies** (#197). It counted them among the first `degree + 1` knots only, so an
-  operand storing its seam's second copy after the first domain knot (`[-1, -0.5, 0, 0, 0.5, 1, 1,
-  1.5]` at degree 2, a layout the snapping constructor produces for a knot a few eps above the seam)
-  gave the product one seam copy too few, and its values missed `f g` with no exception. The end
-  counts now also compare in `double`, as a space classifies its own knots: in `float32` they
-  compared at the tolerance rounded to `float32`, which can round onto a knot gap the space keeps
-  apart, so a knot that close to the seam counted as a seam copy and the product was refused ("the
-  product's seam would repeat ... times"). Inherited from the previous release.
-- **`Bspline.multiply` gives each end of an unclamped product its own multiplicity** (#198). It gave both ends the smaller of the two, so where an operand repeats one
-  end and has a knot a few eps inside it, the product's B-spline over that short last element was
-  fitted with a coefficient that grows as the element shrinks, and the values near that end missed
-  `f g` with no exception. The end that needs more copies now has them; where the two ends need the
-  same number the product is unchanged, and elsewhere its knot vector differs from the previous
-  release's past that end. Inherited from the previous release.
+- **`Bspline.multiply` of periodic or unclamped directions counts each operand's end copies
+  wherever its knot vector stores them** (#197). It counted them among the first and last
+  `degree + 1` knots only, so an operand storing its seam's second copy after the first domain knot
+  (`[-1, -0.5, 0, 0, 0.5, 1, 1, 1.5]` at degree 2, a layout the snapping constructor produces for a
+  knot a few eps above the seam) gave a periodic product one seam copy too few, and its values
+  missed `f g` with no exception. The end counts now also compare in `double`, as a space
+  classifies its own knots: in `float32` they compared at the tolerance rounded to `float32`, which
+  can round onto a knot gap the space keeps apart, so a knot that close to the seam counted as a
+  seam copy and the product was refused ("the product's seam would repeat ... times"). An unclamped
+  product's knot vector, and its number of control points, change where an operand's end count
+  changes this way: an end copy stored past the first `degree + 1` knots now counts, and an
+  exterior knot at the rounded tolerance no longer does. Inherited from the previous release.
+- **`Bspline.multiply` gives each end of an unclamped product its own multiplicity** (#198). It
+  gave both ends the smaller of the two, so where an operand repeats one end and has a knot a few
+  eps inside it, the product's B-spline over that short last element was fitted with a coefficient
+  that grows as the element shrinks, and the values near that end missed `f g` with no exception.
+  The end that needs more copies now has them; where the two ends need the same number the product
+  is unchanged, and elsewhere its knot vector differs from the previous release's past that end.
+  Inherited from the previous release.
 - **`create_uniform_periodic_knots` (and the periodic `create_uniform_space`) returns a periodic
   knot vector for every continuity.** For `1 <= continuity <= degree - 2` it extended the repeated
   interior knots past both ends by distinct, evenly spaced knots, so `K[i + n m] = K[i] + L` (`n`
