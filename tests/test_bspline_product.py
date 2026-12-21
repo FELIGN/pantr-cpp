@@ -1695,7 +1695,9 @@ class TestConversionAtOpenProductTolerance:
             "f": sf.tolerance,
             "g": sg.tolerance,
             "open product": h_open.space.spaces[0].tolerance,
-            "ghost knot vector": knot_tolerance(h1.space.spaces[0].knots),
+            "ghost knot vector": knot_tolerance(
+                np.asarray(h1.space.spaces[0].knots, dtype=np.float64)
+            ),
         }
         for name in ("f", "open product"):
             assert tols[name] < gap, f"premise: the gap {gap} is not above the {name} tolerance"
@@ -1737,7 +1739,11 @@ class TestConversionAtOpenProductTolerance:
         sg = BsplineSpace1D(np.array([-0.05, 0.0, 0.5, 1.0, 1.05]), 1)
         f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
         h1 = self._check(f, g)
-        window = None if control else knot_tolerance(h1.space.spaces[0].knots)
+        window = (
+            None
+            if control
+            else knot_tolerance(np.asarray(h1.space.spaces[0].knots, dtype=np.float64))
+        )
         self._check_premise(f, g, float(sf.knots[3]) - float(sf.knots[2]), window)
 
     @pytest.mark.parametrize(
@@ -1761,7 +1767,11 @@ class TestConversionAtOpenProductTolerance:
         sg = BsplineSpace1D(np.array([-0.05, 0.0, 0.5, 1.0, 1.05]), 1)
         f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
         h1 = self._check(f, g)
-        window = None if control else knot_tolerance(h1.space.spaces[0].knots)
+        window = (
+            None
+            if control
+            else knot_tolerance(np.asarray(h1.space.spaces[0].knots, dtype=np.float64))
+        )
         self._check_premise(f, g, float(sf.knots[4]) - float(sf.knots[3]), window)
 
     @pytest.mark.parametrize(
