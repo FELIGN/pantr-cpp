@@ -2168,7 +2168,9 @@
   form's for `multiply` and a rational `derivative`, the input's again for a result of
   `to_periodic`, whose breakpoint near the seam they otherwise merged ("repeats its seam knot",
   "repeats ... times at degree"). `reverse` of a periodic direction keeps its tolerance, where it
-  refused such a result ("must end on the first copy of its end knot").
+  refused such a result ("must end on the first copy of its end knot"). A breakpoint barely more
+  than one tolerance from the domain start is still refused by these operations where the ghost
+  knot one period past it rounds into the class of the domain end (#142).
 - **`Bspline.to_periodic` refuses too few periodic basis functions for their count** (#194). A
   periodic function whose periodic form would hold fewer than `degree + 1` basis functions now
   raises "Not enough knots for the specified degree", where some such inputs raised "knots must be
