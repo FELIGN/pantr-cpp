@@ -1451,11 +1451,6 @@ class Bspline:
                 the knot insertion that brings an operand to Bezier form
                 ("Inserting these knots would exceed the maximum multiplicity",
                 the operand's ``degree + 1``).
-            ValueError: If a direction that is not open has open product knots
-                closer than the converted space's tolerance, which its knot vector,
-                extended past the domain, makes larger than the product's own, and
-                their merged class holds more than ``degree + 1`` knots: refused by
-                the converted space, naming that knot.
             ValueError: If a direction is periodic in both operands, of degree 0 in
                 one and positive in the other. The product's seam would be
                 discontinuous, which no periodic space of positive degree holds, so

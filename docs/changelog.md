@@ -2000,6 +2000,17 @@
   in one direction, so such a product keeps both knots where its one-direction counterpart does,
   and its knot vector differs from the previous release's there. Products whose knots lie farther
   apart than both tolerances are unchanged. Inherited from the previous release.
+- **`Bspline.multiply` no longer refuses a periodic or unclamped product whose open form is valid
+  when two knots lie a few eps apart** (#193). The conversion of such a direction read the knots at
+  tolerances other than the open product's: it counted the periodic basis and each operand's seam
+  at the operands' larger tolerance, and built the converted space at a tolerance taken from its
+  knot vector, which extends past the domain. Two knots separate in the open product were then one
+  class, and the call raised ("Got 13 control points and 12 basis functions", "a knot may repeat
+  at most ...", or "the product's seam would repeat ..."). The converted space now carries the open
+  product's tolerance and counts its own basis, and each operand's seam is counted at its own
+  tolerance. So every converted direction's `tolerance` is now the open product's, no larger than
+  the previous release's, which its exterior knots set; products whose knots lie farther apart
+  than every tolerance keep their knot vectors. Inherited from the previous release.
 - **`create_uniform_periodic_knots` (and the periodic `create_uniform_space`) returns a periodic
   knot vector for every continuity.** For `1 <= continuity <= degree - 2` it extended the repeated
   interior knots past both ends by distinct, evenly spaced knots, so `K[i + n m] = K[i] + L` (`n`
