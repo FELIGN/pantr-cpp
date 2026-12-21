@@ -1,16 +1,18 @@
 """An operation that rebuilds a non-periodic space from computed knots keeps its tolerance.
 
 ``insert_knots``, ``elevate_degree``, ``reduce_degree``, ``remove_knots`` and ``reverse`` compute
-the result's knots at the tolerance of the space they act on. Rebuilt by the constructor, the
-result space takes the tolerance its knots give (``8 eps`` times their scale) instead, which can be
-larger than the space's own: two knots the space keeps apart then form one class, and the rebuild
-refuses a valid result or snaps one knot onto the other (#202, from #199).
+the result's knots from the space's, insertion, reduction and removal grouping them at its
+tolerance. Rebuilt by the constructor, the result space takes the tolerance its knots give
+(``8 eps`` times their scale) instead, which can be larger than the space's own: two knots the
+space keeps apart then form one class, and the rebuild refuses a valid result or snaps one knot
+onto the other (#202, from #199).
 
 The space here is rebuilt from a stored state at ``4 eps``, below the ``8 eps`` its knots on
 ``[0, 1]`` give, with knots ``0.3`` and ``0.3 + 6 eps``: two classes at ``4 eps``, one at ``8 eps``.
 Where the operation leaves the curve unchanged (insertion, elevation) the oracle is the input spline
-itself, compared at 2001 points against ``1e-11``, the ticket's bound, far above the rounding of the
-refinement and of evaluation on values of order one.
+itself, compared at 2001 points and at points inside the ``6 eps`` gap against ``1e-11``, the
+ticket's bound, far above the rounding of the refinement and of evaluation on values of order one.
+The tolerances are compared exactly: they are carried from the input, not computed.
 """
 
 from __future__ import annotations
@@ -58,8 +60,20 @@ def _spline(space: BsplineSpace1D) -> Bspline:
     return Bspline(BsplineSpace([space]), rng.standard_normal((space.num_basis, 1)))
 
 
+def _sample_points() -> npt.NDArray[np.float64]:
+    """Get 2001 points of ``[0, 1]`` and points inside the gap from ``0.3`` to ``0.3 + 6 eps``.
+
+    No grid point falls strictly inside the gap, where the curve moves by order one.
+
+    Returns:
+        npt.NDArray[np.float64]: The points, sorted.
+    """
+    gap = [0.3 + k * _EPS for k in (1, 3, 5)] + [float(np.nextafter(_NEAR, 1.0))]
+    return np.sort(np.concatenate([np.linspace(0.0, 1.0, 2001), gap]))
+
+
 def _max_change(before: Bspline, after: Bspline) -> float:
-    """Get the largest change of the spline over 2001 points of ``[0, 1]``.
+    """Get the largest change of the spline over 2001 points of ``[0, 1]`` and the gap.
 
     Args:
         before (Bspline): The input spline.
@@ -68,7 +82,7 @@ def _max_change(before: Bspline, after: Bspline) -> float:
     Returns:
         float: ``max |after(t) - before(t)|``.
     """
-    t: npt.NDArray[np.float64] = np.linspace(0.0, 1.0, 2001)
+    t = _sample_points()
     return float(np.max(np.abs(after.evaluate(t) - before.evaluate(t))))
 
 
@@ -87,11 +101,14 @@ def test_insert_knots_keeps_the_tolerance_and_the_values() -> None:
 
 
 def test_space_insert_knots_keeps_the_tolerance() -> None:
-    """``BsplineSpace1D.insert_knots`` succeeds and keeps ``4 eps``."""
+    """``BsplineSpace1D.insert_knots`` succeeds, keeps ``4 eps`` and gives the spline's knots."""
     space = _space(_DOUBLE, 2)
     refined = space.insert_knots(np.array([0.35]))
     assert refined.tolerance == _TOL
-    assert refined.num_basis == space.num_basis + 1
+    np.testing.assert_array_equal(
+        refined.knots, _spline(space).insert_knots(np.array([0.35])).space.spaces[0].knots
+    )
+    np.testing.assert_array_equal(refined.knots, [0, 0, 0, *_DOUBLE, 0.35, 1, 1, 1])
 
 
 def test_elevate_degree_keeps_the_tolerance_and_the_values() -> None:
@@ -113,16 +130,17 @@ def test_reduce_degree_keeps_the_tolerance_and_the_knots() -> None:
     reduced = bsp.reduce_degree(1)
     space = reduced.space.spaces[0]
     assert space.tolerance == _TOL
-    assert _NEAR in space.knots
+    np.testing.assert_array_equal(space.knots, [0, 0, 0, 0.3, 0.3, _NEAR, 1, 1, 1])
 
 
-def test_remove_knots_keeps_the_tolerance() -> None:
-    """Removing ``0.5`` leaves the two double knots, which the space keeps apart at ``4 eps``."""
-    bsp = _spline(_space([*_DOUBLE, 0.5], 2))
-    removed = bsp.remove_knots([0.5], tol=1e6)
+def test_remove_knots_keeps_the_tolerance_and_the_values() -> None:
+    """Removing an inserted ``0.5`` gives back the knots, apart at ``4 eps``, and the values."""
+    bsp = _spline(_space(_DOUBLE, 2))
+    removed = bsp.insert_knots(np.array([0.5])).remove_knots([0.5])
     space = removed.space.spaces[0]
     assert space.tolerance == _TOL
-    assert space.num_basis == bsp.space.spaces[0].num_basis - 1
+    np.testing.assert_array_equal(space.knots, bsp.space.spaces[0].knots)
+    assert _max_change(bsp, removed) <= 1e-11
 
 
 def test_reverse_keeps_the_tolerance_and_the_values() -> None:
@@ -130,5 +148,5 @@ def test_reverse_keeps_the_tolerance_and_the_values() -> None:
     bsp = _spline(_space(_DOUBLE, 2))
     rev = bsp.reverse(0)
     assert rev.space.spaces[0].tolerance == _TOL
-    t: npt.NDArray[np.float64] = np.linspace(0.0, 1.0, 2001)
-    assert float(np.max(np.abs(rev.evaluate(t) - bsp.evaluate(1.0 - t)))) <= 1e-11
+    t = _sample_points()
+    assert float(np.max(np.abs(rev.evaluate(1.0 - t) - bsp.evaluate(t)))) <= 1e-11
