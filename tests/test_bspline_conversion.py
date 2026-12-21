@@ -365,6 +365,9 @@ class TestToPeriodic:
 
         assert f_per.space.spaces[0].periodic
         assert f_per.space.spaces[0].num_basis == f.space.spaces[0].num_basis
+        # The periodic knot vector's ghost knots lie outside the domain; the result keeps the
+        # input's tolerance rather than the wider one of its own span.
+        assert f_per.space.spaces[0].tolerance == f_open.space.spaces[0].tolerance
 
         a, b = f.space.spaces[0].domain
         pts = np.linspace(float(a), float(b), 51, dtype=np.float64)[1:-1]
