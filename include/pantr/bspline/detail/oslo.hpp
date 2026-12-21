@@ -1,6 +1,6 @@
 /// @file oslo.hpp
-/// @brief The Oslo algorithm's kernels: the banded rows of the knot-refinement matrix, the dense
-/// matrix, and the refined control points.
+/// @brief The Oslo algorithm's kernels: the banded rows of the knot-refinement matrix, the banded
+/// rows of a product of two, the dense matrix, and the refined control points.
 ///
 /// Implements the discrete B-spline recurrence of Cohen, Lyche and Riesenfeld (1980), which maps
 /// old control points to new ones in one pass. It is run row by row over a band of `degree + 1`
@@ -247,13 +247,13 @@ template <StorageFloat T>
   const std::size_t wa = a.alphas.shape()[1];
   const std::size_t wb = b.alphas.shape()[1];
   // The columns of `A`'s row `i` inside `[0, a_cols)`, and the columns of `B` they reach.
-  const auto a_run = [&](std::size_t i) {
+  const auto a_run = [&a, wa, a_cols](std::size_t i) {
     const std::int64_t base = a.first_col[i];
     return std::pair<std::int64_t, std::int64_t>{
         (std::max)(base, std::int64_t{0}),
         (std::min)(base + static_cast<std::int64_t>(wa), a_cols)};
   };
-  const auto b_run = [&](std::int64_t k) {
+  const auto b_run = [&b, wb, b_first_row, b_cols](std::int64_t k) {
     const std::int64_t base = b.first_col[b_first_row + static_cast<std::size_t>(k)];
     return std::pair<std::int64_t, std::int64_t>{
         (std::max)(base, std::int64_t{0}),

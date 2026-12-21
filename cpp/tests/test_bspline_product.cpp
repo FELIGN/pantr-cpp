@@ -2715,11 +2715,10 @@ TEST_CASE_TEMPLATE("oslo_rows_product: the banded rows of a product of two Oslo 
                    double, float) {
   // Oracle: the dense product, in double, of the two dense Oslo matrices (`oslo_matrix_dense`),
   // the first times the rows of the second from `b_first_row`, as `ghost_to_open` chains them.
-  // The second refines an unclamped knot vector, so its first rows start before column 0 and its
-  // last rows run past the last column. Each entry of the banded product sums three products of
-  // entries in `[0, 1]` whose partial sums stay in `[0, 1]` (the rows are non-negative and the
-  // first matrix's rows sum to 1), five roundings in `T`: the tolerance is `5 u`. The knots are
-  // not dyadic, so the entries are rounded.
+  // The second refines an unclamped knot vector, so its first rows start before column 0. Each
+  // entry of the banded product sums three products of entries in `[0, 1]` whose partial sums stay
+  // in `[0, 1]` (the rows are non-negative and the first matrix's rows sum to 1), five roundings in
+  // `T`: the tolerance is `5 u`. The knots are not dyadic, so the entries are rounded.
   const int p = 2;
   const std::vector<T> ghost = cast_all<T>({-0.3, -0.1, 0.0, 0.3, 0.5, 0.7, 1.0, 1.1, 1.3});
   const std::vector<T> inter =

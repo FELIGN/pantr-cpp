@@ -553,6 +553,9 @@ template <StorageFloat T>
 ///
 /// Returns:
 ///     NdArray<T>: Extents `(n, cols)`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): `solve` returns `n` rows.
 template <StorageFloat T, std::invocable<const linalg::RowMatrix<T>&> Solve>
 [[nodiscard]] NdArray<T> solve_finite_columns(const linalg::RowMatrix<T>& rhs, std::size_t n,
                                               const Solve& solve) {
@@ -694,7 +697,7 @@ template <StorageFloat T>
     // chain's own rows shifted `n_wrap` columns left: ghost columns `[n_wrap, n_per)` are periodic
     // ones moved to `[0, n_per - n_wrap)`, and a run's entries outside that range are the wrapped
     // ghost columns, which `BandedRows` does not read there. Those are summed into the dense
-    // columns, in increasing ghost column as the dense wrap summed them.
+    // columns, in increasing ghost column.
     const Eigen::Index n_wrap = (std::min)(n_full - n_per, n_per);
     const auto moved = [&](Eigen::Index c) { return c < n_wrap ? n_per - n_wrap + c : c - n_wrap; };
     const auto rows = static_cast<Eigen::Index>(chain.first_col.size());
@@ -705,8 +708,10 @@ template <StorageFloat T>
       const std::int64_t base = chain.first_col[row];
       first_col[row] = base - static_cast<std::int64_t>(n_wrap);
       for (std::size_t l = 0; l < width; ++l) {
-        const auto j = static_cast<Eigen::Index>(base) + static_cast<Eigen::Index>(l);
-        if (j < 0 || j >= n_full || (j >= n_wrap && j < n_per)) {
+        // `oslo_rows_product` starts every run at column 0 or later; slots past a row's end hold
+        // zero and may fall past the last ghost column.
+        const Eigen::Index j = static_cast<Eigen::Index>(base) + static_cast<Eigen::Index>(l);
+        if (j >= n_full || (j >= n_wrap && j < n_per)) {
           continue;
         }
         border[static_cast<std::size_t>(i * n_wrap + j % n_per)] +=

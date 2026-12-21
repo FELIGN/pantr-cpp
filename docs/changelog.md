@@ -1032,12 +1032,13 @@
     rather than with its cube, its matrix held by its banded rows (#182); the conversion to a
     periodic or unclamped boundary forms its system from the banded rows of two Oslo matrices,
     where the previous release multiplied them dense at a cost cubic in the number of
-    coefficients (#187), and a periodic direction solves it held by those rows and the columns
-    the wrap makes dense; an unclamped direction still solves it dense where its rank test
-    fails, so those products gain less. A NaN or infinite control point no longer sends these
-    least-squares solves to the SVD: a column of control points along the direction, at one
-    coordinate, whose right-hand side holds one is NaN throughout, unsolved, and the others are
-    solved as for finite data (#188). Over 1 575 of the random products (one to three directions, open,
+    coefficients (#187). A periodic direction solves it held by those rows and the columns the
+    wrap makes dense; an unclamped direction scatters it dense and solves it by an SVD where its
+    rank test fails, so those products gain less. A NaN or infinite control point no longer
+    sends these least-squares solves to the SVD: a column of control points along the
+    direction, at one coordinate, whose right-hand side holds one is NaN throughout, unsolved,
+    and the others are solved as for finite data (#188). Over 1 575 of the random products
+    (one to three directions, open,
     unclamped and periodic operands in any pairing, polynomial and
     rational, `float32` and `float64`, domains of length 3e-4 to 3e3), the largest difference seen
     against the previous release, in units of `eps * max(1, |largest control value|)` of the

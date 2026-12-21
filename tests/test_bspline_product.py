@@ -1494,18 +1494,18 @@ def _with_one_point(f: Bspline, value: float) -> Bspline:
     return Bspline(f.space, ctrl)
 
 
-def _two_coordinate_operand(kind: str, degree: int) -> Bspline:
-    """Return a scalar operand of ``kind`` ``open``, ``periodic`` or ``unclamped``, two coordinates.
+def _three_coordinate_operand(kind: str, degree: int) -> Bspline:
+    """Return an operand of ``kind`` ``open``, ``periodic`` or ``unclamped``, three coordinates.
 
-    The first coordinate is the scalar operand of that kind, the second a copy of it, so a
-    non-finite value put in the second leaves the first's product to compare against.
+    Each coordinate is the scalar operand of that kind, so a non-finite value put in one leaves
+    the others' product to compare against.
     """
     f = (
         _uniform_open_bspline(degree)
         if kind == "open"
         else _uniform_converted_bspline(degree, periodic=kind == "periodic")
     )
-    return Bspline(f.space, np.repeat(f.control_points, 2, axis=-1))
+    return Bspline(f.space, np.repeat(f.control_points, 3, axis=-1))
 
 
 class TestNonFiniteControlPoints:
@@ -1519,27 +1519,33 @@ class TestNonFiniteControlPoints:
 
     @pytest.mark.parametrize("kind", ["open", "periodic", "unclamped"])
     @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf], ids=["nan", "inf", "-inf"])
+    @pytest.mark.parametrize("bad", [0, 1], ids=["first", "middle"])
     def test_the_coordinate_is_nan_and_the_others_are_the_product(
-        self, kind: str, value: float
+        self, kind: str, value: float, bad: int
     ) -> None:
-        """One coordinate holds a non-finite point: it is NaN throughout, the other is ``f f``.
+        """One coordinate holds a non-finite point: it is NaN throughout, the others are ``f f``.
+
+        The non-finite coordinate is the first or the middle of three, so the finite ones are
+        written back to columns other than their place among the solved ones.
 
         Degree 3 over 4 intervals: the open product is projected (its minimal multiplicity 4 is
         below the Bézier form's 7), and the periodic and unclamped ones are converted, so every
         least-squares step runs. The oracle of the finite coordinate is the operand evaluated and
         squared, at the suite's ``multiply`` tolerance.
         """
-        f = _two_coordinate_operand(kind, 3)
+        f = _three_coordinate_operand(kind, 3)
         ctrl = f.control_points.copy()
-        ctrl[3, 1] = value
+        ctrl[3, bad] = value
         g = Bspline(f.space, ctrl)
         h = g.multiply(g)
-        assert np.isnan(h.control_points[:, 1]).all(), h.control_points[:, 1]
-        finite = Bspline(h.space, np.ascontiguousarray(h.control_points[:, :1]))
+        assert np.isnan(h.control_points[:, bad]).all(), h.control_points[:, bad]
         pts = np.linspace(0.0, 1.0, 101)
-        np.testing.assert_allclose(
-            finite.evaluate(pts).reshape(-1), f.evaluate(pts)[:, 0] ** 2, rtol=1e-11, atol=1e-11
-        )
+        want = f.evaluate(pts)[:, 0] ** 2
+        for c in sorted({0, 1, 2} - {bad}):
+            finite = Bspline(h.space, np.ascontiguousarray(h.control_points[:, c : c + 1]))
+            np.testing.assert_allclose(
+                finite.evaluate(pts).reshape(-1), want, rtol=1e-11, atol=1e-11
+            )
 
     @pytest.mark.slow
     @pytest.mark.parametrize("kind", ["periodic", "open"])
