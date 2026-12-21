@@ -40,8 +40,9 @@
 /// only where a rank certificate holds, which it stops doing from moderate degree on, and solves
 /// the rest by that dense SVD.
 ///
-/// A coordinate whose right-hand side holds a NaN or an infinity in one of these least-squares
-/// steps is not solved there: its solution is NaN throughout (`solve_finite_columns`).
+/// A column of a least-squares step's right-hand side (one coordinate at one index of the other
+/// directions) that holds a NaN or an infinity is not solved: its solution is NaN throughout
+/// (`solve_finite_columns`).
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`

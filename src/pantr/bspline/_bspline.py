@@ -1469,8 +1469,11 @@ class Bspline:
         a column of control points along the direction, at one coordinate and one
         index of the other directions, whose right-hand side holds a NaN or an
         infinity is NaN throughout and is not solved; the other columns are solved
-        as for finite data. For a scalar curve, any non-finite control point in a
-        projected or converted product makes every control point NaN.
+        as for finite data. So where every direction is re-expressed, a coordinate
+        holding a non-finite control point of a function of non-empty support is
+        NaN in every control point; in a direction that is not, an infinity can
+        stay infinite. The coefficient of a function of empty support (a degree-0
+        operand's repeated knot) is not read, whatever its value.
 
         Args:
             other (Bspline): The second B-spline operand. Must have the
