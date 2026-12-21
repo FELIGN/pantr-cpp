@@ -98,8 +98,7 @@ def test_too_few_periodic_functions_are_refused_by_count(
 def _two_knots_apart(a: float, b: float, dtype: type[np.floating]) -> list[float]:
     """Return the degree-2 open knots on ``[a, b]`` with two interior knots 1.5 tolerances apart.
 
-    The tolerance is read from the vector with the midpoint alone; the second knot moves its span
-    by under one tolerance, and the space built from the result checks the distance again.
+    The tolerance is read from the vector with the midpoint alone: interior knots do not move it.
 
     Args:
         a (float): Domain start.
@@ -287,14 +286,14 @@ def test_product_keeps_a_breakpoint_next_to_the_seam(
 ) -> None:
     """A periodic product keeps a breakpoint 1-2 tolerances from the seam distinct.
 
-    The input is built from its periodic vector, so its tolerance is that vector's, which the
-    product keeps.
+    The input is built from its periodic vector, so its tolerance is that vector's. The product
+    keeps its open form's tolerance, at which its knots were grouped, no larger here.
     """
     space = _near_seam(_SEAM_CLOSE, 2, dtype, tolerances)
     net = np.linspace(1.0, 2.0, space.num_basis, dtype=dtype).reshape(-1, 1)
     f = Bspline(BsplineSpace([space]), net)
     result = f.multiply(f).space.spaces[0]
-    assert result.tolerance == space.tolerance
+    assert result.tolerance <= space.tolerance
     assert len(_in_domain_multiplicities(result)) == len(_in_domain_multiplicities(space))
     assert result.periodic
 
@@ -321,17 +320,38 @@ def _periodic_from_open(dtype: type[np.floating], tolerances: float) -> Bspline:
 
 
 def _product(f: Bspline) -> Bspline:
-    """Return ``f * f``."""
+    """Return ``f * f``.
+
+    Args:
+        f (Bspline): The spline.
+
+    Returns:
+        Bspline: The product.
+    """
     return f.multiply(f)
 
 
 def _derivative(f: Bspline) -> Bspline:
-    """Return the derivative of ``f``."""
+    """Return the derivative of ``f``.
+
+    Args:
+        f (Bspline): The spline.
+
+    Returns:
+        Bspline: Its derivative.
+    """
     return f.derivative(0)
 
 
 def _rational_derivative(f: Bspline) -> Bspline:
-    """Return the derivative of ``f`` made rational with unit weights."""
+    """Return the derivative of ``f`` made rational with unit weights.
+
+    Args:
+        f (Bspline): The spline.
+
+    Returns:
+        Bspline: The derivative of the rational spline over ``f``'s space.
+    """
     ctrl = np.ones((f.space.spaces[0].num_basis, 2), dtype=f.control_points.dtype)
     return Bspline(f.space, ctrl, is_rational=True).derivative(0)
 
@@ -353,3 +373,29 @@ def test_operations_on_a_converted_spline_keep_a_breakpoint_next_to_the_seam(
     assert result.periodic
     assert len(_in_domain_multiplicities(result)) == len(_in_domain_multiplicities(space))
     assert result.tolerance == space.tolerance
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("tolerances", [1.25, 1.75])
+def test_derivative_keeps_a_double_knot_beside_a_simple_one(
+    dtype: type[np.floating], tolerances: float
+) -> None:
+    """The derivative of a ``to_periodic`` result keeps a simple knot beside a double one.
+
+    The two are ``tolerances`` input tolerances apart. The hodograph's own vector, its ghost knots
+    past the domain, has a wider tolerance, at which the three copies are one class above the
+    derivative's ``degree + 1``; dropped there, a copy goes with a function the result needs.
+    Oracle: the input's multiplicities, none above the derivative's ``degree + 1``.
+    """
+    tol = BsplineSpace1D(np.array([0, 0, 0, 0.5, 1, 1, 1], dtype=dtype), 2).tolerance
+    x2 = float(dtype(0.5 + tolerances * tol))
+    space = BsplineSpace1D(np.array([0, 0, 0, 0.25, 0.5, 0.5, x2, 0.75, 1, 1, 1], dtype=dtype), 2)
+    assert 1.0 < (x2 - 0.5) / space.tolerance < 2.0
+    f = Bspline(BsplineSpace([space]), np.ones((space.num_basis, 1), dtype=dtype)).to_periodic(1)
+    per = f.space
+    assert _in_domain_multiplicities(per.spaces[0]) == [1, 1, 2, 1, 1, 1]
+    rng = np.random.default_rng(194)
+    f = Bspline(per, rng.random((per.spaces[0].num_basis, 1)).astype(dtype))
+    d = f.derivative(0)
+    assert _in_domain_multiplicities(d.space.spaces[0]) == [1, 1, 2, 1, 1, 1]
+    assert d.space.spaces[0].tolerance == per.spaces[0].tolerance
