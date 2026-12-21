@@ -223,7 +223,7 @@ struct ElevationStep {
 /// exact elevation of the stored control points of the original, and with it, since the elevated
 /// basis is a partition of unity, on the exact difference of the two curves (`exact_difference`).
 ///
-/// Derived (`tests/test_degree_elevation_accuracy.py` carries the argument in full; Higham,
+/// Derived (`design/degree_elevation_error_bound.md` carries the argument in full; Higham,
 /// Accuracy and Stability of Numerical Algorithms, 2nd ed., Lemmas 3.1 and 3.3), with
 /// `u = 2^-53`, `gamma_k = k u / (1 - k u)`, the kernel working in `double` for every storage
 /// type. A direction of degree `p` raised by `t` is `t` passes, the one from degree `q` costing

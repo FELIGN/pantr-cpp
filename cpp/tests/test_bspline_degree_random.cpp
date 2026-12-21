@@ -1,4 +1,5 @@
-// Degree elevation and reduction over random clamped knot vectors.
+// Degree elevation and reduction over random clamped knot vectors, held to the bounds of
+// test_bspline_degree.cpp (elevation) and test_bspline_degree_reduction.cpp (reduction).
 #include <doctest/doctest.h>
 
 #include "bspline_degree_test_support.hpp"

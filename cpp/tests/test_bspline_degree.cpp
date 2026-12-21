@@ -1,26 +1,20 @@
-// Degree elevation and reduction of a B-spline.
+// Degree elevation of a B-spline. Reduction is in test_bspline_degree_reduction.cpp, and a random
+// sweep over both in test_bspline_degree_random.cpp.
 //
 // Oracles. Elevation is exact: the elevated spline is the same mapping, so its exact-rational
 // Cox-de Boor evaluation (bspline_exact_eval.hpp, the recursive definition of the basis and no
 // formula of the library) must agree with the original's at points that are not knots, and the
-// knot vector must be the original's with every multiplicity grown by the increment. Reduction is
-// exact on a spline that is truly of the lower degree, so reducing an elevated spline must give
-// the original mapping and knot vector back; on a spline that is not, the properties the
-// construction guarantees are checked (the end values, the multiplicities, the interpolation of
-// the breakpoints in the Bezier form), not a value.
+// knot vector must be the original's with every multiplicity grown by the increment.
 //
 // Tolerances. Elevation of an open direction is held to the bound derived for its kernel
-// (`bspline_test::elevation_error_bound`, `detail::degree_elevate_kernel`): each new control point
-// within `gamma_K M` of the exact elevation, `K = 6 p t + 3 t^2 - t` for degree `p` and increment
-// `t`, which by the partition of unity of the elevated basis bounds the exact difference of the
-// two curves; a `float` result is rounded once more. The nets of `values()` are multiples of 1/64,
-// which dyadic knots keep exact through an insertion, so the cases meant to exercise round-off
-// scale the net by 1/3 or put the knots on thirds and tenths.
-//
-// Everything else keeps the conservative tier of `pantr::tolerance` times the control-point scale
-// (a long accumulation, or a condition number up to about 1e3): reduction, whose accuracy has no
-// derived bound; and a periodic direction, elevated through its open form, whose conversions are
-// not in `K`.
+// (`bspline_test::elevation_error_bound`; design/degree_elevation_error_bound.md): each new control
+// point within `gamma_K M` of the exact elevation, `K = 6 p t + 3 t^2 - t` for degree `p` and
+// increment `t`, which by the partition of unity of the elevated basis bounds the exact difference
+// of the two curves; a `float` result is rounded once more. The nets of `values()` are multiples of
+// 1/64, which dyadic knots keep exact through an insertion, so the cases meant to exercise
+// round-off scale the net by 1/3 or put the knots on thirds and tenths. A periodic direction,
+// elevated through its open form, whose conversions are not in `K`, keeps the conservative tier of
+// `pantr::tolerance` times the control-point scale.
 #include <doctest/doctest.h>
 
 #include "bspline_degree_test_support.hpp"

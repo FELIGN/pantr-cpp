@@ -141,7 +141,7 @@ def _gamma(k: int) -> Fraction:
 def _allowed(
     degree: int, increment: int, dtype: type[np.floating], scale: Fraction, want: Fraction
 ) -> Fraction:
-    """Get the derived bound on ``|computed - exact|`` for one coefficient (module docstring).
+    """Get the derived bound on ``|computed - exact|`` (design/degree_elevation_error_bound.md).
 
     Args:
         degree (int): The original degree ``p``.

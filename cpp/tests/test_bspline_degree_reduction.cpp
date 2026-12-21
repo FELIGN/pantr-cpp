@@ -1,7 +1,14 @@
 // Degree reduction of a B-spline.
 //
-// Oracles and tolerances: see test_bspline_degree.cpp. Reduction is exact on a spline that is
-// truly of the lower degree, held to the conservative tier, as it has no derived bound.
+// Oracles. Reduction is exact on a spline that is truly of the lower degree, so reducing an
+// elevated spline must give the original mapping and knot vector back; on a spline that is not,
+// the properties the construction guarantees are checked (the end values, the multiplicities, the
+// interpolation of the breakpoints in the Bezier form), not a value. The mappings are compared by
+// their exact-rational evaluation (bspline_exact_eval.hpp).
+//
+// Tolerances. Reduction has no derived accuracy bound, so it keeps the conservative tier of
+// `pantr::tolerance` times the control-point scale (a long accumulation, or a condition number up
+// to about 1e3).
 #include <doctest/doctest.h>
 
 #include "bspline_degree_test_support.hpp"
