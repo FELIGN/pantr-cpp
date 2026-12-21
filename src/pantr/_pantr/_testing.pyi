@@ -269,6 +269,22 @@ def check_bincoeff_envelope(n: int, what: str) -> None:
 def num_stacked_control_points(shape: Sequence[int], axis: int) -> int:
     """The control points the removal kernel's one distance spans: the product of the extents other than `axis` (the last extent, the coordinates, excluded)."""
 
+gil_release_min_ops: float = ...
+
+def elevation_work_estimate(
+    interior: Sequence[int], degree: int, increment: int
+) -> tuple[float, float, float, float]:
+    """The elevation estimates (rows, averaged rows, blends, window rows) from the interior multiplicities of a clamped knot vector."""
+
+def elevation_kernel_counts(
+    knots: Annotated[
+        NDArray[numpy.float64], dict(shape=(None,), order="C", device="cpu", writable=False)
+    ],
+    degree: int,
+    increment: int,
+) -> tuple[int, int, int, int]:
+    """The elevation kernel's own counts (rows, averaged rows, blends, window rows) on a clamped knot vector."""
+
 def control_point_scale(
     ctrl: Annotated[
         NDArray[numpy.float64], dict(shape=(None, None), order="C", device="cpu", writable=False)
@@ -327,6 +343,12 @@ def degree_reduce_1d(
 ) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
     """Degree reduce a 1D B-spline to Bezier form: (points (n, rank), knots) -> (points, knots)."""
 
+def elevate_degree_ops(b: pantr._pantr.bspline.BsplineF64, increments: Sequence[int]) -> float:
+    """The work estimate `elevate_degree` releases the GIL on."""
+
+def derivative_keep_degree_ops(b: pantr._pantr.bspline.BsplineF64, direction: int) -> float:
+    """The work estimate `derivative_keep_degree` releases the GIL on."""
+
 def control_point_scale_f32(
     ctrl: Annotated[
         NDArray[numpy.float32], dict(shape=(None, None), order="C", device="cpu", writable=False)
@@ -384,6 +406,12 @@ def degree_reduce_1d_f32(
     decrement: int,
 ) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
     """Degree reduce a 1D B-spline to Bezier form: (points (n, rank), knots) -> (points, knots)."""
+
+def elevate_degree_ops_f32(b: pantr._pantr.bspline.BsplineF32, increments: Sequence[int]) -> float:
+    """The work estimate `elevate_degree` releases the GIL on."""
+
+def derivative_keep_degree_ops_f32(b: pantr._pantr.bspline.BsplineF32, direction: int) -> float:
+    """The work estimate `derivative_keep_degree` releases the GIL on."""
 
 def bezier_extraction_1d_into(
     knots: Annotated[

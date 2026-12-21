@@ -635,12 +635,12 @@ def elevation_work_estimate(interior: Sequence[int], degree: int, increment: int
 
 
 def elevation_kernel_counts(
-    knots: npt.NDArray[np.float64], degree: int, increment: int
+    knots: npt.NDArray[np.floating[Any]], degree: int, increment: int
 ) -> ElevationWork:
     """The elevation kernel's own counts of its work on a clamped knot vector.
 
     Args:
-        knots (npt.NDArray[np.float64]): The clamped knot vector.
+        knots (npt.NDArray[np.floating[Any]]): The clamped knot vector, counted in float64.
         degree (int): The degree.
         increment (int): The degrees to add.
 

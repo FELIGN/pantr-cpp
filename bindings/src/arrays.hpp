@@ -250,8 +250,9 @@ double refinement_ops(const B& b, std::size_t d, double inserted) {
 /// Step `k`, at degree `q = degree + k`, writes one row per new control point
 /// (`bspline::detail::elevate_once`), copied or averaged: `L - q - 2` of them for the raised
 /// vector `e` of `L = 2 (q + 2) + S + J (1 + k)` knots, `S` the sum of `interior` and `J` its
-/// size. The sum over the `t = increment` steps is `t (degree + 2 + S + J) + (J + 1) t (t - 1) /
-/// 2`, and it is also the number of positions the walk of `elevation_walk` visits.
+/// size. The sum over the `t = increment` steps,
+/// `t (degree + 2 + S + J) + (J + 1) t (t - 1) / 2`, is also the number of positions the walk of
+/// `elevation_walk` visits.
 inline double elevation_rows(const std::vector<std::size_t>& interior, std::size_t degree,
                              std::size_t increment) {
   double knots = 0.0;
@@ -283,8 +284,8 @@ struct ElevationWalk {
 /// values once: `[mid, b)` into the copy, each with the `mid - a` values of `[a, mid)` still
 /// missing below it, then `[a, mid)` into itself, with none missing below. The insertion of inner
 /// value `j` blends one control point per window knot above it, `B_j` plus the values below it
-/// still missing (`elevation_walk`), so the node costs `sum_{a <= j < b} B_j + (b - mid) (mid -
-/// a)`.
+/// still missing (`elevation_walk`), so the node costs
+/// `sum_{a <= j < b} B_j + (b - mid) (mid - a)`.
 ///
 /// Args:
 ///     prefix (std::span<const double>): `prefix[j] = B_0 + ... + B_{j - 1}`.

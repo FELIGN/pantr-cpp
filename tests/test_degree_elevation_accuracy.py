@@ -20,11 +20,11 @@ both in ``[0, 1]`` and summing to 1 in exact arithmetic. The kernel shares inser
 the insertions several ``F_v`` have in common is copied, and each copy goes on with its own. A copy
 is exact, so the operations that produce one ``F_v`` are those of one sequence of at most ``p``
 insertions applied to the piece's control points, in the order the sharing gives; the steps below
-hold for any such sequence, since they use only that each insertion combines two current values
-with weights computed from stored knots, and that in exact arithmetic, after the insertions the
-kernel makes, each of a knot ``x`` in ``[w[p], w[2p-1])`` of the window at its turn (the left end
-``w[p-1]`` for the missing copy of the smallest value), so with convex weights, every value in the
-window is a blossom value of the piece, a convex combination of its control points:
+hold for any such sequence. They use only that each insertion combines two current values with
+weights computed from stored knots, and that every value in the window, in exact arithmetic, is a
+convex combination of the piece's control points. The second holds because every knot the kernel
+inserts lies in ``[w[p], w[2p-1])`` of the window at its turn, or is the left end ``w[p-1]``, so
+every insertion's exact weights are convex, whatever the order:
 
 - each weight is two subtractions of stored knots and a division, so carries a factor
   ``1 + theta_3``; the two products and the sum add two roundings, so one combination is within

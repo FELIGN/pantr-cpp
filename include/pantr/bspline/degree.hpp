@@ -283,24 +283,27 @@ class PieceWindow {
   ///     x (T): The knot, in `[w[p], w[2 p - 1])`.
   ///
   /// Returns:
-  ///     std::size_t: The blends formed, `2 p - s`: one per window knot above `x`.
+  ///     std::size_t: The blends formed, `2 p - s`: one per window knot above `x`, counted as the
+  ///     loop forms them.
   std::size_t insert_above(T x) {
     // `s` is the first window knot above `x`, in `[p + 1, 2 p - 1]` by the precondition, so
     // control point `q <= p` is `c[q]` when `q + p <= s` and a blend otherwise (`q = p` always
     // is). Descending order reads `c[q - 1]` before it is overwritten.
     const auto s = static_cast<std::size_t>(std::upper_bound(knots_.begin(), knots_.end(), x) -
                                             knots_.begin());
+    std::size_t blends = 0;
     for (std::size_t k = 0; k < p_; ++k) {
       const std::size_t q = p_ - k;
       if (q + p_ <= s) {
         break;
       }
       blend(q, q, x);
+      ++blends;
     }
     std::copy_backward(knots_.begin() + static_cast<std::ptrdiff_t>(s), knots_.end() - 1,
                        knots_.end());
     knots_[s] = x;
-    return 2 * p_ - s;
+    return blends;
   }
 
   /// Get coordinate `c` of local control point `q`.
@@ -433,6 +436,12 @@ class SharedRefinements {
 
   /// Serve the left-out indices `[first, past)` from `windows_[level]`, which holds every value
   /// outside them; the window then holds every value of the range but the last.
+  ///
+  /// Args:
+  ///     job (const Sweep&): The sweep's arguments.
+  ///     level (std::size_t): The depth of the window that serves the range.
+  ///     first (std::size_t): The first left-out index served.
+  ///     past (std::size_t): One past the last, above `first`.
   void visit(const Sweep& job, std::size_t level, std::size_t first, std::size_t past) {
     if (past - first == 1) {
       const std::size_t rank = job.out.size() / job.values.size();
@@ -453,6 +462,12 @@ class SharedRefinements {
   }
 
   /// Insert `job.values[first .. past)` into `windows_[level]`.
+  ///
+  /// Args:
+  ///     job (const Sweep&): The sweep's arguments.
+  ///     level (std::size_t): The depth of the window that receives them.
+  ///     first (std::size_t): The first index inserted.
+  ///     past (std::size_t): One past the last.
   void insert(const Sweep& job, std::size_t level, std::size_t first, std::size_t past) {
     for (std::size_t v = first; v < past; ++v) {
       const std::size_t blends = windows_[level].insert_above(job.values[v]);
@@ -588,9 +603,11 @@ template <StorageFloat T>
     if (lo_in_run > lo_in_window) {
       add_blends(base->insert_left_end(lo));
     }
-    // Before each insertion of a copy of `x` the window holds fewer knots in `(lo, x]` than `R`,
-    // which holds at most `p` above `lo`, so `x` is below the window's last knot, as `insert_above`
-    // requires; whatever the order of the insertions, since none is of a knot `R` lacks.
+    // Each `x` inserted is a knot above `lo`, so at or above `w[p] = knots[l + 1]`, the least of
+    // them, which no insertion moves. Before each insertion of a copy of `x` the window holds fewer
+    // knots in `(lo, x]` than `R`, which holds at most `p` above `lo`, so `x` is below the window's
+    // last knot, as `insert_above` requires; whatever the order of the insertions, since none is of
+    // a knot `R` lacks.
     for (std::size_t k = hi_in_window; k < hi_in_run; ++k) {
       add_blends(base->insert_above(hi));
     }
