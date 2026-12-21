@@ -1029,8 +1029,9 @@
     keeps the QR's answer only where it shows the system has full rank well clear of that
     solver's cutoff, and the SVD solves the rest. For a product with an open direction the cost
     of the projection onto the minimal knot vectors grows linearly with the number of intervals
-    rather than with its cube, its matrix held by its banded rows (#182); the conversion to a periodic or unclamped boundary still forms
-    a dense matrix product first, as the previous release did, whose cost is cubic, so those
+    rather than with its cube, its matrix held by its banded rows (#182); the conversion to a
+    periodic or unclamped boundary still forms a dense matrix product first, as the previous
+    release did, whose cost is cubic, so those
     products gain less. Over 1 575 of the random products (one to three directions, open,
     unclamped and periodic operands in any pairing, polynomial and
     rational, `float32` and `float64`, domains of length 3e-4 to 3e3), the largest difference seen
