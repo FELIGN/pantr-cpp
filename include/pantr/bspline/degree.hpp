@@ -1024,7 +1024,8 @@ template <StorageFloat T>
           KnotsAndCtrl<T> per =
               to_periodic_1d<T>(elevated.knots, p + inc, elevated.ctrl.template view<2>(),
                                 m_bdy + inc, tol, std::nullopt, allowance);
-          return {BsplineSpace1D<T>(std::span<const T>(per.knots), p + inc, true),
+          // The result keeps the tolerance its knots were classed at, as `to_periodic` does.
+          return {BsplineSpace1D<T>::from_state(std::span<const T>(per.knots), p + inc, true, tol),
                   std::move(per.ctrl)};
         }
         check_clamped_knots<T>(space.knots(), p, what);
@@ -1208,8 +1209,12 @@ template <StorageFloat T>
           KnotsAndCtrl<T> per =
               to_periodic_1d<T>(red.knots, new_degree, red.ctrl.template view<2>(), m_bdy_new, tol,
                                 std::numeric_limits<double>::infinity(), allowance);
-          return {BsplineSpace1D<T>(std::span<const T>(per.knots), new_degree, true),
-                  std::move(per.ctrl)};
+          // The result keeps the tolerance its knots were classed at, as `to_periodic` does: the
+          // reduced multiplicities spread the ghost knots wider, and the vector's own tolerance
+          // would merge a breakpoint near the seam into it.
+          return {
+              BsplineSpace1D<T>::from_state(std::span<const T>(per.knots), new_degree, true, tol),
+              std::move(per.ctrl)};
         }
 
         // A reduction has `degree >= 1` (its decrement is positive and at most the degree). At

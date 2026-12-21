@@ -190,7 +190,10 @@ template <StorageFloat T>
             space.degree());
         KnotsAndCtrl<T> per = to_periodic_1d<T>(space.knots(), space.degree(), flat, m_bdy_new,
                                                 space.tolerance(), std::nullopt, allowance);
-        return {BsplineSpace1D<T>(std::span<const T>(per.knots), space.degree(), true),
+        // Built at the tolerance its knots were classed at, as `to_periodic` builds: the periodic
+        // vector's own, which its ghost knots can widen past it, merges knots kept apart here.
+        return {BsplineSpace1D<T>::from_state(std::span<const T>(per.knots), space.degree(), true,
+                                              space.tolerance()),
                 std::move(per.ctrl)};
       });
 }

@@ -642,7 +642,9 @@ class Bspline:
                 higher degree than the original. Defaults to ``False``.
 
         Returns:
-            Bspline: A new B-spline representing the derivative.
+            Bspline: A new B-spline representing the derivative. A periodic direction's
+                space keeps the ``tolerance`` its knots are grouped at: the input's, or for a
+                rational B-spline that of the direction's open form.
 
         Raises:
             ValueError: If ``direction`` is out of range ``[0, dim)``.
@@ -749,7 +751,8 @@ class Bspline:
                 to the B-spline dimension.
 
         Returns:
-            Bspline: A new B-spline with elevated degrees.
+            Bspline: A new B-spline with elevated degrees. A periodic direction's space
+                keeps that direction's ``tolerance``.
 
         Raises:
             ValueError: If any degree increment is negative.
@@ -833,7 +836,8 @@ class Bspline:
                 to the B-spline dimension.
 
         Returns:
-            Bspline: A new B-spline with reduced degrees.
+            Bspline: A new B-spline with reduced degrees. A periodic direction's space
+                keeps that direction's ``tolerance``.
 
         Raises:
             ValueError: If any degree decrement is negative.
@@ -1271,14 +1275,20 @@ class Bspline:
                 ``0 <= continuity <= degree - 1``.
 
         Returns:
-            Bspline: B-spline with the requested directions made periodic.
+            Bspline: B-spline with the requested directions made periodic. Each
+                converted direction's space keeps that direction's ``tolerance``.
 
         Raises:
             ValueError: If no direction would be converted (all already periodic
                 or all skipped via ``None`` in the tuple).
+            ValueError: If ``continuity`` is a tuple whose length is not the dimension.
             ValueError: If the function is not periodic (endpoint mismatch
                 or residual exceeds tolerance).
             ValueError: If ``continuity`` is out of range.
+            ValueError: If a converted direction would hold fewer than ``degree + 1``
+                periodic basis functions, that is, if the seam multiplicity
+                ``degree - continuity`` and the multiplicities of the interior knots add up
+                to less than ``degree + 1`` ("Not enough knots for the specified degree").
             ValueError: If a direction's space, built with ``snap_knots=False``,
                 holds in its domain a run of knots each within the tolerance of the
                 next but not of each other, which no periodic knot vector holds as
@@ -1288,9 +1298,11 @@ class Bspline:
                 within ``tolerance`` of it and inside the domain, which the clamped
                 form would hold beside its clamped end.
             ValueError: If a ghost knot of the periodic knot vector rounds to within
-                ``tolerance`` of the domain start, or of the domain end where that
-                class then holds more than ``degree`` knots, which no periodic space
-                holds.
+                ``tolerance`` of the domain start, or joins the class of the domain end
+                (knots each within ``tolerance`` of the next) where that class then holds
+                more than ``degree`` knots, which no periodic space holds.
+            ValueError: If the domain's length overflows the knot type, which leaves the
+                ghost knots of the periodic knot vector infinite.
             ValueError: If a coordinate's periodic control points would exceed
                 the largest finite value of the control points' type.
         """
@@ -1437,7 +1449,9 @@ class Bspline:
                 same dimension, dtype, rank, and parametric domain as ``self``.
 
         Returns:
-            Bspline: A new B-spline representing ``self * other``.
+            Bspline: A new B-spline representing ``self * other``. A periodic direction's
+                space has the ``tolerance`` of the open product's space, at which its knots
+                are grouped.
 
         Raises:
             ValueError: If the operands have different dimensions.
@@ -1535,7 +1549,7 @@ class Bspline:
 
         Returns:
             Bspline | None: The reversed B-spline, or ``None`` when
-            ``in_place=True``.
+            ``in_place=True``. A reversed periodic direction keeps its ``tolerance``.
 
         Raises:
             ValueError: If ``direction`` is out of range ``[0, dim)``.

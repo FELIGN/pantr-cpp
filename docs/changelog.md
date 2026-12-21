@@ -2166,6 +2166,30 @@
   `compute_bernstein_to_lagrange_1d(0)` return `[[1.]]`. The previous release refused degree 0 in
   both Lagrange builders with "Degree must at least 1". A negative degree is refused with "Degree
   must be non-negative", the message of the other change-of-basis builders.
+- **`Bspline.to_periodic`, and `elevate_degree` and `reduce_degree` of a periodic direction, keep
+  the input space's tolerance** (#194). They built the result at the tolerance of the periodic knot
+  vector itself. Where its ghost knots beyond the domain widen its span, that tolerance is larger
+  than the input's, and knots the input keeps apart were merged, silently or behind a refusal:
+  `to_periodic` refused a breakpoint just over one input tolerance from a domain end ("repeats its
+  seam knot ... more than degree"), returned a seam of lower continuity than asked for when one
+  lay that close to the seam, and merged two interior knots 1.5 tolerances apart; a periodic
+  `reduce_degree`, whose result's ghost knots spread wider, merged a breakpoint that close to the
+  seam into it. A periodic `elevate_degree` merged nothing, its vector's tolerance being the
+  smaller. The result's `tolerance` is now the input's, as `restrict`, and `insert_knots` on a
+  periodic direction, already kept it, so the reported `tolerance` of a periodic result of these
+  three differs from before even where its knots and control points are unchanged. A periodic
+  direction of `derivative` and a rational `derivative` is now built at the tolerance its knots
+  were grouped at, as `to_periodic` builds: the input's for `derivative`, the open form's for a
+  rational `derivative`, the input's again for a result of `to_periodic`, whose breakpoint near
+  the seam they otherwise merged ("repeats its seam knot"); `multiply` builds at the open
+  product's tolerance since #193. `reverse` of a periodic direction keeps its tolerance, where it
+  refused such a result ("must end on the first copy of its end knot"). A breakpoint barely more
+  than one tolerance from the domain start is still refused by these operations where the ghost
+  knot one period past it rounds into the class of the domain end (#142).
+- **`Bspline.to_periodic` refuses too few periodic basis functions for their count** (#194). A
+  periodic function whose periodic form would hold fewer than `degree + 1` basis functions now
+  raises "Not enough knots for the specified degree", where some such inputs raised "knots must be
+  non-decreasing".
 
 ### Documentation
 - **The `Bspline.remove_knots` docstring states what `tol=None` guarantees for a rational
