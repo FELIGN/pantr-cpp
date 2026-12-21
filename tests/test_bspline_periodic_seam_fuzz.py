@@ -373,12 +373,15 @@ def _explained(refusal: _Refusal) -> bool:
     return gap > budget and deviation <= 2 * gap and as_read < gap <= bound
 
 
-def _check(seed: int, trials: int) -> None:
+def _check(seed: int, trials: int) -> list[_Refusal]:
     """Run the fuzz and fail on a seam refusal the known defect does not explain.
 
     Args:
         seed (int): The seed.
         trials (int): The number of draws.
+
+    Returns:
+        list[_Refusal]: The seam refusals met, all explained.
     """
     tally, refusals = _fuzz(seed, trials)
     report = f"seed {seed}, {trials} trials: " + ", ".join(
@@ -395,6 +398,7 @@ def _check(seed: int, trials: int) -> None:
             for r in unexplained
         )
     )
+    return refusals
 
 
 def test_seam_refusals_are_explained_by_the_knot_defect() -> None:
@@ -421,8 +425,7 @@ def test_seam_refusals_are_explained_by_the_knot_defect_at_length(seed: int) -> 
     That it meets the defect shows the generator reaches it; remove that assertion with
     `_explained` once the allowance reads the defect.
     """
-    _check(seed, _SLOW_TRIALS)
-    assert _fuzz(seed, _SLOW_TRIALS)[1], f"seed {seed}: the known defect was not reached"
+    assert _check(seed, _SLOW_TRIALS), f"seed {seed}: the known defect was not reached"
 
 
 def _narrow_seam_spline() -> Bspline:
