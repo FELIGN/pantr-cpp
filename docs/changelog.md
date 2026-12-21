@@ -2000,6 +2000,21 @@
   in one direction, so such a product keeps both knots where its one-direction counterpart does,
   and its knot vector differs from the previous release's there. Products whose knots lie farther
   apart than both tolerances are unchanged. Inherited from the previous release.
+- **`Bspline.multiply` no longer refuses a periodic or unclamped product whose open form is valid
+  when two knots lie a few eps apart** (#193). The conversion of such a direction read the knots at
+  tolerances other than the open product's: it counted the periodic basis and each operand's seam
+  and end knots at the operands' larger tolerance, and built the converted space at a tolerance
+  taken from its knot vector, which extends past the domain. Two knots that were separate in the
+  open product, or in their operand, were then one class, and the call raised ("Got 13 control
+  points and 12 basis functions", "a knot may repeat at most ...", or "the product's seam would
+  repeat ..."). The converted space now carries the open product's tolerance and counts its own
+  basis, and each operand's seam and end knots are counted at its own tolerance. Two visible
+  changes follow. A product of unclamped operands where one has an exterior knot closer to the
+  domain than the other operand's tolerance, but not closer than its own, now has fewer copies of
+  that end, and fewer control points, than before: that knot was counted as a copy of the end. And
+  every converted direction's `tolerance` is now the open product's; the previous release's was
+  larger or equal, being set by the exterior knots. Products whose knots lie farther apart than
+  every tolerance keep their knot vectors. Inherited from the previous release.
 - **`create_uniform_periodic_knots` (and the periodic `create_uniform_space`) returns a periodic
   knot vector for every continuity.** For `1 <= continuity <= degree - 2` it extended the repeated
   interior knots past both ends by distinct, evenly spaced knots, so `K[i + n m] = K[i] + L` (`n`
@@ -2163,11 +2178,11 @@
   smaller. The result's `tolerance` is now the input's, as `restrict`, and `insert_knots` on a
   periodic direction, already kept it, so the reported `tolerance` of a periodic result of these
   three differs from before even where its knots and control points are unchanged. A periodic
-  direction of `multiply`, `derivative` and a rational `derivative` is now built at the tolerance
-  its knots were grouped at, as `to_periodic` builds: the input's for `derivative`, the open
-  form's for `multiply` and a rational `derivative`, the input's again for a result of
-  `to_periodic`, whose breakpoint near the seam they otherwise merged ("repeats its seam knot",
-  "repeats ... times at degree"). `reverse` of a periodic direction keeps its tolerance, where it
+  direction of `derivative` and a rational `derivative` is now built at the tolerance its knots
+  were grouped at, as `to_periodic` builds: the input's for `derivative`, the open form's for a
+  rational `derivative`, the input's again for a result of `to_periodic`, whose breakpoint near
+  the seam they otherwise merged ("repeats its seam knot"); `multiply` builds at the open
+  product's tolerance since #193. `reverse` of a periodic direction keeps its tolerance, where it
   refused such a result ("must end on the first copy of its end knot"). A breakpoint barely more
   than one tolerance from the domain start is still refused by these operations where the ghost
   knot one period past it rounds into the class of the domain end (#142).

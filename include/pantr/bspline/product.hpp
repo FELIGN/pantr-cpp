@@ -38,7 +38,7 @@
 /// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`;
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the system has
 /// certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by that QR
-/// where the rank is known). Eight departures from it: each direction groups its knots at its own
+/// where the rank is known). Nine departures from it: each direction groups its knots at its own
 /// tolerance (that implementation used the largest of any direction), a boundary conversion groups
 /// the open product's knots at the open space's own tolerance in a product of several directions
 /// as in one (see `convert_product_boundary`; that implementation used the operands' larger
@@ -50,7 +50,15 @@
 /// differ from their Bézier knots are projected (see `multiply_open_nonrational`), each operand's
 /// multiplicity at a merged breakpoint is that of the knot the merge paired into it (see
 /// `merge_breakpoints`), the least-squares fit of a boundary conversion ignores the open functions
-/// of empty support (see `convert_product_boundary`; it fitted their rows too), and the projection
+/// of empty support (see `convert_product_boundary`; it fitted their rows too), a boundary
+/// conversion reads each knot vector at the tolerance its classes were formed at (see
+/// `convert_product_boundary` and `periodic_product_seam`): the converted space carries the open
+/// space's tolerance and counts its own periodic basis, and each operand's end runs (the knots at
+/// each end of its domain, the seam for a periodic one) are counted at that operand's tolerance.
+/// That implementation read them at a larger tolerance: the converted space at that of its ghost
+/// knot vector, the periodic basis and the end runs at the operands' larger one. Two classes of
+/// the open product could then read as one, so it refused a product whose open form is valid, or
+/// repeated a converted end more than the product needs. And the projection
 /// onto the minimal knots and the periodic conversion keep every singular value of their systems,
 /// which have full column rank in exact arithmetic but for a degree-0 conversion with a function of
 /// empty support (see `multiply_open_nonrational` and `convert_product_boundary`;
@@ -320,12 +328,15 @@ template <StorageFloat T>
 /// The seam multiplicity of the product of two periodic directions: `max(m_f + q, m_g + p)`, with
 /// `m` the multiplicity of the domain start counted by `boundary_multiplicities` and `p`, `q` the
 /// operand degrees (the minimal multiplicity of the product's knots, see the file note).
+///
+/// Each operand's seam is counted at its own tolerance, the one its classes were formed at: the
+/// other operand's can be larger, and would take a knot the operand keeps apart from its seam, but
+/// closer to it than that larger tolerance, for a seam copy.
 template <StorageFloat T>
 [[nodiscard]] std::int64_t periodic_product_seam(const BsplineSpace1D<T>& f,
                                                  const BsplineSpace1D<T>& g) {
-  const double tol = (std::max)(f.tolerance(), g.tolerance());
-  const std::int64_t mf = boundary_multiplicities<T>(f, tol).first;
-  const std::int64_t mg = boundary_multiplicities<T>(g, tol).first;
+  const std::int64_t mf = boundary_multiplicities<T>(f, f.tolerance()).first;
+  const std::int64_t mg = boundary_multiplicities<T>(g, g.tolerance()).first;
   return (std::max)(mf + g.degree(), mg + f.degree());
 }
 
@@ -477,7 +488,8 @@ template <StorageFloat T>
 ///     g (const BsplineSpace1D<T>&): The second operand's original space.
 ///
 /// Returns:
-///     std::pair<BsplineSpace1D<T>, NdArray<T>>: The converted space and flattened points.
+///     std::pair<BsplineSpace1D<T>, NdArray<T>>: The converted space, which carries the open
+///     space's tolerance, and the flattened points.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
@@ -489,9 +501,9 @@ template <StorageFloat T>
   const std::int64_t p = f.degree();
   const std::int64_t q = g.degree();
   const int r = open_space.degree();
-  const double tol = (std::max)(f.tolerance(), g.tolerance());
-  const auto [mf_l, mf_r] = boundary_multiplicities<T>(f, tol);
-  const auto [mg_l, mg_r] = boundary_multiplicities<T>(g, tol);
+  // Each operand's end runs at its own tolerance, as `periodic_product_seam` counts them.
+  const auto [mf_l, mf_r] = boundary_multiplicities<T>(f, f.tolerance());
+  const auto [mg_l, mg_r] = boundary_multiplicities<T>(g, g.tolerance());
   const std::int64_t m_bdy =
       target == ProductBoundary::periodic
           ? periodic_product_seam<T>(f, g)
@@ -540,11 +552,24 @@ template <StorageFloat T>
   // rounded to `T`, the matrix can come within rounding of rank-deficient at high degree: the
   // coefficients are then not the exact ones, but the residual stays at rounding, as at the
   // projection in `multiply_open_nonrational`.
+  //
+  // The converted space carries the open space's tolerance (`from_state`), the one the ghost was
+  // grouped at, and the periodic basis is counted by that space, so its classes are the open
+  // product's. A larger tolerance (the ghost knot vector's own, which its exterior knots make
+  // larger, or the operands') can make two of those classes one: the space then refuses a class of
+  // more than `r + 1` knots, or a count at it takes a knot just below the domain's end for a seam
+  // copy and fits one coefficient more than the space has. `from_state` stores the ghost as built,
+  // without the snapping the constructor does; none is owed, since each of its classes is already
+  // one value. In the domain a class is one open knot. Outside it, each side takes `r + 1 - m_bdy
+  // <= min(p, q)` knots, while every interior class of the open product repeats at least
+  // `1 + min(p, q)` times, so each side holds copies of one open knot under one shift, the same sum
+  // for every copy. The constructor's refusals still run at that tolerance.
+  const double open_tol = open_space.tolerance();
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
-    // Counted, and the space below built, at the tolerance the open knots were grouped at.
-    const double class_tol = open_space.tolerance();
-    const auto n_per = static_cast<Eigen::Index>(num_basis<T>(ghost, r, true, class_tol));
+    BsplineSpace1D<T> space =
+        BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, true, open_tol);
+    const auto n_per = static_cast<Eigen::Index>(space.num_basis());
     // `chain` times the wrap matrix (ghost column `i` onto periodic column `i % n_per`), with the
     // periodic columns that receive a wrapped ghost column, `[0, n_wrap)`, moved last: they are the
     // dense trailing columns of the banded solve, and the rest stay banded.
@@ -561,17 +586,15 @@ template <StorageFloat T>
       std::copy_n(x.data() + static_cast<std::size_t>(moved(c)) * cols, cols,
                   ctrl.data() + static_cast<std::size_t>(c) * cols);
     }
-    // The ghost vector's own tolerance, read over the ghost knots past the domain, can be wider
-    // than the one its knots were grouped at, and merge knots kept apart there.
-    return {BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, true, class_tol),
-            std::move(ctrl)};
+    return {std::move(space), std::move(ctrl)};
   }
   // The unclamped solve keeps the certificate: `chain` alone has full column rank by the argument
   // above, but the ghost B-splines that barely reach into `[a, b]` leave its solution so large at
   // high degree that, rounded to `float`, the converted spline's values lose their accuracy,
   // where the dense solve's truncation keeps them.
   NdArray<T> ctrl = linalg::lstsq_min_norm_banded<T>(chain, rhs);
-  return {BsplineSpace1D<T>(std::span<const T>(ghost), r), std::move(ctrl)};
+  return {BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, false, open_tol),
+          std::move(ctrl)};
 }
 
 /// Copy the box `[start_d, start_d + count_d)` of a row-major array of extents `shape` (the last
