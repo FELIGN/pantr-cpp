@@ -162,7 +162,7 @@ MIXED_DEGREES: Final = (2, 3, 4, 5, 6, 8, 11, 14, 17, 20, 25, 30)
 """The degrees of the mixed families: below and above degree 10, where the wrong region begins."""
 
 HIGH_DEGREES: Final = (45, 60)
-"""The degrees above the grid's 30 that ``HIGH_DEGREE_FAMILIES`` run at, to the largest accepted."""
+"""The degrees above the grid's 30 that ``HIGH_DEGREE_FAMILIES`` run at."""
 
 HIGH_DEGREE_FAMILIES: Final = ("uniform", "c0", "jump", "half_multiplicity", "mixed_wide")
 """The knot families run at ``HIGH_DEGREES``: smooth, one heavy knot, and two runs side by side."""
@@ -533,7 +533,7 @@ def test_elevation_error_is_within_the_derived_bound_on_further_families(
     ``tiny_edge`` puts the short interval at ``TINY_EDGE_FACTOR`` merge tolerances; the mixed
     families put two knots of unequal multiplicity above 1 side by side, so that a wrong run count
     or window bookkeeping where two runs meet shows. ``HIGH_DEGREES`` carry five of the families
-    to degrees 45 and 60, inside the range the library accepts and above the grid's 30, where an
+    to degrees 45 and 60, above the grid's 30, where an
     index or a size that holds up to 30 could still be wrong.
 
     Args:
