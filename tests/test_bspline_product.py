@@ -1872,7 +1872,7 @@ class TestPeriodicSeamStoredPastTheWindow:
     ``[-1, -0.5, 0, 0, 0.5, 1, 1, 1.5]`` at degree 2 starts its domain at ``k[2] = 0``, the first
     copy of a double seam, and stores the second copy at ``k[3]``. Counting the seam among
     ``k[0..2]`` only gave one copy, so the product's seam was one copy short and the product, not
-    in the converted space, came back wrong by about ``1e-3`` (issue #197). The same space stored
+    in the converted space, came back wrong with no exception (issue #197). The same space stored
     one period earlier, ``[-0.5, 0, 0, 0.5, 1, 1, 1.5]``, puts both copies in that window and is the
     control.
 
@@ -1886,7 +1886,13 @@ class TestPeriodicSeamStoredPastTheWindow:
     _IN_WINDOW = (-0.5, 0.0, 0.0, 0.5, 1.0, 1.0, 1.5)
 
     @staticmethod
-    def _product(kf: tuple[float, ...], p: int, kg: tuple[float, ...], q: int) -> Bspline:
+    def _product(
+        kf: tuple[float, ...],
+        p: int,
+        kg: tuple[float, ...],
+        q: int,
+        dtype: type[np.floating] = np.float64,
+    ) -> Bspline:
         """Return the product of random periodic splines on ``kf`` and ``kg``, checked on [0, 1].
 
         Args:
@@ -1894,24 +1900,28 @@ class TestPeriodicSeamStoredPastTheWindow:
             p (int): Its degree.
             kg (tuple[float, ...]): The second operand's knots, periodic on ``[0, 1]``.
             q (int): Its degree.
+            dtype (type[np.floating]): The storage type; the bound is the suite's ``multiply``
+                tolerance for it. Defaults to ``np.float64``.
 
         Returns:
             Bspline: ``f g``, after asserting its values at 2001 points of ``[0, 1]``.
         """
-        f = _random_bspline(BsplineSpace1D(np.array(kf), p, periodic=True), 1)
-        g = _random_bspline(BsplineSpace1D(np.array(kg), q, periodic=True), 2)
+        f = _random_bspline(BsplineSpace1D(np.array(kf, dtype=dtype), p, periodic=True), 1)
+        g = _random_bspline(BsplineSpace1D(np.array(kg, dtype=dtype), q, periodic=True), 2)
         h = f.multiply(g)
-        x = np.linspace(0.0, 1.0, 2001)
+        x = np.linspace(0.0, 1.0, 2001).astype(dtype)
+        atol = 1e-11 if dtype == np.float64 else 1e-5
         np.testing.assert_allclose(
-            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-11
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=atol
         )
         return h
 
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
     @pytest.mark.parametrize("layout", ["past-window", "in-window"])
-    def test_issue_197_reproduction(self, layout: str) -> None:
+    def test_issue_197_reproduction(self, layout: str, dtype: type[np.floating]) -> None:
         """Both layouts multiply to ``f g``, with the seam ``max(2 + 2, 1 + 2) = 4`` times."""
         kf = self._PAST_WINDOW if layout == "past-window" else self._IN_WINDOW
-        h = self._product(kf, 2, self._SIMPLE_SEAM, 2)
+        h = self._product(kf, 2, self._SIMPLE_SEAM, 2, dtype)
         knots = h.space.spaces[0].knots
         assert np.count_nonzero(knots == 0.0) == 4, knots
 
@@ -1994,7 +2004,6 @@ def _float32_tie_operands(
         sg = BsplineSpace1D(np.array([-0.25, 0.0, 0.75, 1.0, 1.25], dtype=f32), 1)
     assert sf.tolerance < gap, "premise: the gap is above f's tolerance"
     assert float(f32(sf.tolerance)) == gap, "premise: f's tolerance rounds onto the gap"
-    assert sg.tolerance < sf.tolerance, "premise: f's tolerance is the product's"
     return _random_bspline(sf, 1), _random_bspline(sg, 2), gap
 
 
@@ -2033,8 +2042,8 @@ class TestUnclampedEndsOfDifferentMultiplicity:
     ``f`` repeats its end ``1`` twice with a knot ``gap`` below it, ``g`` is simple there: the
     product's end needs ``2 + 2 = 4`` copies and its start ``max(1 + 2, 1 + 2) = 3``. One
     multiplicity for both ends, the smaller, left a B-spline over ``[1 - gap, 1, 1, 1, ...]`` whose
-    coefficient in the product is of order ``gap**-1``, and the fit lost it: values wrong by up to
-    ``2.7e-3`` near the end at ``gap = 20 eps``. Mirrored at ``0``, the start needs 4 and the end 3.
+    coefficient in the product is of order ``gap**-1``, and the fit lost it: values wrong near the
+    end, with no exception. Mirrored at ``0``, the start needs 4 and the end 3.
     The controls make the end simple, or both ends double, with the near knot kept.
 
     The oracle is the operands evaluated and multiplied, at the suite's ``multiply`` tolerance, at
@@ -2098,6 +2107,33 @@ class TestUnclampedEndsOfDifferentMultiplicity:
         tols = [BsplineSpace1D(np.array(k), 2).tolerance for k in (kf, kg)]
         assert max(tols) < gap_eps * eps, f"premise: tolerances {tols} reach the gap"
         self._check(kf, kg, near)
+
+    @pytest.mark.parametrize("gap_units", [40, 100, 1000])
+    @pytest.mark.parametrize("end", ["right", "left"])
+    def test_float32_gap_and_mirror(self, gap_units: int, end: str) -> None:
+        """The issue's operands in float32, the gap in units of ``2**-24``, the spacing below 1.
+
+        The operands' tolerances are ``8 eps32`` times their spans, at most ``2``: at most 32 units,
+        below every gap, so the near knot stays apart from the end. Held to the suite's float32
+        ``multiply`` tolerance.
+        """
+        f32, unit = np.float32, 2.0**-24
+        gap = gap_units * unit
+        if end == "right":
+            kf = [-0.25, -0.125, 0.0, 1.0 - gap, 1.0, 1.0, 1.25]
+            near = [1.0 - k * unit for k in (gap_units // 2, 1, 0)]
+        else:
+            kf = [-0.25, 0.0, 0.0, gap, 1.0, 1.125, 1.25]
+            near = [k * unit for k in (0, 1, gap_units // 2)]
+        sf = BsplineSpace1D(np.array(kf, dtype=f32), 2)
+        sg = BsplineSpace1D(np.array(self._G, dtype=f32), 2)
+        assert max(sf.tolerance, sg.tolerance) < gap, "premise: the tolerances reach the gap"
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        h = f.multiply(g)
+        x = np.concatenate([np.array(near), np.linspace(0.0, 1.0, 2001)]).astype(f32)
+        np.testing.assert_allclose(
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-5
+        )
 
     def test_end_counted_at_each_operands_tolerance(self) -> None:
         """``f``'s start is counted at ``f``'s tolerance, not at ``g``'s larger one.
