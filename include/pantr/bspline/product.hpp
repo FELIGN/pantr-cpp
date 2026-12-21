@@ -340,7 +340,8 @@ struct EndMultiplicities {
 template <StorageFloat T>
 [[nodiscard]] EndMultiplicities boundary_multiplicities(const BsplineSpace1D<T>& s, double tol) {
   const KnotClassification<T> c = classify_knots<T>(s.knots(), s.degree(), tol);
-  return {c.classes.multiplicities[c.lo_class], c.classes.multiplicities[c.hi_class]};
+  return {.start = c.classes.multiplicities[c.lo_class],
+          .end = c.classes.multiplicities[c.hi_class]};
 }
 
 /// The multiplicities of a product's domain ends, each `max(m_f + q, m_g + p)` for the operands'
@@ -355,9 +356,9 @@ template <StorageFloat T>
 /// (`check_no_class_exceeds_degree_plus_one`), so a product of two such operands repeats each end
 /// at most `p + q + 1` times, and its ghost knot vector needs no negative number of knots past an
 /// end. Of degree 0, a non-periodic operand is open, and a product with an open operand is not
-/// converted; a periodic one can repeat its seam more, and such a product is refused before any
-/// conversion (`check_periodic_product_seam` at positive product degree, the open form's
-/// construction at degree 0).
+/// converted; a periodic one can repeat its seam more, and `multiply` refuses such a product before
+/// any conversion: `check_periodic_product_seam` where both operands are periodic and the product's
+/// degree is positive, else the operand's open form (`open_ends`, "more than degree + 1").
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
@@ -371,7 +372,7 @@ template <StorageFloat T>
   const auto product = [&](std::int64_t m_f, std::int64_t m_g) {
     return (std::max)(m_f + q, m_g + p);
   };
-  return {product(mf.start, mg.start), product(mf.end, mg.end)};
+  return {.start = product(mf.start, mg.start), .end = product(mf.end, mg.end)};
 }
 
 /// The seam multiplicity of the product of two periodic directions: the multiplicity of its domain
@@ -556,9 +557,10 @@ template <StorageFloat T>
   // needs more, whose coefficient in the product grows as the element shrinks, so the fit lost
   // the product there (issue #198).
   const EndMultiplicities product_ends = product_end_multiplicities<T>(f, g);
-  const EndMultiplicities ends = target == ProductBoundary::periodic
-                                     ? EndMultiplicities{product_ends.start, product_ends.start}
-                                     : product_ends;
+  const EndMultiplicities ends =
+      target == ProductBoundary::periodic
+          ? EndMultiplicities{.start = product_ends.start, .end = product_ends.start}
+          : product_ends;
   // The open knots are grouped at the open space's own tolerance, in a product of any number of
   // directions: a larger one, such as the operands', can merge two of its classes, and the ghost
   // knot vector would then lack a breakpoint of the product.
