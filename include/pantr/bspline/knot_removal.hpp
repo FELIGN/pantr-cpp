@@ -109,6 +109,89 @@ namespace pantr::bspline {
 /// point and multiplies it.
 inline constexpr double removal_floor_safety = 2.0;
 
+namespace detail {
+
+/// The reductions `control_point_scale` takes over the rows of a control net, fed a run of rows at
+/// a time.
+///
+/// Feeding the rows in runs, in order, is the computation one run over all of them makes. Knot
+/// removal feeds the rows around a removal apart from the rest of the net
+/// (`detail::change_bound_within`).
+///
+/// Attributes:
+///     lo_ (std::vector<double>): The least value of each coordinate so far, NaN once one was NaN.
+///     hi_ (std::vector<double>): The largest value of each coordinate so far, NaN likewise.
+///     magnitude_ (double): The largest row norm so far, NaN once one was NaN.
+template <StorageFloat T>
+class ControlPointExtent {
+ public:
+  /// Start with no rows.
+  ///
+  /// Args:
+  ///     cols (std::size_t): The coordinates per control point, at least 1.
+  explicit ControlPointExtent(std::size_t cols)
+      : lo_(cols, std::numeric_limits<double>::infinity()),
+        hi_(cols, -std::numeric_limits<double>::infinity()) {}
+
+  /// Take in a run of rows.
+  ///
+  /// Args:
+  ///     ctrl (std::span<const T>): Control points, flat; every `cols` consecutive values are one
+  ///         control point.
+  void add(std::span<const T> ctrl) {
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    const std::size_t cols = lo_.size();
+    const std::size_t rows = ctrl.size() / cols;
+    for (std::size_t r = 0; r < rows; ++r) {
+      double sq = 0.0;
+      for (std::size_t c = 0; c < cols; ++c) {
+        const auto x = static_cast<double>(ctrl[r * cols + c]);
+        if (std::isnan(x) || std::isnan(lo_[c])) {
+          lo_[c] = nan;
+          hi_[c] = nan;
+        } else {
+          lo_[c] = (std::min)(lo_[c], x);
+          hi_[c] = (std::max)(hi_[c], x);
+        }
+        // A statement of its own, so no multiply-add is contracted: the budget compares against a
+        // distance of a few units of round-off, and a fused rung would round it differently from
+        // the others.
+        const double square = x * x;
+        sq += square;
+      }
+      const double norm = std::sqrt(sq);
+      if (std::isnan(magnitude_)) {
+        continue;
+      }
+      magnitude_ = std::isnan(norm) ? norm : (std::max)(magnitude_, norm);
+    }
+  }
+
+  /// Get the scale of the rows taken in: see `control_point_scale`.
+  ///
+  /// Returns:
+  ///     double: `max(bounding-box diagonal, largest ||P_i||)`.
+  [[nodiscard]] double scale() const {
+    double diag_sq = 0.0;
+    for (std::size_t c = 0; c < lo_.size(); ++c) {
+      const double extent = hi_[c] - lo_[c];
+      const double square = extent * extent;
+      diag_sq += square;
+    }
+    const double diagonal = std::sqrt(diag_sq);
+    // Python's `max(diagonal, magnitude)`: the second wins only when strictly larger, so a NaN
+    // magnitude loses to the diagonal and a NaN diagonal wins.
+    return magnitude_ > diagonal ? magnitude_ : diagonal;
+  }
+
+ private:
+  std::vector<double> lo_;
+  std::vector<double> hi_;
+  double magnitude_ = 0.0;
+};
+
+}  // namespace detail
+
 /// Get the magnitude a control-point distance is relative to.
 ///
 /// `max(bounding-box diagonal, largest ||P_i||)` over the rows of `ctrl`, the same pairing of
@@ -132,44 +215,9 @@ inline constexpr double removal_floor_safety = 2.0;
 ///     coordinate is NaN (as NumPy's `max` propagates it).
 template <StorageFloat T>
 [[nodiscard]] double control_point_scale(std::span<const T> ctrl, std::size_t cols) {
-  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
-  const std::size_t rows = ctrl.size() / cols;
-  std::vector<double> lo(cols, std::numeric_limits<double>::infinity());
-  std::vector<double> hi(cols, -std::numeric_limits<double>::infinity());
-  double magnitude = 0.0;
-  for (std::size_t r = 0; r < rows; ++r) {
-    double sq = 0.0;
-    for (std::size_t c = 0; c < cols; ++c) {
-      const auto x = static_cast<double>(ctrl[r * cols + c]);
-      if (std::isnan(x) || std::isnan(lo[c])) {
-        lo[c] = nan;
-        hi[c] = nan;
-      } else {
-        lo[c] = (std::min)(lo[c], x);
-        hi[c] = (std::max)(hi[c], x);
-      }
-      // A statement of its own, so no multiply-add is contracted: the budget compares against a
-      // distance of a few units of round-off, and a fused rung would round it differently from the
-      // others.
-      const double square = x * x;
-      sq += square;
-    }
-    const double norm = std::sqrt(sq);
-    if (std::isnan(magnitude)) {
-      continue;
-    }
-    magnitude = std::isnan(norm) ? norm : (std::max)(magnitude, norm);
-  }
-  double diag_sq = 0.0;
-  for (std::size_t c = 0; c < cols; ++c) {
-    const double extent = hi[c] - lo[c];
-    const double square = extent * extent;
-    diag_sq += square;
-  }
-  const double diagonal = std::sqrt(diag_sq);
-  // Python's `max(diagonal, magnitude)`: the second wins only when strictly larger, so a NaN
-  // magnitude loses to the diagonal and a NaN diagonal wins.
-  return magnitude > diagonal ? magnitude : diagonal;
+  detail::ControlPointExtent<T> extent(cols);
+  extent.add(ctrl);
+  return extent.scale();
 }
 
 /// Count the control points the kernel's one distance will span, reducing `axis`.
@@ -425,17 +473,86 @@ template <StorageFloat T>
   return static_cast<T>(tol);
 }
 
+/// Find the last index and the multiplicity of the knot class a value falls in, reading only the
+/// knots near it.
+///
+/// The answer of `find_knot_index_and_multiplicity`, whose classes are those of `classify_knots`:
+/// a class ends where the step to the next knot exceeds `tol`, and is represented by its first
+/// knot. The classes are not formed: a binary search finds the first knot `k` with
+/// `T(k - value) >= -limit` (`limit` the tolerance in the storage type), and every class before
+/// the one holding `k` lies below `value - limit` and matches nothing. The class holding `k`
+/// matches when its first knot does; when that knot lies below instead, the next class can, since
+/// its first knot is past `k`; and when the next one's lies above, so do the first knots of all
+/// later classes. So at most two classes are tested, each found by walking out from `k` while the
+/// steps stay within `tol`: `O(log n)` plus the two classes' multiplicities.
+///
+/// Args:
+///     knot (const Knot&): The knot at an index, `0 <= i < size`; the knots are non-decreasing.
+///     size (std::size_t): The number of knots.
+///     knot_value (double): The knot value to locate.
+///     tol (double): Absolute parametric tolerance.
+///
+/// Returns:
+///     std::pair<std::size_t, std::int64_t>: `(r, s)`, the index of the last knot of the class and
+///     its multiplicity.
+///
+/// Raises:
+///     value_error: No class within `tol` of `knot_value`.
+template <StorageFloat T, std::invocable<std::size_t> Knot>
+[[nodiscard]] std::pair<std::size_t, std::int64_t> locate_knot_class(const Knot& knot,
+                                                                     std::size_t size,
+                                                                     double knot_value,
+                                                                     double tol) {
+  const T value = static_cast<T>(knot_value);
+  const T limit = tolerance_in<T>(tol);
+  // The first knot not below `value - limit`.
+  std::size_t lo = 0;
+  std::size_t hi = size;
+  while (lo < hi) {
+    const std::size_t mid = lo + (hi - lo) / 2;
+    if (static_cast<T>(knot(mid) - value) < -limit) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  // Whether a class ends between knots `i - 1` and `i`: the step formed in `T` and compared in
+  // `double`, as `classify_knots` cuts.
+  const auto cut = [&knot, tol](std::size_t i) {
+    return static_cast<double>(static_cast<T>(knot(i) - knot(i - 1))) > tol;
+  };
+  if (lo < size) {
+    std::size_t first = lo;
+    while (first > 0 && !cut(first)) {
+      --first;
+    }
+    for (std::size_t candidate = 0; candidate < 2 && first < size; ++candidate) {
+      std::size_t last = first;
+      while (last + 1 < size && !cut(last + 1)) {
+        ++last;
+      }
+      if (std::abs(static_cast<T>(knot(first) - value)) <= limit) {
+        return {last, static_cast<std::int64_t>(last - first + 1)};
+      }
+      first = last + 1;
+    }
+  }
+  throw value_error("Knot value " + py_repr(knot_value) +
+                    " not found in knot vector (tolerance=" + py_repr(tol) + ").");
+}
+
 /// Find the last index and the multiplicity of the knot class a value falls in.
 ///
 /// The class is the first one (of all of them, ghost knots included) whose representative lies
 /// within `tol` of `knot_value`. The comparison is absolute: a relative one (NumPy's `isclose` with
 /// its default `rtol = 1e-5`) would match a knot up to `1e-5 |knot_value|` away, so a removal
 /// request would silently target a different knot (10.0 away at a knot value of `1e6`). It is made
-/// in the storage type, as NumPy makes `unique_knots - knot_value` against a Python float.
+/// in the storage type, as NumPy makes `unique_knots - knot_value` against a Python float. The
+/// search reads only the knots near the value (`locate_knot_class`).
 ///
 /// Args:
 ///     knots (std::span<const T>): The knot vector.
-///     degree (int): Degree.
+///     degree (int): Degree; unused, kept for the callers that pass it.
 ///     knot_value (double): The knot value to locate.
 ///     tol (double): Absolute parametric tolerance.
 ///
@@ -447,19 +564,9 @@ template <StorageFloat T>
 ///     value_error: No class within `tol` of `knot_value`.
 template <StorageFloat T>
 [[nodiscard]] std::pair<std::size_t, std::int64_t> find_knot_index_and_multiplicity(
-    std::span<const T> knots, int degree, double knot_value, double tol) {
-  const KnotClasses<T> classes = unique_knots_and_multiplicity<T>(knots, degree, tol, false);
-  const T value = static_cast<T>(knot_value);
-  const T limit = tolerance_in<T>(tol);
-  std::size_t end = 0;
-  for (std::size_t i = 0; i < classes.knots.size(); ++i) {
-    end += static_cast<std::size_t>(classes.multiplicities[i]);
-    if (std::abs(static_cast<T>(classes.knots[i] - value)) <= limit) {
-      return {end - 1, classes.multiplicities[i]};
-    }
-  }
-  throw value_error("Knot value " + py_repr(knot_value) +
-                    " not found in knot vector (tolerance=" + py_repr(tol) + ").");
+    std::span<const T> knots, int /*degree*/, double knot_value, double tol) {
+  return locate_knot_class<T>([knots](std::size_t i) { return knots[i]; }, knots.size(), knot_value,
+                              tol);
 }
 
 /// Get the blending weight `alpha` of one step of `remove_knot_kernel`.
@@ -674,6 +781,78 @@ template <StorageFloat T>
   return worst;
 }
 
+/// The control rows of a net on either side of the window a removal runs on.
+///
+/// Attributes:
+///     before (std::span<const T>): The rows before the window, flat, in order.
+///     after (std::span<const T>): The rows after it.
+template <StorageFloat T>
+struct NetOutside {
+  std::span<const T> before;
+  std::span<const T> after;
+};
+
+/// Get whether a first copy's change bound, with the rounding of its re-insertion, is within `tol`.
+///
+/// `removal_change_bound + get_strict * control_point_scale(coarse net) <= tol`. `P'` is computed
+/// by one insertion, each row of it one convex combination of two rows `Q_i` of the coarse net with
+/// weights from one ratio, so its rounding is at most `4 u max ||Q_k||`, `u = eps / 2`, that is
+/// `2 eps max ||Q_k||`; `get_strict` (4 eps: one convex combination, then a subtract) times the
+/// coarse net's scale covers it and is added to the bound. The insertion contracts multiply-adds
+/// where the deviation path does not, so at the margin the verdict can differ between
+/// instruction-set rungs in the last bits; it moves no verdict soundly accepted.
+///
+/// On a window of a longer net (`KnotRemovalSweep`) the bound is taken over the window. Outside
+/// it, re-inserting into the whole net reproduces every finite row exactly (the Oslo row of a
+/// function whose support holds no removed copy is a unit vector, each ratio of its recurrence
+/// being `0` or a knot difference over itself), so it adds zero to the maximum; the window reaches
+/// far enough that the rows it changes read only its own knots. The scale is the whole coarse
+/// net's, its rows taken in order (`ControlPointExtent`). It is at least the window's, each of its
+/// reductions being monotone in the rows, so a bound the window's scale refuses is refused without
+/// reading the rest of the net. A NaN row outside the window, which makes the whole net's bound
+/// NaN, makes the whole scale NaN, and the copy is refused either way; an infinite one makes the
+/// whole scale infinite, refused against a finite `tol`, and an infinite `tol` accepts a finite
+/// window's deviation before this test.
+///
+/// Args:
+///     degree (int): Polynomial degree.
+///     knots (std::span<const T>): The knot vector of the window before the removal.
+///     ctrl (mdview<const T, 2>): Its control points, extents `(rows, rank)`.
+///     coarse (const RemovalResult<T>&): The removal's result on the window.
+///     outside (const NetOutside<T>&): The rows of the net outside the window.
+///     tol (double): The first-copy floor.
+///
+/// Returns:
+///     bool: Whether the copy is removed.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed). For general use, call
+///     `remove_knot_1d`.
+template <StorageFloat T>
+[[nodiscard]] bool change_bound_within(int degree, std::span<const T> knots,
+                                       mdview<const T, 2> ctrl, const RemovalResult<T>& coarse,
+                                       const NetOutside<T>& outside, double tol) {
+  const std::size_t rank = ctrl.extent(1);
+  const std::span<const T> window(coarse.ctrl.data(), coarse.ctrl.size());
+  const double bound = removal_change_bound<T>(degree, knots, ctrl, coarse);
+  const auto within = [bound, tol](const ControlPointExtent<T>& extent) {
+    const double insertion_rounding =
+        static_cast<double>(tolerance::get_strict<T>()) * extent.scale();
+    return bound + insertion_rounding <= tol;
+  };
+  ControlPointExtent<T> window_only(rank);
+  window_only.add(window);
+  const bool window_within = within(window_only);
+  if (!window_within || (outside.before.empty() && outside.after.empty())) {
+    return window_within;
+  }
+  ControlPointExtent<T> whole(rank);
+  whole.add(outside.before);
+  whole.add(window);
+  whole.add(outside.after);
+  return within(whole);
+}
+
 /// Remove a single knot value up to `num` times from a 1D B-spline.
 ///
 /// Implements Algorithm A5.8 from *The NURBS Book* (Piegl and Tiller, 1997). Each removal is
@@ -698,6 +877,8 @@ template <StorageFloat T>
 ///         first pass also accepts on `removal_change_bound` (see `removal_floor_safety`).
 ///     budget (RemovalBudget): How `tol` is applied to each pass. Defaults to
 ///         `RemovalBudget::fixed`, every pass against `tol` as given.
+///     outside (const NetOutside<T>&): The rows of the net before and after `ctrl`, when `knots`
+///         and `ctrl` are a window of a longer spline (`KnotRemovalSweep`); none by default.
 ///
 /// Returns:
 ///     RemovalResult<T>: The knots, the control points and the number of removals.
@@ -726,7 +907,8 @@ template <StorageFloat T>
                                                   mdview<const T, 2> ctrl, double knot_value,
                                                   std::size_t knot_index, int multiplicity, int num,
                                                   double tol,
-                                                  RemovalBudget budget = RemovalBudget::fixed) {
+                                                  RemovalBudget budget = RemovalBudget::fixed,
+                                                  const NetOutside<T>& outside = {}) {
   using Index = std::ptrdiff_t;
   // The factor each pass multiplies `tol` by; none under a fixed budget, which compares against
   // `tol` itself.
@@ -918,21 +1100,11 @@ template <StorageFloat T>
     // copy: later copies keep the grading by `removal_floor_growth` (the factor `kappa_t /
     // kappa_0`), and the bound there would change what a test pins, that a copy whose norm ratio is
     // below 1 is graded at the first-copy floor (the default equal to the explicit floor).
-    //
-    // `P'` is computed by one insertion, each row of it one convex combination of two rows `Q_i` of
-    // the coarse net with weights from one ratio, so its rounding is at most `4 u max ||Q_k||`,
-    // `u = eps / 2`, that is `2 eps max ||Q_k||`; `get_strict` (4 eps: one convex combination, then
-    // a subtract) times the coarse net's scale covers it and is added to the bound. The insertion
-    // contracts multiply-adds where the deviation path does not, so at the margin the verdict can
-    // differ between instruction-set rungs in the last bits; it moves no verdict soundly accepted.
     if (!accepted && t == 0 && budget == RemovalBudget::roundoff_floor) {
       std::vector<T> rows = wc;
       write_back(rows);
       const RemovalResult<T> coarse = compacted(std::move(rows), 1, pass_gap_lo);
-      const double insertion_rounding =
-          static_cast<double>(tolerance::get_strict<T>()) *
-          control_point_scale<T>(std::span<const T>(coarse.ctrl.data(), coarse.ctrl.size()), rank);
-      accepted = removal_change_bound<T>(degree, knots, ctrl, coarse) + insertion_rounding <= tol;
+      accepted = change_bound_within<T>(degree, knots, ctrl, coarse, outside, tol);
     }
 
     if (!accepted) {
@@ -953,6 +1125,97 @@ template <StorageFloat T>
     return RemovalResult<T>{std::vector<T>(knots.begin(), knots.end()), std::move(same), 0};
   }
   return compacted(std::move(wc), removals, accepted_gap_lo);
+}
+
+/// Refuse a removal count below one.
+///
+/// Args:
+///     num (std::optional<long long>): The most removals; no value removes as many as possible.
+///
+/// Raises:
+///     value_error: `num < 1`.
+inline void check_removal_num(std::optional<long long> num) {
+  if (num.has_value() && *num < 1) {
+    throw value_error("num must be a positive integer or None, got " + std::to_string(*num) + ".");
+  }
+}
+
+/// Where one call of `remove_knot_1d` runs the kernel, and how many removals it attempts.
+///
+/// Attributes:
+///     knot_index (std::size_t): The index `r` of the last knot of the class of the value.
+///     multiplicity (int): The multiplicity `s` of that class.
+///     num (int): The removals to attempt, `min(s, degree)` or fewer.
+struct RemovalSite {
+  std::size_t knot_index = 0;
+  int multiplicity = 0;
+  int num = 0;
+};
+
+/// Locate the knot a removal targets, refuse a value the kernel cannot remove, and cap the count.
+///
+/// Args:
+///     knot (const Knot&): The knot at an index, `0 <= i < size`.
+///     size (std::size_t): The number of knots, `n + degree + 2`.
+///     degree (int): Polynomial degree.
+///     knot_value (double): The knot value to remove.
+///     num (std::optional<long long>): The most removals, at least 1; no value removes as many as
+///         possible.
+///     tol_space (double): Absolute parametric tolerance for the knot comparisons.
+///
+/// Returns:
+///     RemovalSite: The kernel's `knot_index`, `multiplicity` and `num`.
+///
+/// Raises:
+///     value_error: As `remove_knot_1d`, but for `num < 1` and a net that does not match.
+template <StorageFloat T, std::invocable<std::size_t> Knot>
+[[nodiscard]] RemovalSite removal_site(const Knot& knot, std::size_t size, int degree,
+                                       double knot_value, std::optional<long long> num,
+                                       double tol_space) {
+  const auto [r, s] = locate_knot_class<T>(knot, size, knot_value, tol_space);
+
+  // Boundary knots of the domain cannot be removed.
+  const auto p = static_cast<std::size_t>(degree);
+  const auto domain_lo = static_cast<double>(knot(p));
+  const auto domain_hi = static_cast<double>(knot(size - p - 1));
+  if (std::abs(knot_value - domain_lo) <= tol_space) {
+    throw value_error("Cannot remove boundary knot " + py_repr(knot_value) + " (domain start).");
+  }
+  if (std::abs(knot_value - domain_hi) <= tol_space) {
+    throw value_error("Cannot remove boundary knot " + py_repr(knot_value) + " (domain end).");
+  }
+  // The kernel reads control rows `r - degree - num .. r`: only a class strictly between the class
+  // of the first and the one of the last domain knot keeps them inside the net. A value outside the
+  // domain (the ghost knots of an unclamped vector) is such a class too, and the source read (and
+  // wrote) outside its arrays there.
+  if (r < p + static_cast<std::size_t>(s) || r + p + 1 >= size) {
+    throw value_error("Cannot remove knot " + py_repr(knot_value) +
+                      ": it is not an interior knot of the domain [" + py_repr(domain_lo) + ", " +
+                      py_repr(domain_hi) + "].");
+  }
+
+  // The kernel seeds its scratch row `degree - s + 2`, which is below the buffer from `s = degree +
+  // 3` (and on top of the other seed at `s = degree + 2`): a knot may repeat at most `degree + 1`
+  // times there, as `check_clamped_knots` demands of the degree kernels. The Numba kernel this
+  // replaces survived such a knot only through a negative index wrapping to the buffer's last row.
+  if (s > static_cast<std::int64_t>(degree) + 1) {
+    throw value_error("Knot removal cannot remove the knot " + py_repr(knot_value) +
+                      ", which the knot vector repeats " + std::to_string(s) + " times at degree " +
+                      std::to_string(degree) + ": a knot may repeat at most degree + 1 = " +
+                      std::to_string(degree + 1) + " times.");
+  }
+
+  // Cap at the actual multiplicity (and at degree per the algorithm). This clamp is load-bearing
+  // for memory safety, not just a sanity bound: the kernel sizes its scratch buffer for
+  // `2 num <= degree + s` and writes outside it past that. `min(s, degree)` implies that bound, so
+  // the clamp has to stay, including when the caller supplied `num` explicitly. It holds only for
+  // `s <= degree + 1`, which the refusal above establishes (the seed row is the lower bound; this
+  // clamp is the upper one).
+  const long long max_removals =
+      (std::min)(static_cast<long long>(s), static_cast<long long>(degree));
+  const long long capped = num.has_value() ? (std::min)(*num, max_removals) : max_removals;
+  return RemovalSite{
+      .knot_index = r, .multiplicity = static_cast<int>(s), .num = static_cast<int>(capped)};
 }
 
 }  // namespace detail
@@ -989,57 +1252,239 @@ template <StorageFloat T>
                                               std::optional<long long> num, double tol_space,
                                               double tol_deviation,
                                               RemovalBudget budget = RemovalBudget::fixed) {
-  if (num.has_value() && *num < 1) {
-    throw value_error("num must be a positive integer or None, got " + std::to_string(*num) + ".");
-  }
+  detail::check_removal_num(num);
   detail::check_net_matches("remove_knots", ctrl.extent(0), knots.size(), degree);
-
-  const auto [r, s] =
-      detail::find_knot_index_and_multiplicity<T>(knots, degree, knot_value, tol_space);
-
-  // Boundary knots of the domain cannot be removed.
-  const auto p = static_cast<std::size_t>(degree);
-  const auto domain_lo = static_cast<double>(knots[p]);
-  const auto domain_hi = static_cast<double>(knots[knots.size() - p - 1]);
-  if (std::abs(knot_value - domain_lo) <= tol_space) {
-    throw value_error("Cannot remove boundary knot " + py_repr(knot_value) + " (domain start).");
-  }
-  if (std::abs(knot_value - domain_hi) <= tol_space) {
-    throw value_error("Cannot remove boundary knot " + py_repr(knot_value) + " (domain end).");
-  }
-  // The kernel reads control rows `r - degree - num .. r`: only a class strictly between the class
-  // of the first and the one of the last domain knot keeps them inside the net. A value outside the
-  // domain (the ghost knots of an unclamped vector) is such a class too, and the source read (and
-  // wrote) outside its arrays there.
-  if (r < p + static_cast<std::size_t>(s) || r + p + 1 >= knots.size()) {
-    throw value_error("Cannot remove knot " + py_repr(knot_value) +
-                      ": it is not an interior knot of the domain [" + py_repr(domain_lo) + ", " +
-                      py_repr(domain_hi) + "].");
-  }
-
-  // The kernel seeds its scratch row `degree - s + 2`, which is below the buffer from `s = degree +
-  // 3` (and on top of the other seed at `s = degree + 2`): a knot may repeat at most `degree + 1`
-  // times there, as `check_clamped_knots` demands of the degree kernels. The Numba kernel this
-  // replaces survived such a knot only through a negative index wrapping to the buffer's last row.
-  if (s > static_cast<std::int64_t>(degree) + 1) {
-    throw value_error("Knot removal cannot remove the knot " + py_repr(knot_value) +
-                      ", which the knot vector repeats " + std::to_string(s) + " times at degree " +
-                      std::to_string(degree) + ": a knot may repeat at most degree + 1 = " +
-                      std::to_string(degree + 1) + " times.");
-  }
-
-  // Cap at the actual multiplicity (and at degree per the algorithm). This clamp is load-bearing
-  // for memory safety, not just a sanity bound: the kernel sizes its scratch buffer for
-  // `2 num <= degree + s` and writes outside it past that. `min(s, degree)` implies that bound, so
-  // the clamp has to stay, including when the caller supplied `num` explicitly. It holds only for
-  // `s <= degree + 1`, which the refusal above establishes (the seed row is the lower bound; this
-  // clamp is the upper one).
-  const long long max_removals =
-      (std::min)(static_cast<long long>(s), static_cast<long long>(degree));
-  const long long capped = num.has_value() ? (std::min)(*num, max_removals) : max_removals;
-  return detail::remove_knot_kernel<T>(degree, knots, ctrl, knot_value, r, static_cast<int>(s),
-                                       static_cast<int>(capped), tol_deviation, budget);
+  const detail::RemovalSite site =
+      detail::removal_site<T>([knots](std::size_t i) { return knots[i]; }, knots.size(), degree,
+                              knot_value, num, tol_space);
+  return detail::remove_knot_kernel<T>(degree, knots, ctrl, knot_value, site.knot_index,
+                                       site.multiplicity, site.num, tol_deviation, budget);
 }
+
+namespace detail {
+
+/// Rows of equal width with a movable gap: the rows before the gap, then the gap, then the rest.
+///
+/// A removal changes the rows of a short window and drops a few; with the gap placed right after
+/// the window, the window is contiguous and the dropped rows join the gap, so nothing after it
+/// moves. Moving the gap costs the rows it passes, so removals in increasing (or decreasing) order
+/// move it once across the whole net.
+///
+/// Attributes:
+///     data_ (std::vector<T>): The rows, `width_` values each, the gap's included.
+///     width_ (std::size_t): The values per row, at least 1.
+///     gap_begin_ (std::size_t): The first row of the gap.
+///     gap_end_ (std::size_t): The first row after it.
+template <StorageFloat T>
+class GapRows {
+ public:
+  /// Hold `values` as rows of `width`, the gap empty at the end.
+  ///
+  /// Args:
+  ///     values (std::vector<T>): The rows, flat.
+  ///     width (std::size_t): The values per row, at least 1.
+  GapRows(std::vector<T> values, std::size_t width)
+      : data_(std::move(values)),
+        width_(width),
+        gap_begin_(data_.size() / width),
+        gap_end_(gap_begin_) {}
+
+  /// Get the number of rows outside the gap.
+  ///
+  /// Returns:
+  ///     std::size_t: The rows.
+  [[nodiscard]] std::size_t size() const noexcept {
+    return data_.size() / width_ - (gap_end_ - gap_begin_);
+  }
+
+  /// Get row `i` of the rows outside the gap, in order.
+  ///
+  /// Args:
+  ///     i (std::size_t): The row, `i < size()`.
+  ///
+  /// Returns:
+  ///     const T*: Its first value.
+  [[nodiscard]] const T* row(std::size_t i) const noexcept {
+    const std::size_t at = i < gap_begin_ ? i : i + (gap_end_ - gap_begin_);
+    return data_.data() + at * width_;
+  }
+
+  /// Move the gap to just before row `i`, copying the rows it passes.
+  ///
+  /// Args:
+  ///     i (std::size_t): The row, `i <= size()`.
+  void move_gap(std::size_t i) {
+    const auto w = static_cast<std::ptrdiff_t>(width_);
+    const auto offset = [this, w](std::size_t r) {
+      return data_.begin() + static_cast<std::ptrdiff_t>(r) * w;
+    };
+    if (i < gap_begin_) {
+      const std::size_t passed = gap_begin_ - i;
+      std::copy_backward(offset(i), offset(gap_begin_), offset(gap_end_));
+      gap_begin_ = i;
+      gap_end_ -= passed;
+    } else if (i > gap_begin_) {
+      const std::size_t passed = i - gap_begin_;
+      std::copy(offset(gap_end_), offset(gap_end_ + passed), offset(gap_begin_));
+      gap_begin_ = i;
+      gap_end_ += passed;
+    }
+  }
+
+  /// Get the rows before the gap.
+  ///
+  /// Returns:
+  ///     std::span<T>: Flat.
+  [[nodiscard]] std::span<T> before_gap() noexcept {
+    return std::span<T>(data_).first(gap_begin_ * width_);
+  }
+
+  /// Get the rows after the gap.
+  ///
+  /// Returns:
+  ///     std::span<const T>: Flat.
+  [[nodiscard]] std::span<const T> after_gap() const noexcept {
+    return std::span<const T>(data_).subspan(gap_end_ * width_);
+  }
+
+  /// Replace the rows from row `first` to the gap with `rows`, which are no more of them; the gap
+  /// takes the rest.
+  ///
+  /// Args:
+  ///     first (std::size_t): The first row replaced, at most the gap's first row.
+  ///     rows (std::span<const T>): The new rows, flat, at most `gap_begin - first` of them.
+  void replace_before_gap(std::size_t first, std::span<const T> rows) {
+    std::ranges::copy(rows, data_.begin() + static_cast<std::ptrdiff_t>(first * width_));
+    gap_begin_ = first + rows.size() / width_;
+  }
+
+  /// Take the rows outside the gap, in order.
+  ///
+  /// Returns:
+  ///     std::vector<T>: Flat.
+  [[nodiscard]] std::vector<T> take() && {
+    move_gap(size());
+    data_.resize(gap_begin_ * width_);
+    return std::move(data_);
+  }
+
+ private:
+  std::vector<T> data_;
+  std::size_t width_;
+  std::size_t gap_begin_;
+  std::size_t gap_end_;
+};
+
+/// Several removals from one B-spline direction, in order, each reading and writing only the knots
+/// and the control rows near it.
+///
+/// Each call of `remove` is a call of `remove_knot_1d` on the knots and the net the calls before it
+/// left: the same refusals, the same kernel run on the same values, so the same result. What it
+/// does not do is touch the whole spline: the class is found by `locate_knot_class`, the kernel
+/// runs on a window of the knots and rows around the knot (`detail::change_bound_within` says why
+/// its change bound is the whole net's), and the window's result replaces it in place
+/// (`GapRows`). Removing `k` values from `n` knots of `cols` coordinates costs
+/// `O((n + k degree^2) cols)` when the values come in increasing or decreasing order; out of
+/// order, each value costs the rows between it and the one before. A first copy whose deviation
+/// exceeds the round-off floor but whose change bound, with the rounding of the window's own
+/// scale, is within it reads the whole net once more for the whole scale.
+///
+/// Attributes:
+///     degree_ (int): Polynomial degree.
+///     knots_ (GapRows<T>): The knots, one to a row.
+///     rows_ (GapRows<T>): The control points, `rank_` to a row.
+///     rank_ (std::size_t): The coordinates per control point.
+///     removals_ (int): The removals made so far.
+template <StorageFloat T>
+class KnotRemovalSweep {
+ public:
+  /// Start from a knot vector and the control points over it.
+  ///
+  /// Args:
+  ///     knots (std::vector<T>): Knot vector, `n + degree + 2` entries.
+  ///     ctrl (mdview<const T, 2>): Control points, extents `(n + 1, rank)`; copied.
+  ///     degree (int): Polynomial degree.
+  ///
+  /// Raises:
+  ///     value_error: The control points do not match the knots.
+  KnotRemovalSweep(std::vector<T> knots, mdview<const T, 2> ctrl, int degree)
+      : degree_(degree),
+        knots_(std::move(knots), 1),
+        rows_(std::vector<T>(ctrl.data_handle(), ctrl.data_handle() + ctrl.size()), ctrl.extent(1)),
+        rank_(ctrl.extent(1)) {
+    check_net_matches("remove_knots", ctrl.extent(0), knots_.size(), degree);
+  }
+
+  /// Remove a knot value up to `num` times, as `remove_knot_1d` removes it.
+  ///
+  /// Args:
+  ///     knot_value (double): The knot value to remove.
+  ///     num (std::optional<long long>): The most removals; no value removes as many as possible,
+  ///         up to the multiplicity capped at the degree.
+  ///     tol_space (double): Absolute parametric tolerance for the knot comparisons.
+  ///     tol_deviation (double): As for `remove_knot_1d`.
+  ///     budget (RemovalBudget): As for `remove_knot_1d`.
+  ///
+  /// Returns:
+  ///     int: The removals made.
+  ///
+  /// Raises:
+  ///     value_error: As `remove_knot_1d`.
+  int remove(double knot_value, std::optional<long long> num, double tol_space,
+             double tol_deviation, RemovalBudget budget) {
+    check_removal_num(num);
+    const auto knot = [this](std::size_t i) { return *knots_.row(i); };
+    const std::size_t size = knots_.size();
+    const RemovalSite site = removal_site<T>(knot, size, degree_, knot_value, num, tol_space);
+
+    // The window: the kernel reads the knots `r - degree - num .. r + degree + num` and the rows
+    // `r - degree - num .. r - s + num`, and the change bound's re-insertion reads `degree` knots
+    // past the rows it changes, `r - degree - 1 .. r`; one knot more on each side is a margin.
+    const auto p = static_cast<std::size_t>(degree_);
+    const std::size_t reach = 2 * p + static_cast<std::size_t>(site.num) + 2;
+    const std::size_t r = site.knot_index;
+    const std::size_t lo = r > reach ? r - reach : 0;
+    const std::size_t end = (std::min)(size, r + reach + 1);  // one past the last knot
+    const std::size_t rows_end = end - p - 1;
+    knots_.move_gap(end);
+    rows_.move_gap(rows_end);
+    const std::span<const T> window_knots = knots_.before_gap().subspan(lo);
+    const std::span<const T> all_rows = rows_.before_gap();
+    const mdview<const T, 2> window_ctrl(all_rows.data() + lo * rank_, rows_end - lo, rank_);
+    const NetOutside<T> outside{.before = all_rows.first(lo * rank_), .after = rows_.after_gap()};
+
+    RemovalResult<T> removed =
+        remove_knot_kernel<T>(degree_, window_knots, window_ctrl, knot_value, r - lo,
+                              site.multiplicity, site.num, tol_deviation, budget, outside);
+    if (removed.removals > 0) {
+      knots_.replace_before_gap(lo, std::span<const T>(removed.knots));
+      rows_.replace_before_gap(lo, std::span<const T>(removed.ctrl.data(), removed.ctrl.size()));
+      removals_ += removed.removals;
+    }
+    return removed.removals;
+  }
+
+  /// Take the knots and the control points the removals left.
+  ///
+  /// Returns:
+  ///     RemovalResult<T>: The knots, the control points, extents `(rows, rank)`, and the
+  ///     removals made in all.
+  [[nodiscard]] RemovalResult<T> take() && {
+    std::vector<T> flat = std::move(rows_).take();
+    NdArray<T> ctrl({flat.size() / rank_, rank_}, for_overwrite);
+    std::ranges::copy(flat, ctrl.data());
+    return RemovalResult<T>{std::move(knots_).take(), std::move(ctrl), removals_};
+  }
+
+ private:
+  int degree_;
+  GapRows<T> knots_;
+  GapRows<T> rows_;
+  std::size_t rank_;
+  int removals_ = 0;
+};
+
+}  // namespace detail
 
 /// Remove knots, direction by direction, from a B-spline.
 ///
@@ -1048,6 +1493,14 @@ template <StorageFloat T>
 /// budget is resolved per direction, from the control points as they stand: the degree, the
 /// control-point scale and the number of stacked points all differ between directions, and the net
 /// is carried forward from the previous one.
+///
+/// Cost. Each removal reads and writes only the knots and control points near its knot
+/// (`detail::KnotRemovalSweep`), so removing `k` values from a direction of `n` knots costs
+/// `O((n + k degree^2) c)`, `c` the values per row of the flattened net, when the values are in
+/// increasing or decreasing order; out of order, each value also costs the rows between it and the
+/// one before. Under the default budget, a first copy whose deviation exceeds the floor but whose
+/// change bound, with the rounding of the window's own scale, is within it reads the whole net once
+/// more (`detail::change_bound_within`).
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline: non-periodic in every direction.
@@ -1117,18 +1570,16 @@ template <StorageFloat T>
           tol_deviation = *tol;
         }
 
-        std::vector<T> knots(space.knots().begin(), space.knots().end());
-        NdArray<T> ctrl({flat.extent(0), flat.extent(1)}, for_overwrite);
-        std::copy(flat.data_handle(), flat.data_handle() + all.size(), ctrl.data());
+        detail::KnotRemovalSweep<T> sweep(
+            std::vector<T>(space.knots().begin(), space.knots().end()), flat, space.degree());
         for (const T val : knot_values[d]) {
-          RemovalResult<T> r = remove_knot_1d<T>(std::span<const T>(knots), space.degree(),
-                                                 ctrl.template view<2>(), static_cast<double>(val),
-                                                 num, space.tolerance(), tol_deviation, budget);
-          knots = std::move(r.knots);
-          ctrl = std::move(r.ctrl);
+          static_cast<void>(sweep.remove(static_cast<double>(val), num, space.tolerance(),
+                                         tol_deviation, budget));
         }
-        extents[d] = ctrl.shape()[0];
-        return {BsplineSpace1D<T>(std::span<const T>(knots), space.degree()), std::move(ctrl)};
+        RemovalResult<T> removed = std::move(sweep).take();
+        extents[d] = removed.ctrl.shape()[0];
+        return {BsplineSpace1D<T>(std::span<const T>(removed.knots), space.degree()),
+                std::move(removed.ctrl)};
       });
 }
 

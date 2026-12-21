@@ -878,6 +878,10 @@ template <StorageFloat T>
 /// the deviation is not a criterion. `Bspline.reduce_degree` documents that this forced removal,
 /// not the per-segment reduction, is what sets the final error.
 ///
+/// The removals run in increasing knot order on one `detail::KnotRemovalSweep`, each reading and
+/// writing only the knots and rows near its knot, so the whole costs time linear in the knots at
+/// fixed degree.
+///
 /// Args:
 ///     knots (std::vector<T>): Knot vector of the Bézier-form reduced B-spline.
 ///     new_degree (int): Degree after reduction.
@@ -895,6 +899,7 @@ template <StorageFloat T>
     std::vector<T> knots, int new_degree, NdArray<T> ctrl, std::span<const T> orig_unique,
     std::span<const std::int64_t> orig_mults, int degree_decrement, double tol_space) {
   const long long orig_degree = static_cast<long long>(new_degree) + degree_decrement;
+  detail::KnotRemovalSweep<T> sweep(std::move(knots), ctrl.template view<2>(), new_degree);
   for (std::size_t idx = 0; idx < orig_unique.size(); ++idx) {
     const auto knot_val = static_cast<double>(orig_unique[idx]);
     const long long m_orig = orig_mults[idx];
@@ -906,13 +911,11 @@ template <StorageFloat T>
     if (num_to_remove <= 0) {
       continue;
     }
-    RemovalResult<T> removed =
-        remove_knot_1d<T>(std::span<const T>(knots), new_degree, ctrl.template view<2>(), knot_val,
-                          num_to_remove, tol_space, std::numeric_limits<double>::infinity());
-    knots = std::move(removed.knots);
-    ctrl = std::move(removed.ctrl);
+    static_cast<void>(sweep.remove(knot_val, num_to_remove, tol_space,
+                                   std::numeric_limits<double>::infinity(), RemovalBudget::fixed));
   }
-  return KnotsAndCtrl<T>{std::move(knots), std::move(ctrl)};
+  RemovalResult<T> removed = std::move(sweep).take();
+  return KnotsAndCtrl<T>{std::move(removed.knots), std::move(removed.ctrl)};
 }
 
 namespace detail {
