@@ -643,7 +643,8 @@ template <StorageFloat T>
 ///     std::optional<NdArray<T>>: Extents `(n, cols)`, or no value as the dense overload.
 ///
 /// Note:
-///     `a` and `b` are assumed to have the same number of rows (no validation performed).
+///     `a` and `b` are assumed to have the same number of rows, and `a` to hold
+///     `first_col.size() * width` values with `width >= 1` (no validation performed).
 template <StorageFloat T>
 [[nodiscard]] std::optional<NdArray<T>> try_lstsq_banded_known_rank(const BandedRows<T>& a,
                                                                     const RowMatrix<T>& b) {
@@ -690,7 +691,8 @@ template <StorageFloat T>
 ///     value_error: As `lstsq_min_norm`, on the inputs that reach it.
 ///
 /// Note:
-///     `a` and `b` are assumed to have the same number of rows (no validation performed).
+///     `a` and `b` are assumed to have the same number of rows, and `a` to hold
+///     `first_col.size() * width` values with `width >= 1` (no validation performed).
 template <StorageFloat T>
 [[nodiscard]] NdArray<T> lstsq_known_rank_banded(const BandedRows<T>& a, const RowMatrix<T>& b) {
   std::optional<NdArray<T>> x = try_lstsq_banded_known_rank<T>(a, b);
