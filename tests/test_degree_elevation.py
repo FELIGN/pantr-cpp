@@ -47,8 +47,7 @@ def _elevation_factor(degrees: Sequence[int], increments: Sequence[int]) -> Frac
     """
     growth = Fraction(1)
     for degree, increment in zip(degrees, increments, strict=True):
-        if increment > 0:
-            growth *= 1 + _gamma(_roundings(degree, increment))
+        growth *= 1 + _gamma(_roundings(degree, increment))
     return growth - 1
 
 

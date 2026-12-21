@@ -5,7 +5,8 @@ check that holds a computed elevation to its derived bound against it, used by
 ``tests/test_degree_elevation_accuracy.py`` (the bound per knot family),
 ``tests/test_degree_elevation_oracle_guard.py`` (the oracle is the elevation, and a disagreement is
 blamed on the right side) and ``tests/test_degree_elevation_range.py`` (the ends of the floating
-point range). The names keep the leading underscore they had as one module's helpers.
+point range); ``tests/test_degree_elevation.py`` takes the bound's count from it. The names keep
+the leading underscore they had as one module's helpers.
 """
 
 from __future__ import annotations

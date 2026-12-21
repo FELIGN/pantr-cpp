@@ -164,7 +164,7 @@ def test_elevation_commutes_with_power_of_two_scaling_at_the_top_of_the_range(
     One binary fixes the path (contraction, vector width, order of a sum) at build time and no
     value chooses a branch. That is an exact property of one implementation, not the bit-identity
     between implementations or builds that ``ST-bit-identity-is-not-a-criterion`` refuses, which
-    the rest of this file holds to derived tolerances. ``p + 1`` is a power of 2 at 7, 15 and 31,
+    the accuracy tests hold to derived tolerances. ``p + 1`` is a power of 2 at 7, 15 and 31,
     where the prescaled sum reaches ``M`` exactly; 60 is the largest degree sampled.
 
     Args:

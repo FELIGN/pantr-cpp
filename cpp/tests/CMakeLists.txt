@@ -6,8 +6,8 @@ include("${pantr_doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
 # Every test is stopped after this many seconds, so a hang fails its test rather than running on
 # to the CI job's limit, ctest setting no timeout of its own here. A heuristic, not a derived
 # bound: several times the longest test of a CI run on the slowest legs (the sanitizers and MSVC),
-# and well below the jobs' limit. A test that needs longer sets its own TIMEOUT, which this does not
-# override; a slower machine raises it here.
+# and well below the jobs' limit. A doctest case takes it whole, so a slower machine raises it here;
+# an add_test that needs longer sets its own TIMEOUT, which the loop at the end of this file keeps.
 set(PANTR_TEST_TIMEOUT 600 CACHE STRING "Seconds after which ctest stops a C++ test")
 
 set(_pantr_test_sources
@@ -274,7 +274,8 @@ set_tests_properties(header_rules.poison_mpi_control ${_pantr_fast_math_tests} i
                      PROPERTIES RESOURCE_LOCK pantr_build_tree)
 
 # The tests registered here by add_test take the default timeout unless they set their own (the
-# doctest cases take it as they are discovered, above).
+# doctest cases take it as they are discovered, above). Keep this last: a test added below it gets
+# no timeout.
 get_property(_pantr_registered_tests DIRECTORY PROPERTY TESTS)
 foreach(_test IN LISTS _pantr_registered_tests)
   get_test_property(${_test} TIMEOUT _timeout)

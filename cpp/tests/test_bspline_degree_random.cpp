@@ -7,24 +7,17 @@
 
 #include <pantr/bspline/bspline.hpp>
 #include <pantr/bspline/degree.hpp>
-#include <pantr/core/binomial.hpp>
-#include <pantr/core/errors.hpp>
 #include <pantr/tolerance.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <map>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
 namespace bs = pantr::bspline;
 using bspline_degree_test::elevate;
-using bspline_degree_test::multiplicities;
 using bspline_degree_test::reduce;
 using bspline_test::clamped;
 using bspline_test::elevation_error_bound;

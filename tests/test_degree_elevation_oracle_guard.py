@@ -71,7 +71,7 @@ def test_the_oracle_is_not_the_elevation_where_its_docstring_says(
     Interior knots ``0.25^m1, 0.5^m2``: vectors of the region the oracle's docstring records
     (``tests/oracles/degree_elevation_exact.py``). A family placed there would test round-off
     against a wrong value. If the oracle is ever repaired this fails, and that docstring and the
-    mixed families here are to be revisited.
+    mixed families (``tests/_degree_elevation_support.py``) are to be revisited.
 
     Args:
         degree (int): The degree.

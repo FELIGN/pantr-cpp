@@ -69,7 +69,9 @@ bottom derived from the knot gaps.
 
 A tensor-product spline is elevated one direction at a time. With `a = gamma_K` for a direction,
 the error after it is `E' = E + a (M + E)`, since the control points it starts from are within
-`M + E` in magnitude; from `E = 0`, two directions give `((1 + gamma_K1) (1 + gamma_K2) - 1) M`.
+`M + E` in magnitude; from `E = 0`, two directions give `((1 + gamma_K1) (1 + gamma_K2) - 1) M`. A `float32`
+result takes `a = gamma_K (1 + u32) + u32` and adds `2**-150` per direction, the rounding of
+each direction's result to storage.
 The elevated basis is a partition of unity with nonnegative functions, so the same quantity bounds
 the exact difference between the curve of the computed control points and the original curve, at
 every point.
