@@ -1864,3 +1864,381 @@ class TestConversionAtOpenProductTolerance:
         knots = h1.space.spaces[0].knots
         assert np.count_nonzero(knots == 0.0) == 2, f"copies of the start: {knots}"
         assert np.count_nonzero(knots == 1.0) == 2, f"copies of the end: {knots}"
+
+
+class TestPeriodicSeamStoredPastTheWindow:
+    """A periodic operand may store its seam's copies past its first ``degree + 1`` knots.
+
+    ``[-1, -0.5, 0, 0, 0.5, 1, 1, 1.5]`` at degree 2 starts its domain at ``k[2] = 0``, the first
+    copy of a double seam, and stores the second copy at ``k[3]``. Counting the seam among
+    ``k[0..2]`` only gave one copy, so the product's seam was one copy short and the product, not
+    in the converted space, came back wrong with no exception (issue #197). The same space stored
+    one period earlier, ``[-0.5, 0, 0, 0.5, 1, 1, 1.5]``, puts both copies in that window and is the
+    control.
+
+    The oracle is the operands evaluated and multiplied, a route through neither the product's
+    Bezier form nor its conversion, at the suite's ``multiply`` tolerance; the seam multiplicity
+    is read from the converted knots against the product rule ``max(m_f + q, m_g + p)``.
+    """
+
+    _SIMPLE_SEAM = (-0.5, -0.25, 0.0, 0.5, 0.75, 1.0, 1.5, 1.75)
+    _PAST_WINDOW = (-1.0, -0.5, 0.0, 0.0, 0.5, 1.0, 1.0, 1.5)
+    _IN_WINDOW = (-0.5, 0.0, 0.0, 0.5, 1.0, 1.0, 1.5)
+
+    @staticmethod
+    def _product(
+        kf: tuple[float, ...],
+        p: int,
+        kg: tuple[float, ...],
+        q: int,
+        dtype: type[np.floating] = np.float64,
+    ) -> Bspline:
+        """Return the product of random periodic splines on ``kf`` and ``kg``, checked on [0, 1].
+
+        Args:
+            kf (tuple[float, ...]): The first operand's knots, periodic on ``[0, 1]``.
+            p (int): Its degree.
+            kg (tuple[float, ...]): The second operand's knots, periodic on ``[0, 1]``.
+            q (int): Its degree.
+            dtype (type[np.floating]): The storage type; the bound is the suite's ``multiply``
+                tolerance for it. Defaults to ``np.float64``.
+
+        Returns:
+            Bspline: ``f g``, after asserting its values at 2001 points of ``[0, 1]``.
+        """
+        f = _random_bspline(BsplineSpace1D(np.array(kf, dtype=dtype), p, periodic=True), 1)
+        g = _random_bspline(BsplineSpace1D(np.array(kg, dtype=dtype), q, periodic=True), 2)
+        h = f.multiply(g)
+        x = np.linspace(0.0, 1.0, 2001).astype(dtype)
+        atol = 1e-11 if dtype == np.float64 else 1e-5
+        np.testing.assert_allclose(
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=atol
+        )
+        return h
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("layout", ["past-window", "in-window"])
+    def test_issue_197_reproduction(self, layout: str, dtype: type[np.floating]) -> None:
+        """Both layouts multiply to ``f g``, with the seam ``max(2 + 2, 1 + 2) = 4`` times."""
+        kf = self._PAST_WINDOW if layout == "past-window" else self._IN_WINDOW
+        h = self._product(kf, 2, self._SIMPLE_SEAM, 2, dtype)
+        knots = h.space.spaces[0].knots
+        assert np.count_nonzero(knots == 0.0) == 4, knots
+
+    def test_issue_197_layouts_give_one_product(self) -> None:
+        """The two storages of one space give the same converted knots and the same values.
+
+        The converted knot vector is built from the open product's domain and breakpoints, which
+        the storage phase does not change, so the period shift between the two is zero and the
+        knots compare exactly.
+        """
+        x = np.linspace(0.0, 1.0, 2001)
+        f1 = _random_bspline(BsplineSpace1D(np.array(self._PAST_WINDOW), 2, periodic=True), 1)
+        # Function ``j + 1`` of the first storage is function ``j`` of the second, so the same
+        # spline takes the coefficients rolled by one.
+        f2 = Bspline(
+            BsplineSpace([BsplineSpace1D(np.array(self._IN_WINDOW), 2, periodic=True)]),
+            np.roll(f1.control_points, -1, axis=0),
+        )
+        np.testing.assert_allclose(f2.evaluate(x), f1.evaluate(x), rtol=0, atol=1e-11)
+        g = _random_bspline(BsplineSpace1D(np.array(self._SIMPLE_SEAM), 2, periodic=True), 2)
+        h1, h2 = f1.multiply(g), f2.multiply(g)
+        np.testing.assert_array_equal(h1.space.spaces[0].knots, h2.space.spaces[0].knots)
+        np.testing.assert_allclose(h1.evaluate(x), h2.evaluate(x), rtol=0, atol=1e-11)
+
+    def test_degree_3_seam_past_the_window(self) -> None:
+        """A cubic with its triple seam at ``k[3..5]``, times a quadratic.
+
+        The seam is ``max(3 + 2, 1 + 3) = 5``; counted among ``k[0..3]`` it was ``max(1 + 2, 1 + 3)
+        = 4``, where the quadratic's term hides nothing.
+        """
+        kf = (-1.0, -1.0, -0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.5)
+        assert BsplineSpace1D(np.array(kf), 3, periodic=True).domain == (0.0, 1.0)
+        h = self._product(kf, 3, self._SIMPLE_SEAM, 2)
+        assert np.count_nonzero(h.space.spaces[0].knots == 0.0) == 5
+
+    def test_snapped_seam_past_the_window(self) -> None:
+        """The snapping constructor stores this layout itself: a knot ``5 eps`` above the seam."""
+        sf = BsplineSpace1D(_periodic_knots(2, [5 * _EPS64, 0.4, 0.7]), 2, periodic=True)
+        assert sf.knots[2] == sf.knots[3] == 0.0, sf.knots
+        assert sf.knots[1] < 0.0, sf.knots
+        h = self._product(tuple(float(k) for k in sf.knots), 2, self._SIMPLE_SEAM, 2)
+        assert np.count_nonzero(h.space.spaces[0].knots == 0.0) == 4
+
+
+def _float32_tie_operands(
+    periodic: bool,
+) -> tuple[Bspline, Bspline, float]:
+    """Return linear float32 operands where ``f`` has a knot at its tolerance rounded to float32.
+
+    ``f``'s tolerance lies below the gap in double and rounds onto it in float32, so a count that
+    compares in float32 takes the knot for a copy of the domain end, and ``f``'s own
+    classification, in double, does not (issue #197, merged from #200). Periodic: the knot is
+    ``25`` units in the last place below the seam end ``1`` (the issue's reproduction). Unclamped:
+    the exterior knot ``-G`` below the domain start ``0``, with ``G`` the float32 rounding of
+    ``f``'s tolerance; ``f``'s last knot fixes the tolerance so that ``G`` lies above it, and
+    ``g`` repeats the domain end ``1``.
+
+    Args:
+        periodic (bool): Which of the two cases.
+
+    Returns:
+        tuple[Bspline, Bspline, float]: ``f``, ``g`` (scalar, seeds 1 and 2) and the gap.
+    """
+    f32 = np.float32
+    if periodic:
+        unit = 2.0**-24
+        gap = 25 * unit
+
+        def knots(d: int, b: list[float]) -> npt.NDArray[np.float32]:
+            v = np.asarray(b, dtype=f32)
+            return np.concatenate([v[-1 - d : -1] - f32(1), v, v[1 : 1 + d] + f32(1)]).astype(f32)
+
+        sf = BsplineSpace1D(knots(1, [0.0, 0.5625 - 26 * unit, 1 - gap, 1.0]), 1, periodic=True)
+        sg = BsplineSpace1D(knots(1, [0.0, 0.1, 0.9, 1.0]), 1, periodic=True)
+    else:
+        # The tolerance is 8 eps32 times the span, 2 - 2**-23 + G: 2**-19 - 2**-43 + 2**-20 G, which
+        # is 7.5 float32 units in the last place of 2**-19 above it plus 2**-20 (G - 2**-19), so it
+        # rounds to G = 2**-19 + 8 * 2**-42 = 2**-19 + 2**-39 and lies 2**-43 - 2**-59 below it.
+        gap = 2.0**-19 + 2.0**-39
+        sf = BsplineSpace1D(np.array([-gap, 0.0, 0.5, 1.0, 2.0 - 2.0**-23], dtype=f32), 1)
+        # A double end at 1, so the product's end needs 3 copies: one multiplicity for both ends,
+        # the smaller, would otherwise give the start 2 copies whether the tie counted or not.
+        sg = BsplineSpace1D(np.array([-0.25, 0.0, 0.75, 1.0, 1.0, 1.25], dtype=f32), 1)
+    assert sf.tolerance < gap, "premise: the gap is above f's tolerance"
+    assert float(f32(sf.tolerance)) == gap, "premise: f's tolerance rounds onto the gap"
+    return _random_bspline(sf, 1), _random_bspline(sg, 2), gap
+
+
+class TestFloat32EndCountTie:
+    """The end counts compare in double, as the space's own classification does (#200 in #197).
+
+    Oracle: the operands evaluated and multiplied, at the suite's float32 ``multiply`` tolerance.
+    """
+
+    @pytest.mark.parametrize("swap", [False, True], ids=["f*g", "g*f"])
+    def test_periodic_tie_is_not_a_seam_copy(self, swap: bool) -> None:
+        """Both orders multiply; the seam is ``1 + 1 = 2`` copies, not 3, and the product is f g."""
+        f, g, _ = _float32_tie_operands(periodic=True)
+        h = g.multiply(f) if swap else f.multiply(g)
+        x = np.linspace(0.0, 1.0, 2001).astype(np.float32)
+        np.testing.assert_allclose(
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-5
+        )
+
+    @pytest.mark.parametrize("swap", [False, True], ids=["f*g", "g*f"])
+    def test_unclamped_tie_is_not_an_end_copy(self, swap: bool) -> None:
+        """The exterior knot ``-G`` is no copy of ``0``: the start repeats ``1 + 1 = 2`` times.
+
+        The end repeats ``max(1 + 1, 2 + 1) = 3`` times.
+        """
+        f, g, _ = _float32_tie_operands(periodic=False)
+        h = g.multiply(f) if swap else f.multiply(g)
+        knots = h.space.spaces[0].knots
+        assert np.count_nonzero(knots == 0.0) == 2, knots
+        assert np.count_nonzero(knots == 1.0) == 3, knots
+        x = np.linspace(0.0, 1.0, 2001).astype(np.float32)
+        np.testing.assert_allclose(
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-5
+        )
+
+
+class TestUnclampedEndsOfDifferentMultiplicity:
+    """An unclamped product keeps each end's own multiplicity (issue #198).
+
+    ``f`` repeats its end ``1`` twice with a knot ``gap`` below it, ``g`` is simple there: the
+    product's end needs ``2 + 2 = 4`` copies and its start ``max(1 + 2, 1 + 2) = 3``. One
+    multiplicity for both ends, the smaller, left a B-spline over ``[1 - gap, 1, 1, 1, ...]`` whose
+    coefficient in the product is of order ``gap**-1``, and the fit lost it: values wrong near the
+    end, with no exception. Mirrored at ``0``, the start needs 4 and the end 3.
+    The controls make the end simple, or both ends double, with the near knot kept.
+
+    The oracle is the operands evaluated and multiplied, at the suite's ``multiply`` tolerance, at
+    the issue's five points (three of them inside the sliver) and at 2001 points of ``[0, 1]``.
+    """
+
+    _G = (-0.5, -0.25, 0.0, 1.0, 1.25, 1.5)
+
+    @staticmethod
+    def _check(kf: list[float], kg: tuple[float, ...], x_near: list[float]) -> Bspline:
+        """Assert ``f g`` at ``x_near`` and at 2001 points of ``[0, 1]``.
+
+        Args:
+            kf (list[float]): ``f``'s knots, unclamped degree 2 on ``[0, 1]``.
+            kg (tuple[float, ...]): ``g``'s knots, the same.
+            x_near (list[float]): Extra points, near the end with the short element.
+
+        Returns:
+            Bspline: The product.
+        """
+        f = _random_bspline(BsplineSpace1D(np.array(kf), 2), 1)
+        g = _random_bspline(BsplineSpace1D(np.array(kg), 2), 2)
+        h = f.multiply(g)
+        x = np.concatenate([np.array(x_near), np.linspace(0.0, 1.0, 2001)])
+        np.testing.assert_allclose(
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-11
+        )
+        return h
+
+    def test_issue_198_reproduction(self) -> None:
+        """The issue's case: the end needs 4 copies, the start 3."""
+        eps = _EPS64
+        h = self._check(
+            [-0.25, -0.125, 0.0, 1.0 - 20 * eps, 1.0, 1.0, 1.25],
+            self._G,
+            [0.0, 0.5, 1.0 - 12 * eps, 1.0 - 6 * eps, 1.0],
+        )
+        knots = h.space.spaces[0].knots
+        assert np.count_nonzero(knots == 0.0) == 3, knots
+        assert np.count_nonzero(knots == 1.0) == 4, knots
+
+    @pytest.mark.parametrize(
+        "gap_eps",
+        [11, 20, 100, 1000],
+    )
+    @pytest.mark.parametrize("end", ["right", "left"])
+    def test_gap_and_mirror(self, gap_eps: int, end: str) -> None:
+        """Gaps of 11 to 1000 eps, at the end and mirrored at the start.
+
+        The operands span ``[-0.125, 1.125]``, so their tolerances, ``8 eps`` times the span, lie
+        below 11 eps and keep the near knot apart from the end.
+        """
+        eps = _EPS64
+        kg = (-0.125, -0.0625, 0.0, 1.0, 1.0625, 1.125)
+        if end == "right":
+            kf = [-0.125, -0.0625, 0.0, 1.0 - gap_eps * eps, 1.0, 1.0, 1.125]
+            near = [1.0 - k * eps for k in (gap_eps // 2, 1, 0)]
+        else:
+            kf = [-0.125, 0.0, 0.0, gap_eps * eps, 1.0, 1.0625, 1.125]
+            near = [k * eps for k in (0, 1, gap_eps // 2)]
+        tols = [BsplineSpace1D(np.array(k), 2).tolerance for k in (kf, kg)]
+        assert max(tols) < gap_eps * eps, f"premise: tolerances {tols} reach the gap"
+        self._check(kf, kg, near)
+
+    @pytest.mark.parametrize("gap_units", [40, 100, 1000])
+    @pytest.mark.parametrize("end", ["right", "left"])
+    def test_float32_gap_and_mirror(self, gap_units: int, end: str) -> None:
+        """The issue's operands in float32, the gap in units of ``2**-24``, the spacing below 1.
+
+        The operands' tolerances are ``8 eps32`` times their spans, at most ``2``: at most 32 units,
+        below every gap, so the near knot stays apart from the end. Held to the suite's float32
+        ``multiply`` tolerance. The end with the near knot repeats ``2 + 2 = 4`` times and the other
+        ``3``; one multiplicity for both ends gave each 3.
+        """
+        f32, unit = np.float32, 2.0**-24
+        gap = gap_units * unit
+        if end == "right":
+            kf = [-0.25, -0.125, 0.0, 1.0 - gap, 1.0, 1.0, 1.25]
+            near = [1.0 - k * unit for k in (gap_units // 2, 1, 0)]
+        else:
+            kf = [-0.25, 0.0, 0.0, gap, 1.0, 1.125, 1.25]
+            near = [k * unit for k in (0, 1, gap_units // 2)]
+        sf = BsplineSpace1D(np.array(kf, dtype=f32), 2)
+        sg = BsplineSpace1D(np.array(self._G, dtype=f32), 2)
+        assert max(sf.tolerance, sg.tolerance) < gap, "premise: the tolerances reach the gap"
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        h = f.multiply(g)
+        knots = h.space.spaces[0].knots
+        near_end, far_end = (1.0, 0.0) if end == "right" else (0.0, 1.0)
+        assert np.count_nonzero(knots == near_end) == 4, knots
+        assert np.count_nonzero(knots == far_end) == 3, knots
+        x = np.concatenate([np.array(near), np.linspace(0.0, 1.0, 2001)]).astype(f32)
+        np.testing.assert_allclose(
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-5
+        )
+
+    def test_end_counted_at_each_operands_tolerance(self) -> None:
+        """``f``'s start is counted at ``f``'s tolerance, not at ``g``'s larger one.
+
+        ``f`` keeps ``-d``, ``0``, ``0``, ``d`` (``d = 20 eps``) apart at its own tolerance, and
+        ``g``'s far exterior knots make its tolerance large enough to take them into one class of
+        four. Counted at ``f``'s tolerance its start repeats twice, so the product's start repeats
+        ``max(2 + 2, 1 + 2) = 4`` times; at ``g``'s it would be ``4 + 2 = 6``, more than the
+        ``r + 1 = 5`` a space of degree 4 holds.
+        """
+        d = 20 * _EPS64
+        sf = BsplineSpace1D(np.array([-d, 0.0, 0.0, d, 0.5, 1.0, 1.1, 1.2]), 2, snap_knots=False)
+        sg = BsplineSpace1D(np.array([-50.0, -25.0, 0.0, 1.0, 26.0, 51.0]), 2)
+        assert sf.tolerance < d < sg.tolerance, "premise: f keeps the class apart, g merges it"
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        h = f.multiply(g)
+        assert np.count_nonzero(h.space.spaces[0].knots == 0.0) == 4
+        x = np.linspace(0.0, 1.0, 2001)
+        np.testing.assert_allclose(
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-11
+        )
+
+    def test_end_copy_stored_past_degree_plus_one(self) -> None:
+        """An unclamped operand whose start's second copy is ``k[p + 1]`` counts both copies.
+
+        ``f`` starts its domain at ``k[2] = 0`` and repeats it at ``k[3]``; counted among
+        ``k[0..2]`` it had one copy. The product's start repeats ``max(2 + 2, 1 + 2) = 4`` times
+        and its end ``3``.
+        """
+        h = self._check([-0.5, -0.25, 0.0, 0.0, 0.5, 1.0, 1.25, 1.5], self._G, [0.0, 1.0])
+        knots = h.space.spaces[0].knots
+        assert np.count_nonzero(knots == 0.0) == 4, knots
+        assert np.count_nonzero(knots == 1.0) == 3, knots
+
+    def test_unequal_ends_with_no_interior_knot(self) -> None:
+        """Ends of different multiplicity on a product with no interior breakpoint.
+
+        ``f`` repeats its end ``1`` and has no interior knot, nor has ``g``: the ghost knot vector's
+        period is the end copies alone, ``3`` at the start and ``2 + 2 = 4`` at the end.
+        """
+        h = self._check([-0.25, -0.125, 0.0, 1.0, 1.0, 1.25], self._G, [0.0, 1.0])
+        knots = h.space.spaces[0].knots
+        assert np.count_nonzero(knots == 0.0) == 3, knots
+        assert np.count_nonzero(knots == 1.0) == 4, knots
+        assert np.all((knots <= 0.0) | (knots >= 1.0)), knots
+
+    @pytest.mark.parametrize(
+        "kf",
+        [
+            [-0.25, -0.125, 0.0, 1.0 - 20 * _EPS64, 1.0, 1.25, 1.5],
+            [-0.25, 0.0, 0.0, 1.0 - 20 * _EPS64, 1.0, 1.0, 1.25],
+        ],
+        ids=["simple-end", "double-both"],
+    )
+    def test_equal_end_controls(self, kf: list[float]) -> None:
+        """The issue's controls, ends of equal multiplicity, stay exact."""
+        self._check(kf, self._G, [1.0 - 12 * _EPS64, 1.0 - 6 * _EPS64, 1.0])
+
+
+class TestPeriodicDegreeZeroRepeatedSeamIsRefused:
+    """A periodic degree-0 operand repeating its seam is refused before any conversion.
+
+    A space of degree 0 accepts the repeat, and a product end counted from it could exceed the
+    ``r + 1`` copies a ghost knot vector holds; ``multiply`` refuses the product first, by the
+    periodic seam rule where both operands are periodic, else through the operand's open form.
+    """
+
+    @staticmethod
+    def _f() -> Bspline:
+        """Return a periodic degree-0 spline on ``[0, 0, 0.5, 1]``, its seam ``0`` twice.
+
+        Returns:
+            Bspline: The spline, coefficients from seed 1.
+        """
+        return _random_bspline(BsplineSpace1D(np.array([0.0, 0.0, 0.5, 1.0]), 0, periodic=True), 1)
+
+    def test_times_unclamped_is_refused_by_the_open_form(self) -> None:
+        """Times an unclamped linear operand: the open form refuses the double end."""
+        f = self._f()
+        g = _random_bspline(BsplineSpace1D(np.array([-0.5, 0.0, 0.5, 1.0, 1.5]), 1), 2)
+        with pytest.raises(ValueError, match=r"^to_open: the domain end 0\.0 has 2 copies"):
+            f.multiply(g)
+
+    def test_times_periodic_degree_0_is_refused_by_the_open_form(self) -> None:
+        """Times a periodic degree-0 one: the seam rule skips degree 0, the open form refuses."""
+        f = self._f()
+        g = _random_bspline(BsplineSpace1D(np.array([0.0, 0.5, 1.0]), 0, True), 2)
+        with pytest.raises(ValueError, match=r"^to_open: the domain end 0\.0 has 2 copies"):
+            f.multiply(g)
+
+    def test_times_periodic_is_refused_by_the_seam_rule(self) -> None:
+        """Times a periodic linear operand: the seam would repeat ``max(2 + 1, 1 + 0) = 3``."""
+        f = self._f()
+        g = _random_bspline(BsplineSpace1D(np.array([-0.5, 0.0, 0.5, 1.0, 1.5]), 1, True), 2)
+        with pytest.raises(ValueError, match=r"seam would repeat 3 times at degree 1"):
+            f.multiply(g)
