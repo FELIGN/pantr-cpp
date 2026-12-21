@@ -1315,9 +1315,15 @@ class TestManyIntervalProduct:
         Bézier form's 4, so the product is projected onto its minimal knots. The projection built
         its Oslo matrix dense, ``m`` by ``n`` with both linear in the intervals, and scanned it, so
         each doubling cost 4x where the banded work costs 2x. The ratio is measured, never a time.
+
+        The sizes are timed in turn, round after round, each keeping its fastest round: a busy
+        host can inflate CPU time too (a process sharing the core's other hardware thread slows
+        every instruction), and a burst of it timed against one size alone moved one ratio past
+        the bar in a full parallel suite run. Interleaved, a burst lasting a round reaches every
+        size of it, and a size keeps the round it missed.
         """
-        repeats = 3
-        times = []
+        rounds = 5
+        operands = []
         for intervals in (1000, 2000, 4000):
             space = create_uniform_space(2, intervals, periodic=False)
             rng = np.random.default_rng(0)
@@ -1327,7 +1333,11 @@ class TestManyIntervalProduct:
             assert h.degree == (4,)
             # Interior multiplicity 3, below the Bezier form's 4: the product is projected.
             np.testing.assert_array_equal(mults[1:-1], 3)
-            times.append(_fastest_product_seconds(f, repeats))
+            operands.append(f)
+        times = [math.inf] * len(operands)
+        for _ in range(rounds):
+            for k, f in enumerate(operands):
+                times[k] = min(times[k], _fastest_product_seconds(f, 1))
         ratios = [later / earlier for earlier, later in itertools.pairwise(times)]
         assert max(ratios) <= _PROJECTION_GROWTH_BAR, (
             f"CPU seconds at 1000, 2000, 4000 intervals: {times}; ratios {ratios} "
