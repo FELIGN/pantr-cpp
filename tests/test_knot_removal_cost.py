@@ -32,38 +32,53 @@ by under 1/8: inside the gap between ``_TIME_RATIO_LIMIT`` and the linear ratio 
 _MAX_CALLS = 100_000
 """Calls one timing may run before a clock that does not advance is reported."""
 
-_REPEATS = 5
-"""Timings per size, the fastest of which counts: what a shared host adds is never negative."""
+_ROUNDS = 5
+"""Rounds of timings, each timing both sizes in turn; the fastest per size counts, what a shared
+host adds being never negative."""
 
 _SMALL = 4000
 """Intervals of the smaller spline. At this size the quadratic removal took far longer than the rest
 of each call, so its share ``q`` in ``_TIME_RATIO_LIMIT``'s terms was well above 1."""
 
 
-def _fastest_seconds(call: Callable[[], object]) -> float:
-    """Return the fastest of ``_REPEATS`` timings of ``call``, in CPU seconds per call.
+def _seconds_per_call(call: Callable[[], object]) -> float:
+    """Return one timing of ``call``, in CPU seconds per call.
 
-    CPU time of this process on one thread, so a busy host that delays the call does not add to
-    it. Each timing runs ``call`` until ``_SPAN_SECONDS`` of CPU time have passed and divides by
-    the number of calls, so a call shorter than the clock's tick does not read as 0 s.
+    CPU time of this process, so a busy host that delays the call does not add to it. The timing
+    runs ``call`` until ``_SPAN_SECONDS`` of CPU time have passed and divides by the number of
+    calls, so a call shorter than the clock's tick does not read as 0 s.
 
     Raises:
         RuntimeError: If the clock has not passed the span after ``_MAX_CALLS`` calls.
     """
-    best = float("inf")
+    start = time.process_time()
+    calls = 0
+    elapsed = 0.0
+    while elapsed < _SPAN_SECONDS:
+        if calls == _MAX_CALLS:
+            msg = f"the CPU clock passed {elapsed} s in {calls} calls"
+            raise RuntimeError(msg)
+        call()
+        calls += 1
+        elapsed = time.process_time() - start
+    return elapsed / calls
+
+
+def _fastest_seconds(calls: list[Callable[[], object]]) -> list[float]:
+    """Return the fastest timing of each of ``calls`` over ``_ROUNDS`` rounds, on one thread.
+
+    Each round times every call in turn, so a change of the host's load, which inflates CPU time
+    too (a process on the core's other hardware thread slows every instruction), reaches each of
+    them rather than one call's block of timings alone.
+
+    Raises:
+        RuntimeError: As ``_seconds_per_call``.
+    """
+    best = [float("inf")] * len(calls)
     with pantr.num_threads(1):
-        for _ in range(_REPEATS):
-            start = time.process_time()
-            calls = 0
-            elapsed = 0.0
-            while elapsed < _SPAN_SECONDS:
-                if calls == _MAX_CALLS:
-                    msg = f"the CPU clock passed {elapsed} s in {calls} calls"
-                    raise RuntimeError(msg)
-                call()
-                calls += 1
-                elapsed = time.process_time() - start
-            best = min(best, elapsed / calls)
+        for _ in range(_ROUNDS):
+            for i, call in enumerate(calls):
+                best[i] = min(best[i], _seconds_per_call(call))
     return best
 
 
@@ -117,8 +132,7 @@ def test_removal_cost_is_linear_in_the_intervals(case: str) -> None:
     Linear time doubles it and quadratic time quadruples it; ``_TIME_RATIO_LIMIT`` sits between
     them. The ratio is measured, never a time.
     """
-    t_small = _fastest_seconds(_CASES[case](_SMALL))
-    t_large = _fastest_seconds(_CASES[case](2 * _SMALL))
+    t_small, t_large = _fastest_seconds([_CASES[case](_SMALL), _CASES[case](2 * _SMALL)])
     ratio = t_large / t_small
     assert ratio < _TIME_RATIO_LIMIT, (
         f"{2 * _SMALL} intervals took {t_large:.3g} s, {ratio:.2f}x the {t_small:.3g} s of "
