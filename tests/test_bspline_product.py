@@ -2078,20 +2078,7 @@ class TestUnclampedEndsOfDifferentMultiplicity:
 
     @pytest.mark.parametrize(
         "gap_eps",
-        [
-            pytest.param(
-                11,
-                marks=pytest.mark.xfail(
-                    raises=ValueError,
-                    strict=True,
-                    reason="#202: the converted space regroups its knots at its own tolerance, "
-                    "which its ghost knots raise above 11 eps, merging the near knot into the end",
-                ),
-            ),
-            20,
-            100,
-            1000,
-        ],
+        [11, 20, 100, 1000],
     )
     @pytest.mark.parametrize("end", ["right", "left"])
     def test_gap_and_mirror(self, gap_eps: int, end: str) -> None:
@@ -2111,6 +2098,27 @@ class TestUnclampedEndsOfDifferentMultiplicity:
         tols = [BsplineSpace1D(np.array(k), 2).tolerance for k in (kf, kg)]
         assert max(tols) < gap_eps * eps, f"premise: tolerances {tols} reach the gap"
         self._check(kf, kg, near)
+
+    def test_end_counted_at_each_operands_tolerance(self) -> None:
+        """``f``'s start is counted at ``f``'s tolerance, not at ``g``'s larger one.
+
+        ``f`` keeps ``-d``, ``0``, ``0``, ``d`` (``d = 20 eps``) apart at its own tolerance, and
+        ``g``'s far exterior knots make its tolerance large enough to take them into one class of
+        four. Counted at ``f``'s tolerance its start repeats twice, so the product's start repeats
+        ``max(2 + 2, 1 + 2) = 4`` times; at ``g``'s it would be ``4 + 2 = 6``, more than the
+        ``r + 1 = 5`` a space of degree 4 holds.
+        """
+        d = 20 * _EPS64
+        sf = BsplineSpace1D(np.array([-d, 0.0, 0.0, d, 0.5, 1.0, 1.1, 1.2]), 2, snap_knots=False)
+        sg = BsplineSpace1D(np.array([-50.0, -25.0, 0.0, 1.0, 26.0, 51.0]), 2)
+        assert sf.tolerance < d < sg.tolerance, "premise: f keeps the class apart, g merges it"
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        h = f.multiply(g)
+        assert np.count_nonzero(h.space.spaces[0].knots == 0.0) == 4
+        x = np.linspace(0.0, 1.0, 2001)
+        np.testing.assert_allclose(
+            h.evaluate(x).ravel(), f.evaluate(x).ravel() * g.evaluate(x).ravel(), rtol=0, atol=1e-11
+        )
 
     @pytest.mark.parametrize(
         "kf",

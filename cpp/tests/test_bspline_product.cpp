@@ -685,15 +685,16 @@ enum class Boundary : std::uint8_t { open, periodic, unclamped };
 
 /// A boundary case: the product of two directions must have the given boundary form, the interior
 /// multiplicities worked by hand (`r = p + q`), and, for a periodic or an unclamped result, the
-/// multiplicity of the domain ends: `max(m_f + q, m_g + p)` over the end multiplicities of the
-/// operands (1 for the simple ends used here; the seam multiplicity for a periodic operand).
+/// multiplicities of the domain start and end: each `max(m_f + q, m_g + p)` over the operands'
+/// multiplicities there (1 for the simple ends used here; the seam multiplicity for a periodic
+/// operand, at both ends).
 struct BoundaryCase {
   const char* name;
   Dir f;
   Dir g;
   Boundary want;
   std::vector<Break> interior;
-  std::int64_t ends;
+  std::pair<std::int64_t, std::int64_t> ends;
   Route route;
 };
 
@@ -718,7 +719,7 @@ const std::vector<BoundaryCase>& boundary_cases() {
        kOpen3,
        Boundary::open,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       6,
+       {6, 6},
        Route::projected},
       // r = 5. Every breakpoint in both: max(1 + 3, 1 + 2) = 4. Seam: max(1 + 3, 1 + 2) = 4.
       {"periodic by periodic",
@@ -726,7 +727,7 @@ const std::vector<BoundaryCase>& boundary_cases() {
        kPer3,
        Boundary::periodic,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       4,
+       {4, 4},
        Route::converted},
       // r = 5, p = 3, q = 2. Breakpoints: max(1 + 2, 1 + 3) = 4. Seam: max(1 + 2, 2 + 3) = 5, a
       // C^0 seam of the product.
@@ -735,7 +736,7 @@ const std::vector<BoundaryCase>& boundary_cases() {
        per2_c0_seam,
        Boundary::periodic,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       5,
+       {5, 5},
        Route::converted},
       // r = 3, p = 2, q = 1. 0.25 and 0.75 only in f: 1 + 1 = 2; 0.5 in both: max(1 + 1, 1 + 2).
       // Seam: max(1 + 1, 1 + 2) = 3.
@@ -744,7 +745,7 @@ const std::vector<BoundaryCase>& boundary_cases() {
        per1_coarse,
        Boundary::periodic,
        {{0.25, 2}, {0.5, 3}, {0.75, 2}},
-       3,
+       {3, 3},
        Route::converted},
       // r = 5. Breakpoints max(1 + 3, 1 + 2) = 4. Ends: max(1 + 3, 1 + 2) = 4 on both sides.
       {"periodic by unclamped",
@@ -752,32 +753,32 @@ const std::vector<BoundaryCase>& boundary_cases() {
        kUnc3,
        Boundary::unclamped,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       4,
+       {4, 4},
        Route::converted},
       {"unclamped by periodic",
        kUnc3,
        kPer2,
        Boundary::unclamped,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       4,
+       {4, 4},
        Route::converted},
       {"unclamped by unclamped",
        kUnc2,
        kUnc3,
        Boundary::unclamped,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       4,
+       {4, 4},
        Route::converted},
       // The ends of the unclamped operand kUncAsym have multiplicity 2 on the left and 1 on the
       // right (kUnc3: 1 and 1). p = 2, q = 3. Left: max(2 + 3, 1 + 2) = 5. Right: max(1 + 3, 1 + 2)
-      // = 4. The product takes the smaller of the two on both ends (the convention of the previous
-      // release; the function on the domain does not depend on it).
+      // = 4. Each end keeps its own (the previous release gave both the smaller, 4, and lost the
+      // product near the end needing more where a knot lies a few eps inside it).
       {"unclamped by unclamped, a double knot at one end",
        kUncAsym,
        kUnc3,
        Boundary::unclamped,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       4,
+       {5, 4},
        Route::converted},
       // kUncBoth has multiplicity 2 on both ends: left max(2 + 3, 1 + 2) = 5, right the same.
       {"unclamped by unclamped, double knots at both ends",
@@ -785,14 +786,14 @@ const std::vector<BoundaryCase>& boundary_cases() {
        kUnc3,
        Boundary::unclamped,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       5,
+       {5, 5},
        Route::converted},
       {"unclamped, a double knot at one end, by unclamped",
        kUnc3,
        kUncAsym,
        Boundary::unclamped,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       4,
+       {5, 4},
        Route::converted},
       // Either operand open gives an open product. r = 5. 0.25 and 0.75 only in the non-open
       // operand: 1 + 3 (its partner's degree); 0.5 in both: max(1 + 3, 1 + 2) = 4.
@@ -801,28 +802,28 @@ const std::vector<BoundaryCase>& boundary_cases() {
        kPer2,
        Boundary::open,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       6,
+       {6, 6},
        Route::converted},
       {"periodic by open",
        kPer2,
        kOpen3,
        Boundary::open,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       6,
+       {6, 6},
        Route::converted},
       {"open by unclamped",
        kOpen3,
        kUnc2,
        Boundary::open,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       6,
+       {6, 6},
        Route::converted},
       {"unclamped by open",
        kUnc2,
        kOpen3,
        Boundary::open,
        {{0.25, 4}, {0.5, 4}, {0.75, 4}},
-       6,
+       {6, 6},
        Route::converted},
   };
   return cases;
@@ -906,8 +907,9 @@ TEST_CASE_TEMPLATE("product: each boundary combination gives its boundary form",
       CHECK(s.degree() == r);
       expect_boundary<T>(s, c.want);
       expect_structure(interior_structure<T>(s), placed_breaks(c.interior, pl), 0.0);
-      const std::int64_t ends = c.want == Boundary::open ? r + 1 : c.ends;
-      CHECK(end_multiplicities<T>(s) == std::make_pair(ends, ends));
+      const std::pair<std::int64_t, std::int64_t> ends =
+          c.want == Boundary::open ? std::make_pair(r + 1, r + 1) : c.ends;
+      CHECK(end_multiplicities<T>(s) == ends);
       CHECK(domains_of(h) == domains_of(f));
       expect_product_values<T>(f, g, h, c.route);
     }
@@ -936,8 +938,8 @@ TEST_CASE_TEMPLATE("product: a periodic product has the periodic knot vector of 
       const int r = c.f.degree + c.g.degree;
       CHECK(knots_of<T>(h, 0) ==
             cast_all<T>(placed_knots(
-                periodic_seam_knots(r, static_cast<int>(c.ends), repeated(c.interior)), pl)));
-      std::int64_t count = c.ends;
+                periodic_seam_knots(r, static_cast<int>(c.ends.first), repeated(c.interior)), pl)));
+      std::int64_t count = c.ends.first;
       for (const Break& b : c.interior) {
         count += b.mult;
       }

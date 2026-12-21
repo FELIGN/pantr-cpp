@@ -46,7 +46,7 @@
 /// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`;
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the system has
 /// certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by that QR
-/// where the rank is known). Nine departures from it: each direction groups its knots at its own
+/// where the rank is known). Eleven departures from it: each direction groups its knots at its own
 /// tolerance (that implementation used the largest of any direction), a boundary conversion groups
 /// the open product's knots at the open space's own tolerance in a product of several directions
 /// as in one (see `convert_product_boundary`; that implementation used the operands' larger
@@ -72,7 +72,13 @@
 /// empty support (see `multiply_open_nonrational` and `convert_product_boundary`;
 /// `numpy.linalg.lstsq` dropped those below `max(m, n) eps` times the largest, a high-degree regime
 /// only, where its coefficients were the closer to the exact product's and the spline's values
-/// match to rounding in both).
+/// match to rounding in both), a boundary conversion counts each operand's end multiplicities over
+/// the whole class of the end, compared in `double` as the space classifies its knots (see
+/// `boundary_multiplicities`; it counted among the first and last `degree + 1` knots only, in `T`,
+/// so a seam stored past them was undercounted, and a knot at the tolerance rounded to `float` was
+/// counted as a copy of the end, though the space keeps it apart), and an unclamped conversion
+/// gives each end its own multiplicity (see `convert_product_boundary`; it gave both ends the
+/// smaller).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -311,42 +317,69 @@ template <StorageFloat T>
   return out;
 }
 
-/// The multiplicities of the two domain ends among the end runs of a space, counted at `tol`.
+/// The multiplicities of the two ends of a direction's domain.
 ///
-/// The differences and the comparison are in `T`, as the Python's (`T` array minus a Python
-/// float, compared with a Python float, NEP 50).
+/// Attributes:
+///     start (std::int64_t): The multiplicity of the domain start.
+///     end (std::int64_t): The multiplicity of the domain end.
+struct EndMultiplicities {
+  std::int64_t start = 0;
+  std::int64_t end = 0;
+};
+
+/// The multiplicities of the classes of a space's two domain ends, grouped at `tol`.
+///
+/// The classes are cut as the space cuts its own (`classify_knots`: a step formed in `T` and
+/// compared in `double`), so a knot the space keeps apart from an end is no copy of it in any
+/// dtype, and each class is counted whole, wherever the stored vector puts its copies: a periodic
+/// space may store its seam's copies past its first `degree + 1` knots (`[-1, -0.5, 0, 0, 0.5, 1,
+/// 1, 1.5]` at degree 2).
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
-[[nodiscard]] std::pair<std::int64_t, std::int64_t> boundary_multiplicities(
-    const BsplineSpace1D<T>& s, double tol) {
-  const std::span<const T> k = s.knots();
-  const auto p = static_cast<std::size_t>(s.degree());
-  const T a = k[p];
-  const T b = k[k.size() - p - 1];
-  const T tol_t = static_cast<T>(tol);
-  std::int64_t left = 0;
-  std::int64_t right = 0;
-  for (std::size_t i = 0; i <= p; ++i) {
-    const T dl = k[i] - a;
-    const T dr = k[k.size() - p - 1 + i] - b;
-    left += std::abs(dl) <= tol_t ? 1 : 0;
-    right += std::abs(dr) <= tol_t ? 1 : 0;
-  }
-  return {left, right};
+[[nodiscard]] EndMultiplicities boundary_multiplicities(const BsplineSpace1D<T>& s, double tol) {
+  const KnotClassification<T> c = classify_knots<T>(s.knots(), s.degree(), tol);
+  return {c.classes.multiplicities[c.lo_class], c.classes.multiplicities[c.hi_class]};
 }
 
-/// The seam multiplicity of the product of two periodic directions: `max(m_f + q, m_g + p)`, with
-/// `m` the multiplicity of the domain start counted by `boundary_multiplicities` and `p`, `q` the
-/// operand degrees (the minimal multiplicity of the product's knots, see the file note).
+/// The multiplicities of a product's domain ends, each `max(m_f + q, m_g + p)` for the operands'
+/// multiplicities `m_f`, `m_g` there and their degrees `p`, `q` (the minimal multiplicity of the
+/// product's knots, see the file note).
 ///
-/// Each operand's seam is counted at its own tolerance, the one its classes were formed at: the
-/// other operand's can be larger, and would take a knot the operand keeps apart from its seam, but
-/// closer to it than that larger tolerance, for a seam copy.
+/// Each operand's ends are counted by `boundary_multiplicities` at its own tolerance, the one its
+/// classes were formed at: the other operand's can be larger, and would take a knot the operand
+/// keeps apart from an end, but closer to it than that larger tolerance, for a copy of the end.
+///
+/// A space of positive degree holds no class of more than `degree + 1` copies at its tolerance
+/// (`check_no_class_exceeds_degree_plus_one`), so a product of two such operands repeats each end
+/// at most `p + q + 1` times, and its ghost knot vector needs no negative number of knots past an
+/// end. Of degree 0, a non-periodic operand is open, and a product with an open operand is not
+/// converted; a periodic one can repeat its seam more, and such a product is refused before any
+/// conversion (`check_periodic_product_seam` at positive product degree, the open form's
+/// construction at degree 0).
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+template <StorageFloat T>
+[[nodiscard]] EndMultiplicities product_end_multiplicities(const BsplineSpace1D<T>& f,
+                                                           const BsplineSpace1D<T>& g) {
+  const std::int64_t p = f.degree();
+  const std::int64_t q = g.degree();
+  const EndMultiplicities mf = boundary_multiplicities<T>(f, f.tolerance());
+  const EndMultiplicities mg = boundary_multiplicities<T>(g, g.tolerance());
+  const auto product = [&](std::int64_t m_f, std::int64_t m_g) {
+    return (std::max)(m_f + q, m_g + p);
+  };
+  return {product(mf.start, mg.start), product(mf.end, mg.end)};
+}
+
+/// The seam multiplicity of the product of two periodic directions: the multiplicity of its domain
+/// start (`product_end_multiplicities`).
 template <StorageFloat T>
 [[nodiscard]] std::int64_t periodic_product_seam(const BsplineSpace1D<T>& f,
                                                  const BsplineSpace1D<T>& g) {
-  const std::int64_t mf = boundary_multiplicities<T>(f, f.tolerance()).first;
-  const std::int64_t mg = boundary_multiplicities<T>(g, g.tolerance()).first;
-  return (std::max)(mf + g.degree(), mg + f.degree());
+  return product_end_multiplicities<T>(f, g).start;
 }
 
 /// Refuse a periodic product whose seam would repeat more than the product's degree.
@@ -385,23 +418,25 @@ void check_periodic_product_seam(const BsplineSpace1D<T>& f, const BsplineSpace1
                     "multiply.");
 }
 
-/// A periodic (ghost-extended) knot vector with the given interior breakpoints.
+/// A ghost-extended knot vector with the given interior breakpoints and end multiplicities.
 ///
-/// One period is the tile `[a^{m_bdy}, xi_1^{m_1}, ...]`; `degree + 1 - m_bdy` ghost knots on
-/// each side continue it, shifted by multiples of the period `b - a` (a `double`). Each shifted
-/// knot is the tile entry plus the shift rounded to `T`, summed in `T`, as the Python's `T` array
-/// plus a Python float.
+/// Past each end the knots continue a period, the tile `[a^m, xi_1^{m_1}, ...]` with `m` that
+/// end's multiplicity: `degree + 1 - m` ghost knots, shifted by multiples of the period `b - a` (a
+/// `double`). Each shifted knot is the tile entry plus the shift rounded to `T`, summed in `T`, as
+/// the Python's `T` array plus a Python float. With equal end multiplicities, as a periodic
+/// direction has, it is the periodic knot vector of that seam multiplicity.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> ghost_product_knots(T a, T b, std::span<const T> breakpoints,
                                                  std::span<const std::int64_t> mults,
-                                                 std::int64_t m_bdy, std::int64_t degree) {
+                                                 EndMultiplicities ends, std::int64_t degree) {
   const double period = static_cast<double>(b) - static_cast<double>(a);
-  std::vector<T> tile(static_cast<std::size_t>(m_bdy), a);
-  for (std::size_t k = 0; k < breakpoints.size(); ++k) {
-    tile.insert(tile.end(), static_cast<std::size_t>(mults[k]), breakpoints[k]);
-  }
-  const std::span<const T> interior =
-      std::span<const T>(tile).subspan(static_cast<std::size_t>(m_bdy));
+  const auto tile_for = [&](std::int64_t m) {
+    std::vector<T> tile(static_cast<std::size_t>(m), a);
+    for (std::size_t k = 0; k < breakpoints.size(); ++k) {
+      tile.insert(tile.end(), static_cast<std::size_t>(mults[k]), breakpoints[k]);
+    }
+    return tile;
+  };
   const auto shifted = [&](std::span<const T> src, long long s, std::vector<T>& dst) {
     const T shift = static_cast<T>(static_cast<double>(s) * period);
     for (const T v : src) {
@@ -409,31 +444,38 @@ template <StorageFloat T>
       dst.push_back(sum);
     }
   };
-  const std::int64_t n_ghost = degree + 1 - m_bdy;
+  const auto tiles_for = [](std::int64_t n_ghost, std::size_t tile_size) {
+    const auto len = static_cast<std::int64_t>((std::max)(tile_size, std::size_t{1}));
+    return static_cast<long long>((n_ghost + len - 1) / len + 2);
+  };
+  const std::int64_t n_left = degree + 1 - ends.start;
+  const std::int64_t n_right = degree + 1 - ends.end;
   std::vector<T> out;
-  if (n_ghost > 0) {
-    const auto len = static_cast<std::int64_t>((std::max)(tile.size(), std::size_t{1}));
-    const long long n_tiles = (n_ghost + len - 1) / len + 2;
+  if (n_left > 0) {
+    const std::vector<T> tile = tile_for(ends.start);
+    const long long n_tiles = tiles_for(n_left, tile.size());
     std::vector<T> left;
     for (long long s = -n_tiles; s < 0; ++s) {
       shifted(tile, s, left);
     }
-    out.assign(left.end() - n_ghost, left.end());
+    out.assign(left.end() - n_left, left.end());
   }
-  out.insert(out.end(), static_cast<std::size_t>(m_bdy), a);
+  out.insert(out.end(), static_cast<std::size_t>(ends.start), a);
   for (std::size_t k = 0; k < breakpoints.size(); ++k) {
     out.insert(out.end(), static_cast<std::size_t>(mults[k]), breakpoints[k]);
   }
-  out.insert(out.end(), static_cast<std::size_t>(m_bdy), b);
-  if (n_ghost > 0) {
-    const auto len = static_cast<std::int64_t>((std::max)(tile.size(), std::size_t{1}));
-    const long long n_tiles = (n_ghost + len - 1) / len + 2;
+  out.insert(out.end(), static_cast<std::size_t>(ends.end), b);
+  if (n_right > 0) {
+    const std::vector<T> tile = tile_for(ends.end);
+    const long long n_tiles = tiles_for(n_right, tile.size());
+    const std::span<const T> interior =
+        std::span<const T>(tile).subspan(static_cast<std::size_t>(ends.end));
     std::vector<T> right;
     shifted(interior, 1, right);
     for (long long s = 2; s < n_tiles + 2; ++s) {
       shifted(tile, s, right);
     }
-    out.insert(out.end(), right.begin(), right.begin() + n_ghost);
+    out.insert(out.end(), right.begin(), right.begin() + n_right);
   }
   return out;
 }
@@ -445,7 +487,7 @@ template <StorageFloat T>
 /// Args:
 ///     open_knots (std::span<const T>): The open product knot vector of the direction.
 ///     degree (int): The product degree.
-///     m_bdy (std::int64_t): Boundary multiplicity of the ghost knot vector.
+///     ends (EndMultiplicities): The end multiplicities of the ghost knot vector.
 ///     class_tol (double): Tolerance at which the open knots are grouped into breakpoints.
 ///
 /// Returns:
@@ -456,28 +498,29 @@ template <StorageFloat T>
 ///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
 [[nodiscard]] std::pair<std::vector<T>, linalg::RowMatrix<T>> ghost_to_open(
-    std::span<const T> open_knots, int degree, std::int64_t m_bdy, double class_tol) {
+    std::span<const T> open_knots, int degree, EndMultiplicities ends, double class_tol) {
   using Mat = linalg::RowMatrix<T>;
   const auto r = static_cast<std::size_t>(degree);
   const Breakpoints<T> inner = interior_classes<T>(open_knots, degree, class_tol);
   const T a = open_knots[r];
   const T b = open_knots[open_knots.size() - r - 1];
-  std::vector<T> ghost = ghost_product_knots<T>(a, b, inner.knots, inner.mults, m_bdy, degree);
+  std::vector<T> ghost = ghost_product_knots<T>(a, b, inner.knots, inner.mults, ends, degree);
 
-  const auto n_ghost = static_cast<std::size_t>(static_cast<std::int64_t>(r) + 1 - m_bdy);
+  const auto n_left = static_cast<std::size_t>(static_cast<std::int64_t>(r) + 1 - ends.start);
+  const auto n_right = static_cast<std::size_t>(static_cast<std::int64_t>(r) + 1 - ends.end);
   const T ga = ghost[r];
   const T gb = ghost[ghost.size() - r - 1];
   std::vector<T> inter = ghost;
-  inter.insert(inter.end(), n_ghost, ga);
-  inter.insert(inter.end(), n_ghost, gb);
+  inter.insert(inter.end(), n_left, ga);
+  inter.insert(inter.end(), n_right, gb);
   std::sort(inter.begin(), inter.end());
   const NdArray<T> oslo1 = oslo_matrix<T>(degree, ghost, inter);
 
   const std::span<const T> per_open =
-      std::span<const T>(inter).subspan(n_ghost, inter.size() - 2 * n_ghost);
+      std::span<const T>(inter).subspan(n_left, inter.size() - n_left - n_right);
   const std::size_t n_per_open = per_open.size() - r - 1;
   const NdArray<T> oslo2 = oslo_matrix<T>(degree, per_open, open_knots);
-  const Mat trimmed = linalg::as_matrix(oslo1).middleRows(static_cast<Eigen::Index>(n_ghost),
+  const Mat trimmed = linalg::as_matrix(oslo1).middleRows(static_cast<Eigen::Index>(n_left),
                                                           static_cast<Eigen::Index>(n_per_open));
   Mat chain = linalg::as_matrix(oslo2) * trimmed;
   return {std::move(ghost), std::move(chain)};
@@ -507,20 +550,19 @@ template <StorageFloat T>
     const BsplineSpace1D<T>& open_space, mdview<const T, 2> flat, ProductBoundary target,
     const BsplineSpace1D<T>& f, const BsplineSpace1D<T>& g) {
   using Mat = linalg::RowMatrix<T>;
-  const std::int64_t p = f.degree();
-  const std::int64_t q = g.degree();
   const int r = open_space.degree();
-  // Each operand's end runs at its own tolerance, as `periodic_product_seam` counts them.
-  const auto [mf_l, mf_r] = boundary_multiplicities<T>(f, f.tolerance());
-  const auto [mg_l, mg_r] = boundary_multiplicities<T>(g, g.tolerance());
-  const std::int64_t m_bdy =
-      target == ProductBoundary::periodic
-          ? periodic_product_seam<T>(f, g)
-          : (std::min)((std::max)(mf_l + q, mg_l + p), (std::max)(mf_r + q, mg_r + p));
+  // Each end keeps its own multiplicity, the seam's at both ends of a periodic direction. One for
+  // both, the smaller, left a ghost B-spline over a short last element `[u, b]` at the end that
+  // needs more, whose coefficient in the product grows as the element shrinks, so the fit lost
+  // the product there (issue #198).
+  const EndMultiplicities product_ends = product_end_multiplicities<T>(f, g);
+  const EndMultiplicities ends = target == ProductBoundary::periodic
+                                     ? EndMultiplicities{product_ends.start, product_ends.start}
+                                     : product_ends;
   // The open knots are grouped at the open space's own tolerance, in a product of any number of
   // directions: a larger one, such as the operands', can merge two of its classes, and the ghost
   // knot vector would then lack a breakpoint of the product.
-  auto [ghost, chain] = ghost_to_open<T>(open_space.knots(), r, m_bdy, open_space.tolerance());
+  auto [ghost, chain] = ghost_to_open<T>(open_space.knots(), r, ends, open_space.tolerance());
   // An open function of empty support (knots `i` and `i + r + 1` coincide) does not enter the
   // spline, so its coefficient must not constrain the fit. Only a product of degree 0 has one: a
   // space of positive degree refuses a knot class of more than `r + 1` copies. The Oslo matrix
@@ -569,10 +611,11 @@ template <StorageFloat T>
   // more than `r + 1` knots, or a count at it takes a knot just below the domain's end for a seam
   // copy and fits one coefficient more than the space has. `from_state` stores the ghost as built,
   // without the snapping the constructor does; none is owed, since each of its classes is already
-  // one value. In the domain a class is one open knot. Outside it, each side takes `r + 1 - m_bdy
-  // <= min(p, q)` knots, while every interior class of the open product repeats at least
-  // `1 + min(p, q)` times, so each side holds copies of one open knot under one shift, the same sum
-  // for every copy. The constructor's refusals still run at that tolerance.
+  // one value. In the domain a class is one open knot. Outside it, each side takes `r + 1 - m <=
+  // min(p, q)` knots, `m >= 1 + max(p, q)` that end's multiplicity, while every interior class of
+  // the open product repeats at least `1 + min(p, q)` times, so each side holds copies of one open
+  // knot under one shift, the same sum for every copy. The constructor's refusals still run at that
+  // tolerance.
   const double open_tol = open_space.tolerance();
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
