@@ -1279,6 +1279,10 @@ class Bspline:
             ValueError: If the function is not periodic (endpoint mismatch
                 or residual exceeds tolerance).
             ValueError: If ``continuity`` is out of range.
+            ValueError: If a converted direction would hold fewer than ``degree + 1``
+                periodic basis functions, that is, if the seam multiplicity
+                ``degree - continuity`` and the multiplicities of the interior knots add up
+                to less than ``degree + 1`` ("Not enough knots for the specified degree").
             ValueError: If a direction's space, built with ``snap_knots=False``,
                 holds in its domain a run of knots each within the tolerance of the
                 next but not of each other, which no periodic knot vector holds as

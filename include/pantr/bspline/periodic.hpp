@@ -826,7 +826,16 @@ template <StorageFloat T>
   std::vector<T> t_per = detail::periodic_knots_from_open<T>(knots, p, m_bdy, tol);
   // A periodic vector of fewer than `degree + 1` functions is out of order or too short
   // (`build_periodic_knot_vector`), and its block would overlap the identity below. Refused as
-  // the space built from the result refuses it, in its words.
+  // the space built from the result refuses it, in its words. The count comes first, from the
+  // length alone: `build_periodic_knot_vector` lays `degree + 1 - m_bdy` ghost knots at each end
+  // around the tile and the `m_bdy` copies of the domain end, so the tile, `size - degree - 1`
+  // less the ghosts, is the number of functions the vector is built for. A tile shorter than the
+  // ghosts leaves the vector unsorted, which the order check would refuse in other words first.
+  const std::size_t n_built =
+      t_per.size() - pu - 1 - static_cast<std::size_t>(static_cast<long long>(p) + 1 - m_bdy);
+  if (n_built < pu + 1) {
+    throw value_error("Not enough knots for the specified degree");
+  }
   detail::check_knots_and_degree<T>(t_per, p);
   const long long n_per_count = num_basis<T>(t_per, p, true, tol);
   if (n_per_count < static_cast<long long>(p) + 1) {
@@ -976,9 +985,13 @@ template <StorageFloat T>
                             ".");
         }
         const long long m_bdy = static_cast<long long>(p) - c;
-        KnotsAndCtrl<T> r = to_periodic_1d<T>(space.knots(), p, flat, m_bdy, space.tolerance());
-        BsplineSpace1D<T> per(std::span<const T>(r.knots), p, true);
-        return {std::move(per), std::move(r.ctrl)};
+        const double tol = space.tolerance();
+        KnotsAndCtrl<T> r = to_periodic_1d<T>(space.knots(), p, flat, m_bdy, tol);
+        // The result keeps the tolerance its knots were classed at. The one of the periodic
+        // vector itself is wider, its ghost knots spanning past the domain, and would merge
+        // knots the input keeps apart, a breakpoint near the seam with the seam among them.
+        return {BsplineSpace1D<T>::from_state(std::span<const T>(r.knots), p, true, tol),
+                std::move(r.ctrl)};
       });
 }
 
