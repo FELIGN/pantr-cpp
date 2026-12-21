@@ -38,22 +38,26 @@
 /// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`;
 /// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the system has
 /// certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by that QR
-/// where the rank is known). Eight departures from it: each direction groups its knots at its own
+/// where the rank is known). Nine departures from it: each direction groups its knots at its own
 /// tolerance (that implementation used the largest of any direction), a boundary conversion groups
 /// the open product's knots at the open space's own tolerance in a product of several directions
 /// as in one (see `convert_product_boundary`; that implementation used the operands' larger
 /// tolerance there, which can merge two classes of the open product's knots, so the converted
-/// spline was not the product or its space refused the merged knot; the converted space carries
-/// the open space's tolerance too, where it took one from its ghost knot vector, and each operand's
-/// seam and end runs are counted at the operand's own, where it used the larger of the two), a
-/// control point of the Bézier form no element writes is zero (it was left as `numpy.empty` left
-/// it), each element reads an
+/// spline was not the product or its space refused the merged knot), a control point of the Bézier
+/// form no element writes is zero (it was left as `numpy.empty` left it), each element reads an
 /// operand from past the copies of its start class beyond `degree + 1` (see
 /// `Breakpoints::first_live`; it read from the front), only the directions whose minimal knots
 /// differ from their Bézier knots are projected (see `multiply_open_nonrational`), each operand's
 /// multiplicity at a merged breakpoint is that of the knot the merge paired into it (see
 /// `merge_breakpoints`), the least-squares fit of a boundary conversion ignores the open functions
-/// of empty support (see `convert_product_boundary`; it fitted their rows too), and the projection
+/// of empty support (see `convert_product_boundary`; it fitted their rows too), a boundary
+/// conversion reads the knots at the tolerance their classes were formed at: the converted space
+/// carries the open space's tolerance and counts its own periodic basis, and each operand's seam
+/// and end runs are counted at that operand's tolerance (see `convert_product_boundary` and
+/// `periodic_product_seam`; that implementation built the converted space at the tolerance of its
+/// ghost knot vector, and counted the periodic basis and the end runs at the operands' larger
+/// tolerance, each of which can take two classes for one: it refused a product whose open form is
+/// valid, or repeated a converted end more than the product needs), and the projection
 /// onto the minimal knots and the periodic conversion keep every singular value of their systems,
 /// which have full column rank in exact arithmetic but for a degree-0 conversion with a function of
 /// empty support (see `multiply_open_nonrational` and `convert_product_boundary`;
@@ -325,8 +329,8 @@ template <StorageFloat T>
 /// operand degrees (the minimal multiplicity of the product's knots, see the file note).
 ///
 /// Each operand's seam is counted at its own tolerance, the one its classes were formed at: the
-/// other operand's can be larger, and would take a knot the operand keeps apart from its seam, a
-/// few of its tolerances below the end, for a seam copy.
+/// other operand's can be larger, and would take a knot the operand keeps apart from its seam, but
+/// closer to it than that larger tolerance, for a seam copy.
 template <StorageFloat T>
 [[nodiscard]] std::int64_t periodic_product_seam(const BsplineSpace1D<T>& f,
                                                  const BsplineSpace1D<T>& g) {
@@ -483,7 +487,8 @@ template <StorageFloat T>
 ///     g (const BsplineSpace1D<T>&): The second operand's original space.
 ///
 /// Returns:
-///     std::pair<BsplineSpace1D<T>, NdArray<T>>: The converted space and flattened points.
+///     std::pair<BsplineSpace1D<T>, NdArray<T>>: The converted space, which carries the open
+///     space's tolerance, and the flattened points.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
@@ -552,7 +557,10 @@ template <StorageFloat T>
   // product's. A larger tolerance (the ghost knot vector's own, which its exterior knots make
   // larger, or the operands') can make two of those classes one: the space then refuses a class of
   // more than `r + 1` knots, or a count at it takes a knot just below the domain's end for a seam
-  // copy and fits one coefficient more than the space has.
+  // copy and fits one coefficient more than the space has. `from_state` stores the ghost as built,
+  // without the snapping the constructor does; none is owed, since each of its classes is already
+  // one value (in the domain an open knot, outside it one shift of an open knot, the same sum for
+  // every copy), and the constructor's refusals still run at that tolerance.
   const double open_tol = open_space.tolerance();
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
