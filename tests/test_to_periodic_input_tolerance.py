@@ -8,8 +8,11 @@ other than the one asked for), and two interior knots 1.5 input tolerances apart
 
 Oracle: the input space itself. A knot the input space keeps distinct is distinct in the result,
 the seam multiplicity is the one asked for (``degree - continuity``), and a spline over the result
-round-trips through its open form. The knot data are those of issue #194's reproduction.
+converts to open form and back again. The knot data are those of issue #194's reproduction, each
+case checking first that its knots sit where it says, in tolerances of the input space.
 """
+
+from collections.abc import Callable
 
 import numpy as np
 import numpy.typing as npt
@@ -47,21 +50,26 @@ def test_breakpoint_near_the_domain_end_converts(dtype: type[np.floating], ulps:
     """
     x = dtype(1) - ulps * np.finfo(dtype).eps / 2
     space, g = _convert([0, 0, float(x), 1, 1], 1, 0, dtype)
+    assert (1 - float(x)) / space.tolerance > 1.0
     result = g.space.spaces[0]
     assert result.periodic
-    assert result.tolerance == space.tolerance
     _, mult_in = space.get_unique_knots_and_multiplicity(in_domain=True)
     _, mult_out = result.get_unique_knots_and_multiplicity(in_domain=True)
     assert len(mult_out) == len(mult_in)
+    assert [int(m) for m in mult_out] == [1] * len(mult_out)
+    assert result.tolerance == space.tolerance
 
 
-@pytest.mark.parametrize("breakpoint", [1.788240310362925e-15, 1e-3])
-def test_breakpoint_near_the_seam_keeps_the_seam_continuity(breakpoint: float) -> None:
+@pytest.mark.parametrize("knot", [1.788240310362925e-15, 1e-3])
+def test_breakpoint_near_the_seam_keeps_the_seam_continuity(knot: float) -> None:
     """A breakpoint 1.0067 input tolerances from the seam leaves the seam ``C^1`` (case 2).
 
     The breakpoint at ``1e-3`` is the control.
     """
-    space, g = _convert([0, 0, 0, breakpoint, 0.1652942535149074, 1, 1, 1], 2, 1)
+    space, g = _convert([0, 0, 0, knot, 0.1652942535149074, 1, 1, 1], 2, 1)
+    assert knot / space.tolerance > 1.0
+    if knot < 1e-3:
+        assert knot / space.tolerance < 2.0
     result = g.space.spaces[0]
     _, mult = result.get_unique_knots_and_multiplicity(in_domain=True)
     assert [int(m) for m in mult] == [1, 1, 1, 1]
@@ -87,20 +95,58 @@ def test_too_few_periodic_functions_are_refused_by_count(
         _convert(knots, degree, continuity)
 
 
+def _two_knots_apart(a: float, b: float, dtype: type[np.floating]) -> list[float]:
+    """Return the degree-2 open knots on ``[a, b]`` with two interior knots 1.5 tolerances apart.
+
+    The tolerance is read from the vector with the midpoint alone; the second knot moves its span
+    by under one tolerance, and the space built from the result checks the distance again.
+
+    Args:
+        a (float): Domain start.
+        b (float): Domain end.
+        dtype (type[np.floating]): Knot type.
+
+    Returns:
+        list[float]: The knots, as values of ``dtype``.
+    """
+    mid = a + 0.5 * (b - a)
+    tol = BsplineSpace1D(np.array([a, a, a, mid, b, b, b], dtype=dtype), 2).tolerance
+    x2 = float(dtype(mid + 1.5 * tol))
+    return [a, a, a, mid, x2, b, b, b]
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(("a", "b"), [(0.0, 1.0), (1000.0, 1001.0), (0.0, 1000.0)])
 def test_interior_knots_one_and_a_half_tolerances_apart_stay_distinct(
-    dtype: type[np.floating],
+    dtype: type[np.floating], a: float, b: float
 ) -> None:
-    """Two interior knots 1.5 input tolerances apart stay two knots (case 4)."""
-    tol = BsplineSpace1D(np.array([0, 0, 0, 0.5, 1, 1, 1], dtype=dtype), 2).tolerance
-    x2 = dtype(0.5 + 1.5 * tol)
-    space, g = _convert([0, 0, 0, 0.5, float(x2), 1, 1, 1], 2, 1, dtype)
-    assert space.knots[3] != space.knots[4]
+    """Two interior knots 1.5 input tolerances apart stay two knots (case 4).
+
+    The shifted and the scaled domain read the tolerance from the domain's magnitude and from its
+    length, where on ``[0, 1]`` the two agree.
+    """
+    space, g = _convert(_two_knots_apart(a, b, dtype), 2, 1, dtype)
+    assert 1.0 < float(space.knots[4] - space.knots[3]) / space.tolerance < 2.0
     result = g.space.spaces[0]
     unique_in, _ = space.get_unique_knots_and_multiplicity(in_domain=True)
     unique_out, _ = result.get_unique_knots_and_multiplicity(in_domain=True)
-    assert len(unique_out) == len(unique_in)
+    np.testing.assert_array_equal(unique_out, unique_in)
     assert result.tolerance == space.tolerance
+
+
+def test_every_converted_direction_keeps_its_own_tolerance() -> None:
+    """Each direction of a bivariate conversion keeps its own tolerance, at two scales."""
+    spaces = [
+        BsplineSpace1D(np.array(_two_knots_apart(a, b, np.float64)), 2)
+        for a, b in [(0.0, 1.0), (0.0, 1000.0)]
+    ]
+    assert spaces[0].tolerance != spaces[1].tolerance
+    n = [s.num_basis for s in spaces]
+    f = Bspline(BsplineSpace(spaces), np.ones((n[0] * n[1], 1)))
+    results = f.to_periodic(1).space.spaces
+    for space, result in zip(spaces, results, strict=True):
+        assert len(_in_domain_multiplicities(result)) == len(_in_domain_multiplicities(space))
+        assert result.tolerance == space.tolerance
 
 
 def _periodic_space(
@@ -123,6 +169,7 @@ def _periodic_space(
     n_ghost = degree + 1 - m_seam
     left = [v - 1 for v in tile][-n_ghost:]
     right = [v + 1 for v, m in breakpoints[1:] for _ in range(m)][:n_ghost]
+    assert len(left) == len(right) == n_ghost
     return BsplineSpace1D(
         np.array(left + tile + [1.0] * m_seam + right, dtype=dtype), degree, periodic=True
     )
@@ -174,8 +221,8 @@ def _in_domain_multiplicities(space: BsplineSpace1D) -> list[int]:
 
 
 _GHOSTS_WIDEN = [(0.0, 2), (0.125, 2), (0.25, 2), (0.5, 2), (0.75, 2)]
-"""Degree 3, seam multiplicity 2, interior multiplicity 2: reducing the degree by one halves the
-multiplicities, which spreads the two ghost knots at each end over a wider span."""
+"""Degree 3, every multiplicity 2: reducing the degree by one lowers each multiplicity to 1, which
+spreads the two ghost knots at each end over a wider span."""
 
 _SEAM_CLOSE = [(0.0, 1), (0.125, 1), (0.5, 1)]
 """Degree 2, every multiplicity 1: a ``C^1`` seam."""
@@ -220,8 +267,9 @@ def test_rational_derivative_keeps_a_breakpoint_next_to_the_seam(
 ) -> None:
     """A periodic rational derivative keeps a breakpoint 1-2 tolerances from the seam distinct.
 
-    Its result is built at its own vector's tolerance, which is no larger than the input's here,
-    so nothing merges. Unit weights and a constant curve keep the derivative exactly zero.
+    The input is built from its periodic vector, so its tolerance is that vector's. The result
+    keeps the open derivative's tolerance, at which its knots were classed, no larger here. Unit
+    weights and a constant curve keep the derivative exactly zero.
     """
     space = _near_seam(_SEAM_CLOSE, 2, dtype, tolerances)
     net = np.ones((space.num_basis, 2), dtype=dtype)
@@ -239,13 +287,69 @@ def test_product_keeps_a_breakpoint_next_to_the_seam(
 ) -> None:
     """A periodic product keeps a breakpoint 1-2 tolerances from the seam distinct.
 
-    Its result is built at its own vector's tolerance, which is no larger than the input's here,
-    so nothing merges.
+    The input is built from its periodic vector, so its tolerance is that vector's, which the
+    product keeps.
     """
     space = _near_seam(_SEAM_CLOSE, 2, dtype, tolerances)
     net = np.linspace(1.0, 2.0, space.num_basis, dtype=dtype).reshape(-1, 1)
     f = Bspline(BsplineSpace([space]), net)
     result = f.multiply(f).space.spaces[0]
-    assert result.tolerance <= space.tolerance
+    assert result.tolerance == space.tolerance
     assert len(_in_domain_multiplicities(result)) == len(_in_domain_multiplicities(space))
     assert result.periodic
+
+
+def _periodic_from_open(dtype: type[np.floating], tolerances: float) -> Bspline:
+    """Convert to periodic form a quadratic with a breakpoint next to the seam.
+
+    The breakpoint is ``tolerances`` input tolerances from the seam; the periodic result keeps
+    that tolerance, smaller than its own vector's, as ``to_periodic`` now builds it.
+
+    Args:
+        dtype (type[np.floating]): Knot and control-point type.
+        tolerances (float): Distance from the seam, in input tolerances, in ``(1, 2)``.
+
+    Returns:
+        Bspline: The periodic spline, ``C^1`` at the seam, with unit control points.
+    """
+    tol = BsplineSpace1D(np.array([0, 0, 0, 0.125, 0.5, 1, 1, 1], dtype=dtype), 2).tolerance
+    e = float(dtype(tolerances * tol))
+    space = BsplineSpace1D(np.array([0, 0, 0, e, 0.5, 1, 1, 1], dtype=dtype), 2)
+    assert 1.0 < e / space.tolerance < 2.0
+    f = Bspline(BsplineSpace([space]), np.ones((space.num_basis, 1), dtype=dtype))
+    return f.to_periodic(1)
+
+
+def _product(f: Bspline) -> Bspline:
+    """Return ``f * f``."""
+    return f.multiply(f)
+
+
+def _derivative(f: Bspline) -> Bspline:
+    """Return the derivative of ``f``."""
+    return f.derivative(0)
+
+
+def _rational_derivative(f: Bspline) -> Bspline:
+    """Return the derivative of ``f`` made rational with unit weights."""
+    ctrl = np.ones((f.space.spaces[0].num_basis, 2), dtype=f.control_points.dtype)
+    return Bspline(f.space, ctrl, is_rational=True).derivative(0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("tolerances", [1.25, 1.75])
+@pytest.mark.parametrize("operation", [_product, _derivative, _rational_derivative])
+def test_operations_on_a_converted_spline_keep_a_breakpoint_next_to_the_seam(
+    dtype: type[np.floating], tolerances: float, operation: Callable[[Bspline], Bspline]
+) -> None:
+    """Product and derivatives of a ``to_periodic`` result keep its knots and its tolerance.
+
+    The result of ``to_periodic`` carries a tolerance smaller than its vector's own. A periodic
+    result built at its own vector's tolerance, wider again, merges the breakpoint into the seam.
+    """
+    f = _periodic_from_open(dtype, tolerances)
+    space = f.space.spaces[0]
+    result = operation(f).space.spaces[0]
+    assert result.periodic
+    assert len(_in_domain_multiplicities(result)) == len(_in_domain_multiplicities(space))
+    assert result.tolerance == space.tolerance
