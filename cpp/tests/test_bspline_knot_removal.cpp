@@ -998,10 +998,9 @@ TEST_CASE_TEMPLATE("knot removal: a sweep of removals is the removals one at a t
   // computed) must agree exactly; the control points to the strict tier times the net's scale,
   // since both run the same operations on the same values. The splines are long (sixteen interior
   // knots), their nets off the dyadic grid, and the removed values include knots inserted next to
-  // a clamped end, where the default floor's first copy is settled by the change bound with rows
-  // of the net on both sides of the window, knots that are not removable, values out of order, a
-  // value that is not a knot and a boundary knot. Every budget: an explicit tolerance, an infinite
-  // one, and the default floor.
+  // a clamped end, knots that are not removable, values out of order, a value that is not a knot
+  // and a boundary knot. Every budget: an explicit tolerance, an infinite one, and the default
+  // floor. (The change bound decides none of these removals: the next case reaches it.)
   std::uint32_t state = 0x165667B1U;
   std::vector<double> interior;
   for (int i = 1; i <= 16; ++i) {
@@ -1047,4 +1046,48 @@ TEST_CASE_TEMPLATE("knot removal: a sweep of removals is the removals one at a t
             static_cast<double>(pantr::tolerance::get_strict<T>()) * scale);
     }
   }
+}
+
+TEST_CASE_TEMPLATE("knot removal: a sweep's change bound is the whole net's next to a cut class", T,
+                   double, float) {
+  // Oracle: `remove_knot_1d` on the whole knot vector and net, as above. A C^0 spline of degree 4
+  // (every interior class repeated four times) with one knot inserted near a clamped end: removing
+  // it under the default floor is decided by the change bound for most of these insertions, on a
+  // window cut inside a repeated class, the net going on past the cut. The window's re-insertion
+  // ends there as if the domain did, so its rows at the cut came back as zero and the bound
+  // refused copies the whole net's bound removes. The near-left insertions put the cut on the
+  // window's right, the near-right ones on its left.
+  constexpr int p = 4;
+  int removed = 0;
+  for (int classes = 3; classes <= 6; ++classes) {
+    std::vector<double> interior;
+    for (int i = 1; i <= classes; ++i) {
+      for (int m = 0; m < p; ++m) {
+        interior.push_back(static_cast<double>(i) / (classes + 1));
+      }
+    }
+    for (int k = 7; k <= 11; ++k) {
+      for (const bool left : {true, false}) {
+        const double at = left ? std::ldexp(1.0, -k) : 1.0 - std::ldexp(1.0, -k);
+        CAPTURE(classes);
+        CAPTURE(k);
+        CAPTURE(left);
+        const bs::Bspline<T> original = bspline_test::scaled<T>(
+            make_spline<T>({{clamped(p, interior), p}}, 2, false,
+                           static_cast<unsigned>(100 * classes + 10 * k + (left ? 1 : 0))),
+            1.0 / 3.0);
+        const bs::Bspline<T> inserted = insert_in<T>(original, 0, {at});
+        const double floor = bs::roundoff_deviation_floor<T>(inserted.control_points(), 2, p, 1);
+        const OneAtATime<T> expected = one_at_a_time<T>(inserted, {at}, std::nullopt, floor,
+                                                        bs::RemovalBudget::roundoff_floor);
+        const OneAtATime<T> actual =
+            swept<T>(inserted, {at}, std::nullopt, floor, bs::RemovalBudget::roundoff_floor);
+        CHECK(actual.removals == expected.removals);
+        CHECK(actual.knots == expected.knots);
+        removed += expected.removals.empty() ? 0 : expected.removals[0];
+      }
+    }
+  }
+  // The premise: the oracle removes most of these copies.
+  CHECK(removed >= 20);
 }

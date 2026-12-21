@@ -734,14 +734,14 @@ template <StorageFloat T>
 
 /// Get a bound on how far a removal moves the spline: its largest control-point change.
 ///
-/// `max_k ||P_k - P'_k||`, `P` the control points before the removal and `P'` those of `coarse`
-/// re-expressed in the space before it, by inserting the removed knots back (the Oslo refinement
-/// of `insert_knots_core`); each distance is the Euclidean one over a row, as the kernel's. The
-/// removal moves the spline by `sum_k N_k (P_k - P'_k)`, and the basis is non-negative and sums
-/// to one, so at every parameter the move is at most this maximum: a bound on the change of the
-/// spline (of its homogeneous form, for a rational one) over the whole domain, exact in real
-/// arithmetic. Computed in `double` from `P'`, which carries the rounding of one refinement of
-/// the result, as stored, in the storage type.
+/// `max_k ||P_k - P'_k||` over the rows `k` in `[skip_head, rows - skip_tail)`, `P` the control
+/// points before the removal and `P'` those of `coarse` re-expressed in the space before it, by
+/// inserting the removed knots back (the Oslo refinement of `insert_knots_core`); each distance is
+/// the Euclidean one over a row, as the kernel's. The removal moves the spline by `sum_k N_k (P_k -
+/// P'_k)`, and the basis is non-negative and sums to one, so at every parameter the move is at most
+/// this maximum: a bound on the change of the spline (of its homogeneous form, for a rational one)
+/// over the whole domain, exact in real arithmetic. Computed in `double` from `P'`, which carries
+/// the rounding of one refinement of the result, as stored, in the storage type.
 ///
 /// Args:
 ///     degree (int): Polynomial degree.
@@ -749,6 +749,8 @@ template <StorageFloat T>
 ///     ctrl (mdview<const T, 2>): The control points before the removal, extents `(n + 1, rank)`.
 ///     coarse (const RemovalResult<T>&): The removal's result, whose knots are `knots` less the
 ///         removed copies.
+///     skip_head (std::size_t): Rows left out at the start. Defaults to 0.
+///     skip_tail (std::size_t): Rows left out at the end. Defaults to 0.
 ///
 /// Returns:
 ///     double: The bound; NaN when a coordinate is NaN.
@@ -758,13 +760,14 @@ template <StorageFloat T>
 ///     `remove_knot_1d`.
 template <StorageFloat T>
 [[nodiscard]] double removal_change_bound(int degree, std::span<const T> knots,
-                                          mdview<const T, 2> ctrl, const RemovalResult<T>& coarse) {
+                                          mdview<const T, 2> ctrl, const RemovalResult<T>& coarse,
+                                          std::size_t skip_head = 0, std::size_t skip_tail = 0) {
   const NdArray<T> back = insert_knots_core<T>(degree, std::span<const T>(coarse.knots),
                                                coarse.ctrl.template view<2>(), knots);
-  const std::size_t rows = ctrl.extent(0);
+  const std::size_t rows = ctrl.extent(0) - skip_tail;
   const std::size_t rank = ctrl.extent(1);
   double worst = 0.0;
-  for (std::size_t k = 0; k < rows; ++k) {
+  for (std::size_t k = skip_head; k < rows; ++k) {
     double sq = 0.0;
     for (std::size_t d = 0; d < rank; ++d) {
       const double diff = static_cast<double>(ctrl.data_handle()[k * rank + d]) -
@@ -806,12 +809,16 @@ struct NetOutside {
 /// it, re-inserting into the whole net reproduces every finite row exactly (the Oslo row of a
 /// function whose support holds no removed copy is a unit vector, each ratio of its recurrence
 /// being `0` or a knot difference over itself), so it adds zero to the maximum; the window reaches
-/// far enough that the rows it changes read only its own knots. The scale is the whole coarse
-/// net's, its rows taken in order (`ControlPointExtent`). It is at least the window's, each of its
-/// reductions being monotone in the rows, so a bound the window's scale refuses is refused without
-/// reading the rest of the net. A NaN row outside the window, which makes the whole net's bound
-/// NaN, makes the whole scale NaN, and the copy is refused either way; an infinite one makes the
-/// whole scale infinite, refused against a finite `tol`, and an infinite `tol` accepts a finite
+/// far enough that the rows it changes read only its own knots. The window's own `degree + 1`
+/// rows next to a side where the net goes on are left out of the bound: they lie outside the rows
+/// the removal changes, so the whole net reproduces them exactly, but the window's re-insertion
+/// does not, its knots ending there as if the domain did (a repeated knot straddling the cut is
+/// clamped onto the window's last span, and the row comes back as zero). The scale is the whole
+/// coarse net's, its rows taken in order (`ControlPointExtent`). It is at least the window's, each
+/// of its reductions being monotone in the rows, so a bound the window's scale refuses is refused
+/// without reading the rest of the net. A NaN row outside the window, which makes the whole net's
+/// bound NaN, makes the whole scale NaN, and the copy is refused either way; an infinite one makes
+/// the whole scale infinite, refused against a finite `tol`, and an infinite `tol` accepts a finite
 /// window's deviation before this test.
 ///
 /// Args:
@@ -834,7 +841,10 @@ template <StorageFloat T>
                                        const NetOutside<T>& outside, double tol) {
   const std::size_t rank = ctrl.extent(1);
   const std::span<const T> window(coarse.ctrl.data(), coarse.ctrl.size());
-  const double bound = removal_change_bound<T>(degree, knots, ctrl, coarse);
+  const std::size_t edge = static_cast<std::size_t>(degree) + 1;
+  const double bound =
+      removal_change_bound<T>(degree, knots, ctrl, coarse, outside.before.empty() ? 0 : edge,
+                              outside.after.empty() ? 0 : edge);
   const auto within = [bound, tol](const ControlPointExtent<T>& extent) {
     const double insertion_rounding =
         static_cast<double>(tolerance::get_strict<T>()) * extent.scale();
@@ -1385,9 +1395,10 @@ class GapRows {
 /// its change bound is the whole net's), and the window's result replaces it in place
 /// (`GapRows`). Removing `k` values from `n` knots of `cols` coordinates costs
 /// `O((n + k degree^2) cols)` when the values come in increasing or decreasing order; out of
-/// order, each value costs the rows between it and the one before. A first copy whose deviation
+/// order, each value costs the rows between it and the one before. Each first copy whose deviation
 /// exceeds the round-off floor but whose change bound, with the rounding of the window's own
-/// scale, is within it reads the whole net once more for the whole scale.
+/// scale, is within it reads the whole net once more for the whole scale, so a net with many such
+/// copies costs up to `O(k n cols)`.
 ///
 /// Attributes:
 ///     degree_ (int): Polynomial degree.
@@ -1440,6 +1451,8 @@ class KnotRemovalSweep {
     // The window: the kernel reads the knots `r - degree - num .. r + degree + num` and the rows
     // `r - degree - num .. r - s + num`, and the change bound's re-insertion reads `degree` knots
     // past the rows it changes, `r - degree - 1 .. r`; one knot more on each side is a margin.
+    // So the window's first and last `degree + 1` rows, which the change bound leaves out where
+    // the net goes on (`change_bound_within`), lie outside the rows the removal changes.
     const auto p = static_cast<std::size_t>(degree_);
     const std::size_t reach = 2 * p + static_cast<std::size_t>(site.num) + 2;
     const std::size_t r = site.knot_index;
@@ -1498,9 +1511,9 @@ class KnotRemovalSweep {
 /// (`detail::KnotRemovalSweep`), so removing `k` values from a direction of `n` knots costs
 /// `O((n + k degree^2) c)`, `c` the values per row of the flattened net, when the values are in
 /// increasing or decreasing order; out of order, each value also costs the rows between it and the
-/// one before. Under the default budget, a first copy whose deviation exceeds the floor but whose
-/// change bound, with the rounding of the window's own scale, is within it reads the whole net once
-/// more (`detail::change_bound_within`).
+/// one before. Under the default budget, each first copy whose deviation exceeds the floor but
+/// whose change bound, with the rounding of the window's own scale, is within it reads the whole
+/// net once more (`detail::change_bound_within`), so many such copies cost up to `O(k n c)`.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline: non-periodic in every direction.
