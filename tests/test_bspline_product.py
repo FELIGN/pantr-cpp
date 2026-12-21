@@ -1613,10 +1613,13 @@ class TestConversionAtOpenProductTolerance:
     apart than ``f``'s tolerance and the open product's, closer than another tolerance the
     conversion could read (the operands' larger one, which counted the periodic basis and each
     operand's seam and end runs, or one taken from the ghost knot vector, which extends past the
-    domain). Read at it, the two knots were one class: the periodic count was one too many for the
+    domain). Read at that larger tolerance, the two knots were one class: the periodic count was
+    one too many for the
     converted space, the unclamped space refused a class of more than ``degree + 1`` knots, the
     seam was refused as repeated past the degree, or an exterior knot was counted as an end copy
-    (issue #193). The controls put the gap above every tolerance involved. Every case checks its
+    (issue #193). The controls put the gap above every tolerance involved. Each product is also
+    formed with its operands swapped, so the second operand's counts are read too. Every case
+    checks its
     premise against those tolerances, so a drifted literal fails loudly instead of leaving the
     window.
 
@@ -1625,9 +1628,24 @@ class TestConversionAtOpenProductTolerance:
     independent of the library's classification.
     """
 
+    @classmethod
+    def _check(cls, f: Bspline, g: Bspline) -> Bspline:
+        """Assert ``f g`` and ``g f``, in 1D and 2D, are ``f(x) g(x)`` with the open classes.
+
+        Args:
+            f (Bspline): The first 1D operand.
+            g (Bspline): The second, of ``f``'s domain.
+
+        Returns:
+            Bspline: The 1D product ``f g``.
+        """
+        h1 = cls._check_order(f, g)
+        cls._check_order(g, f)
+        return h1
+
     @staticmethod
-    def _check(f: Bspline, g: Bspline) -> Bspline:
-        """Assert the 1D and 2D products are ``f(x) g(x)`` and keep the open product's classes.
+    def _check_order(f: Bspline, g: Bspline) -> Bspline:
+        """Assert the 1D and 2D products ``f g`` are ``f(x) g(x)`` and keep the open classes.
 
         Args:
             f (Bspline): The first 1D operand.
@@ -1650,9 +1668,10 @@ class TestConversionAtOpenProductTolerance:
         )
         open_space = h_open.space.spaces[0]
         tol = open_space.tolerance
-        assert h1.space.spaces[0].tolerance == tol, "the converted space's tolerance"
         expected = _interior_classes_at(open_space, tol)
-        assert _interior_classes_at(h1.space.spaces[0], tol) == expected
+        assert _interior_classes_at(h1.space.spaces[0], tol) == expected, "the interior classes"
+        assert h1.space.spaces[0].tolerance == tol, "the converted space's tolerance"
+        assert h2.space.spaces[0].tolerance == tol, "the 2D converted space's tolerance"
         np.testing.assert_array_equal(
             h2.space.spaces[0].knots, h1.space.spaces[0].knots, err_msg="2D knots against 1D"
         )
@@ -1711,7 +1730,8 @@ class TestConversionAtOpenProductTolerance:
     def test_unclamped_close_interior_knots(self, gap_eps: int, control: bool) -> None:
         """Unclamped, degree 1 by 1: knots ``0.3`` and ``0.3 + gap_eps`` eps.
 
-        Its window is the tolerance of the converted ghost knot vector, which the space took.
+        Its window is the tolerance of the converted ghost knot vector, which the space took
+        before the fix.
         """
         sf = BsplineSpace1D(np.array([-0.05, 0.0, 0.3, 0.3 + gap_eps * _EPS64, 1.0, 1.05]), 1)
         sg = BsplineSpace1D(np.array([-0.05, 0.0, 0.5, 1.0, 1.05]), 1)
@@ -1719,6 +1739,30 @@ class TestConversionAtOpenProductTolerance:
         h1 = self._check(f, g)
         window = None if control else knot_tolerance(h1.space.spaces[0].knots)
         self._check_premise(f, g, float(sf.knots[3]) - float(sf.knots[2]), window)
+
+    @pytest.mark.parametrize(
+        ("gap_eps", "control"),
+        [(10, False), (12, False), (14, False), (16, True)],
+        ids=["10eps", "12eps", "14eps", "control-16eps"],
+    )
+    def test_unclamped_close_interior_knots_merge_silently(
+        self, gap_eps: int, control: bool
+    ) -> None:
+        """Unclamped, degree 2 by 1: knots ``0.3`` and ``0.3 + gap_eps`` eps, kept as two classes.
+
+        Read at the ghost knot vector's tolerance, the two double knots were one class of four,
+        which degree 3 admits: the call returned values within round-off of ``f(x) g(x)`` on a
+        knot vector that lost a class, so only the class comparison catches it. Its window is the
+        tolerance of the converted ghost knot vector, which the space took before the fix.
+        """
+        sf = BsplineSpace1D(
+            np.array([-0.1, -0.05, 0.0, 0.3, 0.3 + gap_eps * _EPS64, 1.0, 1.05, 1.1]), 2
+        )
+        sg = BsplineSpace1D(np.array([-0.05, 0.0, 0.5, 1.0, 1.05]), 1)
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        h1 = self._check(f, g)
+        window = None if control else knot_tolerance(h1.space.spaces[0].knots)
+        self._check_premise(f, g, float(sf.knots[4]) - float(sf.knots[3]), window)
 
     @pytest.mark.parametrize(
         ("gap_eps", "control"),
@@ -1753,7 +1797,10 @@ class TestConversionAtOpenProductTolerance:
         sf = BsplineSpace1D(np.array([-delta, 0.0, 0.5, 1.0, 1.0 + delta]), 1)
         sg = BsplineSpace1D(np.array([-1e12, 0.0, 0.3, 1.0, 1e12]), 1)
         assert sf.tolerance < delta <= sg.tolerance, "premise: delta between the two tolerances"
-        h1 = self._check(_random_bspline(sf, 1), _random_bspline(sg, 2))
+        f, g = _random_bspline(sf, 1), _random_bspline(sg, 2)
+        h_open = f.to_open_bspline().multiply(g.to_open_bspline())
+        assert h_open.space.spaces[0].tolerance < delta, "premise: delta above the open tolerance"
+        h1 = self._check(f, g)
         knots = h1.space.spaces[0].knots
         assert np.count_nonzero(knots == 0.0) == 2, f"copies of the start: {knots}"
         assert np.count_nonzero(knots == 1.0) == 2, f"copies of the end: {knots}"
