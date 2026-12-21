@@ -1536,6 +1536,14 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`insert_knots`, `elevate_degree`, `reduce_degree` and `remove_knots` keep the tolerance of a
+  non-periodic space** (issue #202). Each computed the result's knots at the space's tolerance and
+  then built the result at the one its knots give, `8 eps` times their scale, which can be larger:
+  a space stored at a smaller tolerance (the unclamped direction of a product, or a pickled state)
+  with two knots between the two had a valid result refused, as a knot repeated more than
+  `degree + 1` times, or had one knot snapped onto the other. A periodic result was already built
+  at the tolerance its knots were grouped at; every operation returning one now builds it through
+  one internal function.
 - **`to_periodic` gives the right verdict on a knot vector that is not clamped** (found with issue
   #176). An open knot vector without `degree + 1` equal knots at an end was converted with the
   matrix of its clamped form wherever the two held as many functions, and with a second change of
