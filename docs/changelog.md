@@ -2025,9 +2025,9 @@
   classifies its own knots: in `float32` they compared at the tolerance rounded to `float32`, which
   can round onto a knot gap the space keeps apart, so a knot that close to the seam counted as a
   seam copy and the product was refused ("the product's seam would repeat ... times"). An unclamped
-  product's knot vector, and its number of control points, change where an operand's end count
-  changes this way: an end copy stored past the first `degree + 1` knots now counts, and an
-  exterior knot at the rounded tolerance no longer does. Inherited from the previous release.
+  product's knot vector changes past an end whose count changes this way (an end copy stored past
+  the first `degree + 1` knots now counts, and an exterior knot at the rounded tolerance no longer
+  does); its number of control points does not. Inherited from the previous release.
 - **`Bspline.multiply` gives each end of an unclamped product its own multiplicity** (#198). It
   gave both ends the smaller of the two, so where an operand repeats one end and has a knot a few
   eps inside it, the product's B-spline over that short last element was fitted with a coefficient
