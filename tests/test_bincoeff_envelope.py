@@ -398,6 +398,7 @@ class TestBezierElevateDegree:
 class TestBezierMinimizeDegree:
     """``Bezier.minimize_degree`` re-elevates each trial to score it."""
 
+    @pytest.mark.slow
     def test_minimization_inside_the_envelope_reduces_a_line(self) -> None:
         """A degree-61 representation of a straight line reduces to degree 1."""
         curve = Bezier(_bernstein_line(INSIDE))
