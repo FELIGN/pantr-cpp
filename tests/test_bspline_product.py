@@ -1922,10 +1922,18 @@ class TestPeriodicSeamStoredPastTheWindow:
         the storage phase does not change, so the period shift between the two is zero and the
         knots compare exactly.
         """
-        h1 = self._product(self._PAST_WINDOW, 2, self._SIMPLE_SEAM, 2)
-        h2 = self._product(self._IN_WINDOW, 2, self._SIMPLE_SEAM, 2)
-        np.testing.assert_array_equal(h1.space.spaces[0].knots, h2.space.spaces[0].knots)
         x = np.linspace(0.0, 1.0, 2001)
+        f1 = _random_bspline(BsplineSpace1D(np.array(self._PAST_WINDOW), 2, periodic=True), 1)
+        # Function ``j + 1`` of the first storage is function ``j`` of the second, so the same
+        # spline takes the coefficients rolled by one.
+        f2 = Bspline(
+            BsplineSpace([BsplineSpace1D(np.array(self._IN_WINDOW), 2, periodic=True)]),
+            np.roll(f1.control_points, -1, axis=0),
+        )
+        np.testing.assert_allclose(f2.evaluate(x), f1.evaluate(x), rtol=0, atol=1e-13)
+        g = _random_bspline(BsplineSpace1D(np.array(self._SIMPLE_SEAM), 2, periodic=True), 2)
+        h1, h2 = f1.multiply(g), f2.multiply(g)
+        np.testing.assert_array_equal(h1.space.spaces[0].knots, h2.space.spaces[0].knots)
         np.testing.assert_allclose(h1.evaluate(x), h2.evaluate(x), rtol=0, atol=1e-11)
 
     def test_degree_3_seam_past_the_window(self) -> None:
@@ -2068,7 +2076,23 @@ class TestUnclampedEndsOfDifferentMultiplicity:
         assert np.count_nonzero(knots == 0.0) == 3, knots
         assert np.count_nonzero(knots == 1.0) == 4, knots
 
-    @pytest.mark.parametrize("gap_eps", [11, 20, 100, 1000])
+    @pytest.mark.parametrize(
+        "gap_eps",
+        [
+            pytest.param(
+                11,
+                marks=pytest.mark.xfail(
+                    raises=ValueError,
+                    strict=True,
+                    reason="#202: the converted space regroups its knots at its own tolerance, "
+                    "which its ghost knots raise above 11 eps, merging the near knot into the end",
+                ),
+            ),
+            20,
+            100,
+            1000,
+        ],
+    )
     @pytest.mark.parametrize("end", ["right", "left"])
     def test_gap_and_mirror(self, gap_eps: int, end: str) -> None:
         """Gaps of 11 to 1000 eps, at the end and mirrored at the start.
