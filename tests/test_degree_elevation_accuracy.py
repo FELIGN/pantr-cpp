@@ -15,7 +15,16 @@ control point is ``sum_v r_v F_v / (p + 1)``, with integer weights ``r_v`` summi
 each ``F_v`` a blossom value of one polynomial piece. ``F_v`` comes from the piece's ``p + 1``
 control points by at most ``p`` knot insertions, each replacing a value by
 ``beta a + alpha b`` with ``alpha = (x - w0) / (w1 - w0)`` and ``beta = (w1 - x) / (w1 - w0)``
-both in ``[0, 1]`` and summing to 1 in exact arithmetic:
+both in ``[0, 1]`` and summing to 1 in exact arithmetic. The kernel shares insertions among the
+``F_v`` (``SharedRefinements``, ``include/pantr/bspline/degree.hpp``): a window that has received
+the insertions several ``F_v`` have in common is copied, and each copy goes on with its own. A copy
+is exact, so the operations that produce one ``F_v`` are those of one sequence of at most ``p``
+insertions applied to the piece's control points, in the order the sharing gives; the steps below
+hold for any such sequence, since they use only that each insertion combines two current values
+with weights computed from stored knots, and that in exact arithmetic, after the insertions the
+kernel makes, each of a knot ``x`` in ``[w[p], w[2p-1])`` of the window at its turn (the left end
+``w[p-1]`` for the missing copy of the smallest value), so with convex weights, every value in the
+window is a blossom value of the piece, a convex combination of its control points:
 
 - each weight is two subtractions of stored knots and a division, so carries a factor
   ``1 + theta_3``; the two products and the sum add two roundings, so one combination is within
