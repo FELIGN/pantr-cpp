@@ -58,9 +58,9 @@ namespace pantr::bspline {
 /// starting degree, though a small increment keeps its bound far past it.
 ///
 /// The limit is nominal. The bound holds up to it but grows with `K`, quadratic in the degree, and
-/// stops bounding anything useful far below it; and the cost, `O(p^3)` per new control point and
-/// degree step, keeps every call far from it. It also keeps a degree, and the sum of two, inside
-/// `int`.
+/// stops bounding anything useful far below it; and the cost, `O(p^2 log p)` per new control point
+/// and degree step, keeps every call far from it. It also keeps a degree, and the sum of two,
+/// inside `int`.
 inline constexpr long long elevation_max_degree = 54'794'158;
 static_assert(3 * elevation_max_degree * elevation_max_degree - elevation_max_degree <
                       (1LL << 53) &&
