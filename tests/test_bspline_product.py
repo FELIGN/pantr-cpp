@@ -1322,6 +1322,11 @@ class TestManyIntervalProduct:
             space = create_uniform_space(2, intervals, periodic=False)
             rng = np.random.default_rng(0)
             f = Bspline(space, rng.standard_normal((space.spaces[0].num_basis, 1)))
+            h = f.multiply(f)
+            _, mults = h.space.spaces[0].get_unique_knots_and_multiplicity(in_domain=True)
+            assert h.degree == (4,)
+            # Interior multiplicity 3, below the Bezier form's 4: the product is projected.
+            np.testing.assert_array_equal(mults[1:-1], 3)
             times.append(_fastest_product_seconds(f, repeats))
         ratios = [later / earlier for earlier, later in itertools.pairwise(times)]
         assert max(ratios) <= _PROJECTION_GROWTH_BAR, (

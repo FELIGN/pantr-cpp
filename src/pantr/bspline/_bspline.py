@@ -1408,9 +1408,9 @@ class Bspline:
         the Bernstein product needs the binomial coefficients of degree ``r_d`` as
         floats, and past that they overflow (``OverflowError``). No size limit is
         imposed. The projection below holds its matrix by its banded rows, so its
-        memory grows as ``m_d r_d``, but the conversion of a direction that is not
-        open holds several dense matrices of about ``n_d`` by ``n_d``, so its memory
-        grows as ``n_d^2``. The cost is that of three steps. Each
+        memory grows as ``m_d (r_d + c_d)`` (symbols below), but the conversion of a
+        direction that is not open holds several dense matrices of about ``n_d`` by
+        ``n_d``, so its memory grows as ``n_d^2``. The cost is that of three steps. Each
         element's Bernstein product multiplies every coefficient of one operand by
         every coefficient of the other: ``prod_d (p_d + 1) (q_d + 1)`` products per
         element and component. Each direction whose minimal knots differ from the
@@ -1418,7 +1418,9 @@ class Bspline:
         With ``m_d`` the number of Bezier coefficients in the direction, ``n_d`` the
         product's control points there and ``c_d`` the number of coefficients of the
         other directions times the components, it costs ``O(m_d r_d (r_d + c_d))``
-        to build the matrix's banded rows and factor it by a QR. Last, a direction
+        to build the matrix's banded rows and factor it by a QR. Non-finite control
+        points make the QR decline, and the projection is then solved by a dense
+        SVD costing ``O(m_d n_d^2)``, its matrix formed dense. Last, a direction
         that is not open is converted to its periodic or unclamped form. Its system
         is formed by a dense matrix product, cubic in ``n_d``. A periodic direction
         solves it by a banded QR costing ``n_d^2`` operations to scan it plus

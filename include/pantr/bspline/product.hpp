@@ -21,8 +21,10 @@
 /// A direction whose minimal knots differ from its Bézier knots is projected onto them by a
 /// least-squares solve whose matrix, the Oslo matrix from the minimal to the Bézier knots, is held
 /// by its banded rows (`detail::oslo_rows`, `linalg::BandedRows`): for `m` Bézier coefficients,
-/// degree `r` and `c` right-hand sides it costs `O(m r (r + c))` time and `O(m (r + c))` memory,
-/// with no `m` by `n` array formed (see `multiply_open_nonrational`).
+/// degree `r` and `c` right-hand sides it costs `O(m r (r + c))` time and `O(m (r + c))` memory
+/// where the banded QR answers (see `multiply_open_nonrational`). It declines non-finite control
+/// points, or a solution that is not finite, and the dense matrix is then formed and solved by a
+/// dense SVD, cubic in its size.
 ///
 /// Rational operands are multiplied in homogeneous form: numerators and weights separately, a
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
@@ -829,11 +831,13 @@ template <StorageFloat T>
           mdview<const T, 2> flat) -> std::pair<BsplineSpace1D<T>, NdArray<T>> {
         using Mat = linalg::RowMatrix<T>;
         const int r = static_cast<int>(deg_h[d]);
-        // The Oslo matrix is held by its banded rows, `r + 1` entries each: the dense matrix,
-        // `m` by `n` with both linear in the direction's intervals, cost time and memory
-        // quadratic in them to fill and scan. Both knot vectors are those of spaces built above,
-        // so each holds at least `r + 2` knots, as `oslo_rows` assumes.
-        const detail::OsloRows<T> oslo = detail::oslo_rows<T>(r, knots_opt[d], knots_full[d]);
+        // The Oslo matrix is held by its banded rows, `r + 1` entries each, so filling and
+        // scanning it is linear in the direction's intervals, where the dense `m` by `n` matrix,
+        // both linear in them, is quadratic. Both knot vectors come from
+        // `clamped_product_knots`, `r + 1` copies of each end, and `kept_knots` leaves `r + 1`
+        // copies of a class that had more (`excess_copies`), so each holds at least `2 (r + 1)`
+        // knots, the `r + 2` that `oslo_rows` assumes.
+        const OsloRows<T> oslo = oslo_rows<T>(r, knots_opt[d], knots_full[d]);
         const linalg::BandedRows<T> a{
             .values = std::span<const T>(oslo.alphas.data(), oslo.alphas.size()),
             .first_col = std::span<const std::int64_t>(oslo.first_col),

@@ -2585,11 +2585,15 @@ TEST_CASE_TEMPLATE("lstsq_known_rank_banded: banded rows it refuses go to the SV
 
 TEST_CASE_TEMPLATE("try_lstsq_banded_known_rank: a non-finite banded entry is refused", T, double,
                    float) {
-  // Oracle: the documented refusal, then `lstsq_min_norm`'s own refusal of the dense matrix. The
-  // infinity sits inside the matrix, unlike the NaNs of the slots outside it.
-  OwnedBands<T> bands = five_by_four_bands<T>();
-  bands.values[4] = std::numeric_limits<T>::infinity();
-  const la::RowMatrix<T> b = matrix_of<T>(5, 1, {6, 8, 1, 11, 6});
+  // Oracle: the documented refusal, then `lstsq_min_norm`'s own refusal of the dense matrix. A =
+  // diag(inf, 1) by rows of width 1, as in the dense case above: the infinite pivot is never
+  // rotated against, so without the input check the back substitution would give the finite
+  // (0, 1) and the output check would not catch it.
+  const OwnedBands<T> bands{.values = {std::numeric_limits<T>::infinity(), 1},
+                            .first_col = {0, 1},
+                            .width = 1,
+                            .cols = 2};
+  const la::RowMatrix<T> b = matrix_of<T>(2, 1, {1, 1});
   CHECK_FALSE(la::try_lstsq_banded_known_rank<T>(bands.view(), b).has_value());
   CHECK_THROWS_WITH_AS(static_cast<void>(la::lstsq_known_rank_banded<T>(bands.view(), b)),
                        "SVD did not converge in Linear Least Squares", pantr::value_error);

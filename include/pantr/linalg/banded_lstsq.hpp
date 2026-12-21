@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -49,7 +50,19 @@ struct BandedRows {
 
 namespace detail {
 
-/// The rows of a dense matrix, as `banded_qr` reads them.
+/// What `banded_qr_rows` reads a matrix through: its extents, its finiteness, its entries and, per
+/// row, its nonzero run and first nonzero among the first `n0` columns.
+template <class S, class T>
+concept RowSource = requires(const S& s, Eigen::Index i) {
+  { s.rows() } -> std::same_as<Eigen::Index>;
+  { s.cols() } -> std::same_as<Eigen::Index>;
+  { s.all_finite() } -> std::same_as<bool>;
+  { s.at(i, i) } -> std::same_as<T>;
+  { s.nonzero_run(i, i) } -> std::same_as<std::pair<Eigen::Index, Eigen::Index>>;
+  { s.first_nonzero(i, i) } -> std::same_as<Eigen::Index>;
+};
+
+/// The rows of a dense matrix, as `banded_qr_rows` reads them.
 ///
 /// Attributes:
 ///     a (const RowMatrix<T>&): The matrix.
@@ -65,6 +78,14 @@ struct DenseRowSource {
   [[nodiscard]] bool all_finite() const { return a.allFinite(); }
   /// Entry `(i, j)`.
   [[nodiscard]] T at(Eigen::Index i, Eigen::Index j) const { return a(i, j); }
+  /// The first nonzero column of row `i` in `[0, n0)`, or `n0` where there is none.
+  [[nodiscard]] Eigen::Index first_nonzero(Eigen::Index i, Eigen::Index n0) const {
+    Eigen::Index j = 0;
+    while (j < n0 && a(i, j) == T(0)) {
+      ++j;
+    }
+    return j;
+  }
   /// The first and last nonzero column of row `i` in `[0, n0)`, or `(n0, -1)` where there is none.
   [[nodiscard]] std::pair<Eigen::Index, Eigen::Index> nonzero_run(Eigen::Index i,
                                                                   Eigen::Index n0) const {
@@ -80,8 +101,8 @@ struct DenseRowSource {
   }
 };
 
-/// The rows of a `BandedRows` matrix, as `banded_qr` reads them: each read touches its row's run
-/// alone, so a pass over the matrix costs `O(m w)` rather than `O(m n)`.
+/// The rows of a `BandedRows` matrix, as `banded_qr_rows` reads them: each read touches its row's
+/// run alone, so a pass over the matrix costs `O(m w)` rather than `O(m n)`.
 ///
 /// Attributes:
 ///     a (const BandedRows<T>&): The matrix.
@@ -98,11 +119,12 @@ struct BandRowSource {
     const auto base = static_cast<Eigen::Index>(a.first_col[static_cast<std::size_t>(i)]);
     return {(std::max)(base, Eigen::Index{0}), (std::min)(base + a.width, a.cols)};
   }
-  /// Entry `(i, j)`.
+  /// Entry `(i, j)`, for `j` in `[0, cols)`: zero outside the row's run. Every caller reads inside
+  /// the matrix, so only the run's own bounds are tested.
   [[nodiscard]] T at(Eigen::Index i, Eigen::Index j) const {
     const auto base = static_cast<Eigen::Index>(a.first_col[static_cast<std::size_t>(i)]);
     const Eigen::Index l = j - base;
-    if (j < 0 || j >= a.cols || l < 0 || l >= a.width) {
+    if (l < 0 || l >= a.width) {
       return T(0);
     }
     return a.values[static_cast<std::size_t>(i * a.width + l)];
@@ -132,6 +154,10 @@ struct BandRowSource {
       }
     }
     return {first, last};
+  }
+  /// The first nonzero column of row `i` in `[0, n0)`, or `n0` where there is none.
+  [[nodiscard]] Eigen::Index first_nonzero(Eigen::Index i, Eigen::Index n0) const {
+    return nonzero_run(i, n0).first;
   }
 };
 
@@ -227,7 +253,7 @@ struct Rotation {
 /// Note:
 ///     `a` and `b` are assumed to have the same number of rows and `border` to be in range (no
 ///     validation performed).
-template <StorageFloat T, class Source>
+template <StorageFloat T, RowSource<T> Source>
 [[nodiscard]] std::optional<BandedQr> banded_qr_rows(const Source& a, const RowMatrix<T>& b,
                                                      Eigen::Index border) {
   const Eigen::Index m = a.rows();
@@ -256,7 +282,7 @@ template <StorageFloat T, class Source>
   Eigen::VectorXd wr(nb);
   qr.a_norm_sq = 0.0;
   for (Eigen::Index i = 0; i < m; ++i) {
-    Eigen::Index j = a.nonzero_run(i, qr.n0).first;
+    Eigen::Index j = a.first_nonzero(i, qr.n0);
     wb.setZero();
     for (Eigen::Index t = 0; t < qr.w && j + t < qr.n0; ++t) {
       wb(t) = static_cast<double>(a.at(i, j + t));
@@ -604,8 +630,10 @@ template <StorageFloat T>
 /// Solve `A X = B` as `try_lstsq_banded_known_rank` does, for an `A` held by its banded rows.
 ///
 /// The answer and the cases given none are those of the dense overload over the same matrix:
-/// the factorization reads the same entries in the same order, at a cost of `O(m w (w + c))` time
-/// and `O(n w + m c)` memory, with no `m` by `n` array formed.
+/// the factorization reads the same entries in the same order, with no `m` by `n` array formed.
+/// Where each row's run starts at or after the previous row's, as in an Oslo matrix's rows, it
+/// costs `O(m w (w + c))` time and `O(n w + m c)` memory: a row's rotations then stop within `w +
+/// 1` columns of its first nonzero. Rows in another order can each rotate across up to `n` columns.
 ///
 /// Args:
 ///     a (const BandedRows<T>&): Extents `(m, n)`.
