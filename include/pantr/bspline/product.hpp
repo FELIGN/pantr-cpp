@@ -542,8 +542,9 @@ template <StorageFloat T>
   // projection in `multiply_open_nonrational`.
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
-    const auto tol_typed = static_cast<double>(static_cast<T>(tol));
-    const auto n_per = static_cast<Eigen::Index>(num_basis<T>(ghost, r, true, tol_typed));
+    // Counted, and the space below built, at the tolerance the open knots were grouped at.
+    const double class_tol = open_space.tolerance();
+    const auto n_per = static_cast<Eigen::Index>(num_basis<T>(ghost, r, true, class_tol));
     // `chain` times the wrap matrix (ghost column `i` onto periodic column `i % n_per`), with the
     // periodic columns that receive a wrapped ghost column, `[0, n_wrap)`, moved last: they are the
     // dense trailing columns of the banded solve, and the rest stay banded.
@@ -560,9 +561,9 @@ template <StorageFloat T>
       std::copy_n(x.data() + static_cast<std::size_t>(moved(c)) * cols, cols,
                   ctrl.data() + static_cast<std::size_t>(c) * cols);
     }
-    // The operands' tolerance, at which the functions were counted above: the ghost vector's own,
-    // its ghost knots spread wider at the product's degree, can merge knots kept apart here.
-    return {BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, true, tol),
+    // The ghost vector's own tolerance, read over the ghost knots past the domain, can be wider
+    // than the one its knots were grouped at, and merge knots kept apart there.
+    return {BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, true, class_tol),
             std::move(ctrl)};
   }
   // The unclamped solve keeps the certificate: `chain` alone has full column rank by the argument

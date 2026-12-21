@@ -2162,12 +2162,14 @@
   seam into it. A periodic `elevate_degree` merged nothing, its vector's tolerance being the
   smaller. The result's `tolerance` is now the input's, as `restrict`, and `insert_knots` on a
   periodic direction, already kept it, so the reported `tolerance` of a periodic result of these
-  three differs from before even where its knots and control points are unchanged. `multiply`,
-  `derivative` and a rational `derivative` of a periodic direction now keep their input's
-  tolerance too, which a result of `to_periodic` would otherwise lose again, its breakpoint near
-  the seam merged ("repeats its seam knot", "repeats ... times at degree"). `to_periodic`
-  of a periodic function with fewer periodic functions than `degree + 1` now raises "Not enough
-  knots for the specified degree", where some such inputs raised "knots must be non-decreasing".
+  three differs from before even where its knots and control points are unchanged. A periodic
+  direction of `multiply`, `derivative` and a rational `derivative` is now built at the tolerance
+  its knots were grouped at, as `to_periodic` builds: the input's for `derivative`, the open
+  form's for `multiply` and a rational `derivative`, the input's again for a result of
+  `to_periodic`, whose breakpoint near the seam they otherwise merged ("repeats its seam knot",
+  "repeats ... times at degree"). `to_periodic` of a periodic function whose periodic form would
+  hold fewer than `degree + 1` basis functions now raises "Not enough knots for the specified
+  degree", where some such inputs raised "knots must be non-decreasing".
 
 ### Documentation
 - **The `Bspline.remove_knots` docstring states what `tol=None` guarantees for a rational

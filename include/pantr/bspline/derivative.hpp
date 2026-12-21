@@ -152,13 +152,15 @@ void check_periodic_derivative_seam(const BsplineSpace1D<T>& space, std::size_t 
 ///
 /// The copies are marked by `excess_copies`, after a class's first one and before its last, so the
 /// vector's first and last knots, and with them its tolerance (`knot_tolerance`), stay what the
-/// space built from it computes; the classes are grouped at that tolerance, as the space groups
-/// them. Degree 0 is not limited, as the space does not limit it.
+/// space built from it computes. The classes are grouped at `tol`, the tolerance the result space
+/// is built at, so they are the classes it groups: the vector's own for an open result, the
+/// input's for a periodic one. Degree 0 is not limited, as the space does not limit it.
 ///
 /// Args:
 ///     knots (std::span<const T>): The hodograph's knot vector.
 ///     degree (int): The hodograph's degree, `>= 0`.
 ///     ctrl (NdArray<T>): Its control points, extents `(knots.size() - degree - 1, cols)`.
+///     tol (double): The tolerance the result space is built at.
 ///
 /// Returns:
 ///     KnotsAndCtrl<T>: The knots and control points, unchanged where no class exceeds
@@ -168,8 +170,8 @@ void check_periodic_derivative_seam(const BsplineSpace1D<T>& space, std::size_t 
 ///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
 [[nodiscard]] KnotsAndCtrl<T> drop_excess_copies(std::span<const T> knots, int degree,
-                                                 NdArray<T> ctrl) {
-  const KnotClasses<T> classes = classify_knots<T>(knots, degree, knot_tolerance<T>(knots)).classes;
+                                                 NdArray<T> ctrl, double tol) {
+  const KnotClasses<T> classes = classify_knots<T>(knots, degree, tol).classes;
   const ExcessCopies drop = excess_copies(classes.multiplicities, degree, knots.size());
   if (!drop.any) {
     return {std::vector<T>(knots.begin(), knots.end()), std::move(ctrl)};
@@ -233,8 +235,9 @@ template <StorageFloat T>
         } else {
           deriv = derivative_ctrl_1d<T>(knots, p, flat);
         }
-        KnotsAndCtrl<T> kept =
-            detail::drop_excess_copies<T>(new_knots, new_degree, std::move(deriv));
+        KnotsAndCtrl<T> kept = detail::drop_excess_copies<T>(
+            new_knots, new_degree, std::move(deriv),
+            periodic ? space.tolerance() : knot_tolerance<T>(new_knots));
         const std::vector<T>& kept_knots = kept.knots;
         deriv = std::move(kept.ctrl);
         if (periodic) {
