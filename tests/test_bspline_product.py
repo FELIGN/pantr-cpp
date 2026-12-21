@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import time
 
@@ -1293,6 +1294,40 @@ class TestHighDegreeProduct:
         assert h.degree == (2 * degree,)
         pts = np.linspace(0.0, 1.0, 101)
         np.testing.assert_allclose(h.evaluate(pts), f.evaluate(pts) ** 2, rtol=1e-11, atol=1e-11)
+
+
+_PROJECTION_GROWTH_BAR = 3.0
+"""The largest cost ratio a doubling of the intervals may give the projected product.
+
+A heuristic margin for timer noise: work linear in the intervals gives 2 per doubling, the dense
+Oslo matrix of issue #182 gave 4.
+"""
+
+
+class TestManyIntervalProduct:
+    """Issue #182: the projection onto the minimal knots over many intervals, its cost."""
+
+    @pytest.mark.slow
+    def test_cost_grows_linearly_with_the_intervals(self) -> None:
+        """Doubling the intervals of a ``C^1`` quadratic product costs at most 3x.
+
+        A ``C^1`` quadratic times itself has interior multiplicity 3 at degree 4, below the
+        Bézier form's 4, so the product is projected onto its minimal knots. The projection built
+        its Oslo matrix dense, ``m`` by ``n`` with both linear in the intervals, and scanned it, so
+        each doubling cost 4x where the banded work costs 2x. The ratio is measured, never a time.
+        """
+        repeats = 3
+        times = []
+        for intervals in (1000, 2000, 4000):
+            space = create_uniform_space(2, intervals, periodic=False)
+            rng = np.random.default_rng(0)
+            f = Bspline(space, rng.standard_normal((space.spaces[0].num_basis, 1)))
+            times.append(_fastest_product_seconds(f, repeats))
+        ratios = [later / earlier for earlier, later in itertools.pairwise(times)]
+        assert max(ratios) <= _PROJECTION_GROWTH_BAR, (
+            f"CPU seconds at 1000, 2000, 4000 intervals: {times}; ratios {ratios} "
+            f"(bar {_PROJECTION_GROWTH_BAR}x per doubling)"
+        )
 
 
 def _uniform_converted_bspline(
