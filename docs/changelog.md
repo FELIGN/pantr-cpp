@@ -2007,13 +2007,14 @@
   taken from its knot vector, which extends past the domain. Two knots that were separate in the
   open product, or in their operand, were then one class, and the call raised ("Got 13 control
   points and 12 basis functions", "a knot may repeat at most ...", or "the product's seam would
-  repeat ..."); an unclamped operand's exterior knot close to the domain was counted as a copy of
-  its end, so the product repeated that end more often than it needs. The converted space now
-  carries the open product's tolerance and counts its own basis, and each operand's seam and end
-  knots are counted at its own tolerance. So every converted direction's `tolerance` is now the
-  open product's, no larger than the previous release's (which the exterior knots set); products
-  whose knots lie farther apart than every tolerance keep their knot vectors. Inherited from the
-  previous release.
+  repeat ..."). The converted space now carries the open product's tolerance and counts its own
+  basis, and each operand's seam and end knots are counted at its own tolerance. Two visible
+  changes follow. A product of unclamped operands where one has an exterior knot closer to the
+  domain than the other operand's tolerance, but not closer than its own, now has fewer copies of
+  that end, and fewer control points, than before: that knot was counted as a copy of the end. And
+  every converted direction's `tolerance` is now the open product's; the previous release's was
+  larger or equal, being set by the exterior knots. Products whose knots lie farther apart than
+  every tolerance keep their knot vectors. Inherited from the previous release.
 - **`create_uniform_periodic_knots` (and the periodic `create_uniform_space`) returns a periodic
   knot vector for every continuity.** For `1 <= continuity <= degree - 2` it extended the repeated
   interior knots past both ends by distinct, evenly spaced knots, so `K[i + n m] = K[i] + L` (`n`

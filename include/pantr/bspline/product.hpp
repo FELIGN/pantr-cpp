@@ -51,13 +51,14 @@
 /// multiplicity at a merged breakpoint is that of the knot the merge paired into it (see
 /// `merge_breakpoints`), the least-squares fit of a boundary conversion ignores the open functions
 /// of empty support (see `convert_product_boundary`; it fitted their rows too), a boundary
-/// conversion reads the knots at the tolerance their classes were formed at: the converted space
-/// carries the open space's tolerance and counts its own periodic basis, and each operand's seam
-/// and end runs are counted at that operand's tolerance (see `convert_product_boundary` and
-/// `periodic_product_seam`; that implementation built the converted space at the tolerance of its
-/// ghost knot vector, and counted the periodic basis and the end runs at the operands' larger
-/// tolerance, each of which can take two classes for one: it refused a product whose open form is
-/// valid, or repeated a converted end more than the product needs), and the projection
+/// conversion reads each knot vector at the tolerance its classes were formed at (see
+/// `convert_product_boundary` and `periodic_product_seam`): the converted space carries the open
+/// space's tolerance and counts its own periodic basis, and each operand's end runs (the knots at
+/// each end of its domain, the seam for a periodic one) are counted at that operand's tolerance.
+/// That implementation read them at a larger tolerance: the converted space at that of its ghost
+/// knot vector, the periodic basis and the end runs at the operands' larger one. Two classes of
+/// the open product could then read as one, so it refused a product whose open form is valid, or
+/// repeated a converted end more than the product needs. And the projection
 /// onto the minimal knots and the periodic conversion keep every singular value of their systems,
 /// which have full column rank in exact arithmetic but for a degree-0 conversion with a function of
 /// empty support (see `multiply_open_nonrational` and `convert_product_boundary`;
@@ -559,8 +560,10 @@ template <StorageFloat T>
   // more than `r + 1` knots, or a count at it takes a knot just below the domain's end for a seam
   // copy and fits one coefficient more than the space has. `from_state` stores the ghost as built,
   // without the snapping the constructor does; none is owed, since each of its classes is already
-  // one value (in the domain an open knot, outside it one shift of an open knot, the same sum for
-  // every copy), and the constructor's refusals still run at that tolerance.
+  // one value. In the domain a class is one open knot. Outside it, each side takes `r + 1 - m_bdy
+  // <= min(p, q)` knots, while every interior class of the open product repeats at least
+  // `1 + min(p, q)` times, so each side holds copies of one open knot under one shift, the same sum
+  // for every copy. The constructor's refusals still run at that tolerance.
   const double open_tol = open_space.tolerance();
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
