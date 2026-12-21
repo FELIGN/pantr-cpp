@@ -846,3 +846,248 @@ TEST_CASE_TEMPLATE("knot removal: random meshes, every multiplicity, are removed
     CHECK_NOTHROW(static_cast<void>(remove_in<T>(inserted, 0, distinct, num, std::nullopt)));
   }
 }
+
+namespace {
+
+/// The knot lookup as it stood before it searched locally: every class of `classify_knots`, the
+/// first whose representative is within `tol`. The oracle of the local search.
+template <class T>
+std::optional<std::pair<std::size_t, std::int64_t>> classified_lookup(std::span<const T> knots,
+                                                                      double value, double tol) {
+  const bs::KnotClasses<T> classes = bs::unique_knots_and_multiplicity<T>(knots, 0, tol, false);
+  const T v = static_cast<T>(value);
+  const T limit = bs::detail::tolerance_in<T>(tol);
+  std::size_t end = 0;
+  for (std::size_t i = 0; i < classes.knots.size(); ++i) {
+    end += static_cast<std::size_t>(classes.multiplicities[i]);
+    if (std::abs(static_cast<T>(classes.knots[i] - v)) <= limit) {
+      return std::pair<std::size_t, std::int64_t>{end - 1, classes.multiplicities[i]};
+    }
+  }
+  return std::nullopt;
+}
+
+/// A xorshift draw in `[0, bound)`.
+std::uint32_t draw(std::uint32_t& state, std::uint32_t bound) {
+  state ^= state << 13;
+  state ^= state >> 17;
+  state ^= state << 5;
+  return state % bound;
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("knot removal: the local lookup finds the class the classification finds", T,
+                   double, float) {
+  // Oracle: the classification of the whole vector. The vectors chain knots within the tolerance
+  // into one class (so a class's first knot can lie below the value while a later one does not),
+  // repeat knots, and put classes between one and two tolerances apart (so a value can be within
+  // the tolerance of two representatives); the values probe every knot, and each knot plus or
+  // minus a fraction of the tolerance.
+  std::uint32_t state = 0x27D4EB2DU;
+  const double tol = 1.0e-3;
+  for (int n = 0; n < 200; ++n) {
+    CAPTURE(n);
+    std::vector<T> knots;
+    double x = 0.0;
+    const std::uint32_t count = 2 + draw(state, 14);
+    for (std::uint32_t i = 0; i < count; ++i) {
+      // A step of 0 (a repeat), within the tolerance (a chain), between one and two tolerances,
+      // or well apart.
+      const std::uint32_t kind = draw(state, 4);
+      const double step = kind == 0 ? 0.0 : kind == 1 ? 0.6 * tol : kind == 2 ? 1.5 * tol : 0.25;
+      x += i == 0 ? 0.0 : step;
+      knots.push_back(static_cast<T>(x));
+    }
+    std::vector<double> probes;
+    for (const T k : knots) {
+      for (const double shift : {-1.25, -0.9, -0.5, 0.0, 0.5, 0.9, 1.25}) {
+        probes.push_back(static_cast<double>(k) + shift * tol);
+      }
+    }
+    for (const double value : probes) {
+      CAPTURE(value);
+      const auto expected = classified_lookup<T>(sp(knots), value, tol);
+      if (expected.has_value()) {
+        CHECK(bs::detail::find_knot_index_and_multiplicity<T>(sp(knots), 0, value, tol) ==
+              *expected);
+      } else {
+        CHECK_THROWS_AS(static_cast<void>(bs::detail::find_knot_index_and_multiplicity<T>(
+                            sp(knots), 0, value, tol)),
+                        pantr::value_error);
+      }
+    }
+  }
+}
+
+namespace {
+
+/// What a sequence of removals left: the knots, the net, each call's removal count, and the message
+/// of the refusal that ended it early (empty when none did).
+template <class T>
+struct OneAtATime {
+  std::vector<T> knots;
+  std::vector<T> ctrl;
+  std::vector<int> removals;
+  std::string refusal;
+};
+
+/// The removals of `drop` from the only direction of `b`, one call of `remove_knot_1d` each on the
+/// whole knot vector and net: the oracle of `KnotRemovalSweep`.
+template <class T>
+OneAtATime<T> one_at_a_time(const bs::Bspline<T>& b, const std::vector<double>& drop,
+                            std::optional<long long> num, double tol, bs::RemovalBudget budget) {
+  const bs::BsplineSpace<T> whole = b.space();
+  const bs::BsplineSpace1D<T>& space = whole.spaces()[0];
+  std::vector<T> knots(space.knots().begin(), space.knots().end());
+  const std::size_t cols = b.cp_size();
+  pantr::NdArray<T> ctrl({b.control_points().size() / cols, cols});
+  std::ranges::copy(b.control_points(), ctrl.data());
+  OneAtATime<T> out;
+  for (const double v : drop) {
+    try {
+      bs::RemovalResult<T> r =
+          bs::remove_knot_1d<T>(sp(knots), space.degree(), ctrl.template view<2>(), v, num,
+                                space.tolerance(), tol, budget);
+      knots = std::move(r.knots);
+      ctrl = std::move(r.ctrl);
+      out.removals.push_back(r.removals);
+    } catch (const pantr::value_error& e) {
+      out.refusal = e.what();
+      break;
+    }
+  }
+  out.knots = knots;
+  out.ctrl.assign(ctrl.data(), ctrl.data() + ctrl.size());
+  return out;
+}
+
+/// The same removals on one `KnotRemovalSweep`.
+template <class T>
+OneAtATime<T> swept(const bs::Bspline<T>& b, const std::vector<double>& drop,
+                    std::optional<long long> num, double tol, bs::RemovalBudget budget) {
+  const bs::BsplineSpace<T> whole = b.space();
+  const bs::BsplineSpace1D<T>& space = whole.spaces()[0];
+  const std::size_t cols = b.cp_size();
+  bs::detail::KnotRemovalSweep<T> sweep(
+      std::vector<T>(space.knots().begin(), space.knots().end()),
+      pantr::mdview<const T, 2>(b.control_points().data(), b.control_points().size() / cols, cols),
+      space.degree());
+  OneAtATime<T> out;
+  for (const double v : drop) {
+    try {
+      out.removals.push_back(sweep.remove(v, num, space.tolerance(), tol, budget));
+    } catch (const pantr::value_error& e) {
+      out.refusal = e.what();
+      break;
+    }
+  }
+  bs::RemovalResult<T> r = std::move(sweep).take();
+  out.knots = std::move(r.knots);
+  out.ctrl.assign(r.ctrl.data(), r.ctrl.data() + r.ctrl.size());
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("knot removal: a sweep of removals is the removals one at a time", T, double,
+                   float) {
+  // Oracle: `remove_knot_1d` called once per value on the whole knot vector and net, which is how
+  // `remove_knots` and the degree reduction removed before the sweep. Each verdict (the removal
+  // counts, the refusal and its message) and the knot vector (copies of input knots, never
+  // computed) must agree exactly; the control points to the strict tier times the net's scale,
+  // since both run the same operations on the same values. The splines are long (sixteen interior
+  // knots), their nets off the dyadic grid, and the removed values include knots inserted next to
+  // a clamped end, knots that are not removable, values out of order, a value that is not a knot
+  // and a boundary knot. Every budget: an explicit tolerance, an infinite one, and the default
+  // floor. (The change bound decides none of these removals: the next case reaches it.)
+  std::uint32_t state = 0x165667B1U;
+  std::vector<double> interior;
+  for (int i = 1; i <= 16; ++i) {
+    interior.push_back(static_cast<double>(i) / 17.0);
+  }
+  for (int n = 0; n < 60; ++n) {
+    const int p = 1 + static_cast<int>(draw(state, 5));
+    CAPTURE(n);
+    CAPTURE(p);
+    const bs::Bspline<T> original = bspline_test::scaled<T>(
+        make_spline<T>({{clamped(p, interior), p}}, 2, false, static_cast<unsigned>(n)), 1.0 / 3.0);
+    std::vector<double> added = {1.0 / 64.0, 0.3, 0.3, 0.5, 63.0 / 64.0};
+    const bs::Bspline<T> inserted = insert_in<T>(original, 0, added);
+    std::vector<double> drop = {1.0 / 64.0, 0.3, 0.5, 63.0 / 64.0};
+    for (const double v : interior) {
+      drop.push_back(v);
+    }
+    // Shuffle (Fisher-Yates on the draws), and sometimes end on a value no removal can take.
+    for (std::size_t i = drop.size() - 1; i > 0; --i) {
+      std::swap(drop[i], drop[draw(state, static_cast<std::uint32_t>(i + 1))]);
+    }
+    if (n % 5 == 0) {
+      drop.push_back(n % 10 == 0 ? 0.123 : 1.0);
+    }
+    const std::optional<long long> num =
+        n % 3 == 0 ? std::nullopt : std::optional<long long>(1 + n % 2);
+    const double scale = bs::control_point_scale<T>(inserted.control_points(), 2);
+    const double floor = bs::roundoff_deviation_floor<T>(inserted.control_points(), 2, p, 1);
+    for (const auto& budgeted :
+         {std::pair{tier_tolerance(original), bs::RemovalBudget::fixed},
+          std::pair{std::numeric_limits<double>::infinity(), bs::RemovalBudget::fixed},
+          std::pair{floor, bs::RemovalBudget::roundoff_floor}}) {
+      const double tol = budgeted.first;
+      const bs::RemovalBudget budget = budgeted.second;
+      CAPTURE(tol);
+      const OneAtATime<T> expected = one_at_a_time<T>(inserted, drop, num, tol, budget);
+      const OneAtATime<T> actual = swept<T>(inserted, drop, num, tol, budget);
+      CHECK(actual.removals == expected.removals);
+      CHECK(actual.refusal == expected.refusal);
+      CHECK(actual.knots == expected.knots);
+      REQUIRE(actual.ctrl.size() == expected.ctrl.size());
+      CHECK(max_difference<T>(sp(actual.ctrl), sp(expected.ctrl)) <=
+            static_cast<double>(pantr::tolerance::get_strict<T>()) * scale);
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("knot removal: a sweep's change bound is the whole net's next to a cut class", T,
+                   double, float) {
+  // Oracle: `remove_knot_1d` on the whole knot vector and net, as above. A C^0 spline of degree 4
+  // (every interior class repeated four times) with one knot inserted near a clamped end: removing
+  // it under the default floor is decided by the change bound for most of these insertions, on a
+  // window cut inside a repeated class, the net going on past the cut. The window's re-insertion
+  // ends there as if the domain did, so its rows at the cut came back as zero and the bound
+  // refused copies the whole net's bound removes. The near-left insertions put the cut on the
+  // window's right, the near-right ones on its left.
+  constexpr int p = 4;
+  int removed = 0;
+  for (int classes = 3; classes <= 6; ++classes) {
+    std::vector<double> interior;
+    for (int i = 1; i <= classes; ++i) {
+      for (int m = 0; m < p; ++m) {
+        interior.push_back(static_cast<double>(i) / (classes + 1));
+      }
+    }
+    for (int k = 7; k <= 11; ++k) {
+      for (const bool left : {true, false}) {
+        const double at = left ? std::ldexp(1.0, -k) : 1.0 - std::ldexp(1.0, -k);
+        CAPTURE(classes);
+        CAPTURE(k);
+        CAPTURE(left);
+        const bs::Bspline<T> original = bspline_test::scaled<T>(
+            make_spline<T>({{clamped(p, interior), p}}, 2, false,
+                           static_cast<unsigned>(100 * classes + 10 * k + (left ? 1 : 0))),
+            1.0 / 3.0);
+        const bs::Bspline<T> inserted = insert_in<T>(original, 0, {at});
+        const double floor = bs::roundoff_deviation_floor<T>(inserted.control_points(), 2, p, 1);
+        const OneAtATime<T> expected = one_at_a_time<T>(inserted, {at}, std::nullopt, floor,
+                                                        bs::RemovalBudget::roundoff_floor);
+        const OneAtATime<T> actual =
+            swept<T>(inserted, {at}, std::nullopt, floor, bs::RemovalBudget::roundoff_floor);
+        CHECK(actual.removals == expected.removals);
+        CHECK(actual.knots == expected.knots);
+        removed += expected.removals.empty() ? 0 : expected.removals[0];
+      }
+    }
+  }
+  // The premise: the oracle removes most of these copies.
+  CHECK(removed >= 20);
+}

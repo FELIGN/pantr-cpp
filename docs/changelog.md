@@ -1588,6 +1588,13 @@
   above 61 (and of the degree-preserving derivative above it) is unchanged, but its message no
   longer says that binomial coefficients would wrap: the kernel computes none, and the message
   states the limit as the largest degree B-spline elevation accepts.
+- **`remove_knots`, and the knot coarsening that ends `reduce_degree`, take time linear in the
+  number of intervals at fixed degree** (issue #195), where each removal used to reclassify and
+  copy the whole knot vector and control net, quadratic over many removals. The removals now run
+  in place, each reading and writing only the knots and rows near its knot. The removal arithmetic
+  and its tolerances are unchanged, and so are the results. One case stays quadratic: under
+  `tol=None`, each first copy that the change bound accepts still reads the whole net for its
+  scale. Values given out of increasing order also pay for the rows they move across.
 - **Converting a spline to periodic form takes time and memory linear in the number of control
   points** (issue #176), and with it `elevate_degree`, `insert_knots` and `subdivide` of a periodic
   direction and `to_periodic`; `reduce_degree` and the derivative of a periodic rational B-spline
