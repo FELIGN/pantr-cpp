@@ -2644,3 +2644,41 @@ TEST_CASE_TEMPLATE("product: end-run multiplicities ignore a near-boundary knot 
     CHECK(right == 2);
   }
 }
+
+// Oracle: the knot vector itself. A periodic space may store its seam's copies past its first
+// `degree + 1` knots; the count reads each end's class whole (issue #197). The same space stored
+// one period earlier puts both copies in that window. The ends are `0` and `1`, each stored twice.
+TEST_CASE_TEMPLATE("product: end-class multiplicities count copies past the first degree + 1 knots",
+                   T, double, float) {
+  for (const std::vector<double>& k : {std::vector<double>{-1, -0.5, 0, 0, 0.5, 1, 1, 1.5},
+                                       std::vector<double>{-0.5, 0, 0, 0.5, 1, 1, 1.5}}) {
+    std::vector<T> knots;
+    for (const double v : k) {
+      knots.push_back(static_cast<T>(v));
+    }
+    CAPTURE(knots.size());
+    const pantr::bspline::BsplineSpace1D<T> space(std::span<const T>(knots), 2, true);
+    const auto [start, end] =
+        pantr::bspline::detail::boundary_multiplicities<T>(space, space.tolerance());
+    CHECK(start == 2);
+    CHECK(end == 2);
+  }
+}
+
+// Oracle: the classification's own rule, a step above the tolerance in double. `-G` lies below
+// the domain start `0` by `G`, the tolerance rounded to float: above the tolerance in double, so
+// no copy of the start, and equal to it in float (issue #197, merged from #200). The last knot
+// fixes the tolerance, 8 eps(float) times the span `2 - 2^-23 + G`, at `G` less `2^-43 - 2^-59`.
+TEST_CASE(
+    "product: end-class multiplicities compare in double, not at the tolerance rounded to T") {
+  const double gap = std::ldexp(1.0, -19) + std::ldexp(1.0, -39);
+  const std::vector<float> knots{static_cast<float>(-gap), 0.0F, 0.5F, 1.0F,
+                                 static_cast<float>(2.0 - std::ldexp(1.0, -23))};
+  const pantr::bspline::BsplineSpace1D<float> space(std::span<const float>(knots), 1);
+  REQUIRE(space.tolerance() < gap);
+  REQUIRE(static_cast<double>(static_cast<float>(space.tolerance())) == gap);
+  const auto [start, end] =
+      pantr::bspline::detail::boundary_multiplicities<float>(space, space.tolerance());
+  CHECK(start == 1);
+  CHECK(end == 1);
+}
