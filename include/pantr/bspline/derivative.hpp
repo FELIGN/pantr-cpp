@@ -246,7 +246,11 @@ template <StorageFloat T>
           std::copy(deriv.data(), deriv.data() + n_new * cols, trimmed.data());
           deriv = std::move(trimmed);
         }
-        return {BsplineSpace1D<T>(std::span<const T>(kept_knots), new_degree, periodic),
+        // A periodic derivative keeps the input's tolerance, at which its functions were counted
+        // above: the derivative's vector, its ghost knots spread differently, has another.
+        return {periodic ? BsplineSpace1D<T>::from_state(std::span<const T>(kept_knots), new_degree,
+                                                         true, space.tolerance())
+                         : BsplineSpace1D<T>(std::span<const T>(kept_knots), new_degree),
                 std::move(deriv)};
       });
 }

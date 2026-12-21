@@ -560,7 +560,10 @@ template <StorageFloat T>
       std::copy_n(x.data() + static_cast<std::size_t>(moved(c)) * cols, cols,
                   ctrl.data() + static_cast<std::size_t>(c) * cols);
     }
-    return {BsplineSpace1D<T>(std::span<const T>(ghost), r, true), std::move(ctrl)};
+    // The operands' tolerance, at which the functions were counted above: the ghost vector's own,
+    // its ghost knots spread wider at the product's degree, can merge knots kept apart here.
+    return {BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, true, tol),
+            std::move(ctrl)};
   }
   // The unclamped solve keeps the certificate: `chain` alone has full column rank by the argument
   // above, but the ghost B-splines that barely reach into `[a, b]` leave its solution so large at
