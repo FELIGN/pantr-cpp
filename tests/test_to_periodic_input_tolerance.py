@@ -294,6 +294,8 @@ def test_product_keeps_a_breakpoint_next_to_the_seam(
     f = Bspline(BsplineSpace([space]), net)
     result = f.multiply(f).space.spaces[0]
     assert result.tolerance <= space.tolerance
+    f_open = f.to_open_bspline()
+    assert result.tolerance == f_open.multiply(f_open).space.spaces[0].tolerance
     assert len(_in_domain_multiplicities(result)) == len(_in_domain_multiplicities(space))
     assert result.periodic
 
@@ -397,6 +399,7 @@ def test_derivative_keeps_a_double_knot_beside_a_simple_one(
     The two are ``tolerances`` input tolerances apart. The hodograph's own vector, its ghost knots
     past the domain, has a wider tolerance, at which the three copies are one class above the
     derivative's ``degree + 1``; dropped there, a copy goes with a function the result needs.
+    At 1.75 tolerances the hodograph's tolerance no longer reaches the pair: a control.
     Oracle: the input's multiplicities, none above the derivative's ``degree + 1``.
     """
     tol = BsplineSpace1D(np.array([0, 0, 0, 0.5, 1, 1, 1], dtype=dtype), 2).tolerance
