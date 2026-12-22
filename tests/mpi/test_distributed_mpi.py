@@ -178,6 +178,34 @@ def test_a_degree_too_high_for_the_quasi_interpolant_is_refused_on_every_rank(th
     assert len(set(outcomes)) == 1, outcomes
 
 
+@pytest.mark.parametrize("thb", [False, True])
+def test_a_refusal_on_one_rank_alone_raises_on_every_rank(
+    thb: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last rank refuses a space the others accept, as another build can; none waits."""
+    comm = MPI.COMM_WORLD
+    space = create_uniform_space([3], [6])
+    part = Partition(np.arange(space.num_total_intervals, dtype=np.int32) % comm.size, comm.size)
+    ds = DistributedSpace(create_thb_space(space) if thb else space, part, comm)
+    if comm.rank == comm.size - 1:
+
+        def refuse(*_args: object) -> None:
+            raise ValueError("refused here")
+
+        monkeypatch.setattr(f"pantr.mpi.{'_thb_qi' if thb else '_qi'}._functionals", refuse)
+    interpolate = (
+        quasi_interpolate_thb_spline_distributed if thb else quasi_interpolate_bspline_distributed
+    )
+    outcome = "returned"
+    try:
+        interpolate(lambda p: p[:, 0], ds)
+    except ValueError as e:
+        outcome = str(e)
+    outcomes = comm.allgather(outcome)
+    assert outcomes[-1] == "refused here"
+    assert all(f"rank {comm.size - 1} could not compute" in o for o in outcomes[:-1]), outcomes
+
+
 def test_create_distributed_function_reproduces_serial_field() -> None:
     comm = MPI.COMM_WORLD
     space = create_uniform_space([2, 2], [6, 6])

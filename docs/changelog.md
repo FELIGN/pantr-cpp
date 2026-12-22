@@ -1562,9 +1562,11 @@
   comes back to within `2**-17` times the largest. Where no choice tried is that accurate, a
   `ValueError` names, approximately, the highest lower degree accepted on the same knots (near it
   the verdict depends on rounding); that is lower in several directions, and next to a refinement
-  of a THB space. At low degree one interval is enough and the sample points stay, so results change by rounding only; from the degree where it is not, lower in
-  several directions than in one, `func` is sampled at other points, and at more of them. The
-  distributed forms refuse the same spaces, on every rank, before `func` is called.
+  of a THB space. At low degree one interval is enough and the sample points stay, so results
+  change by rounding only; from the degree where it is not, lower in several directions than in
+  one, `func` is sampled at other points, and at more of them. The distributed forms refuse the same
+  spaces, on every rank, even where ranks on different CPUs judge a space near the limit
+  differently.
 - **`insert_knots`, `elevate_degree`, `reduce_degree`, `remove_knots` and `reverse` keep the
   tolerance of a non-periodic space** (issue #202). Each built its result at the tolerance the
   result's knots give, `8 eps` times their scale, rather than the space's own, which can be smaller:

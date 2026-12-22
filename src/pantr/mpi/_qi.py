@@ -72,7 +72,8 @@ def quasi_interpolate_bspline_distributed(
         TypeError: If ``distributed_space.global_space`` is not a
             :class:`~pantr.bspline.BsplineSpace`.
         ValueError: If ``kind`` is not recognized; if the serial quasi-interpolant refuses the
-            global space for its degree, on every rank, before ``func`` is called; or if
+            global space for its degree, before ``func`` is called; if another rank refused it
+            and this one did not, which ranks on different CPUs can do near the limit; or if
             ``func`` returns an output with an invalid shape (0-D, more than 2-D, or wrong
             leading dimension).
 
@@ -108,9 +109,14 @@ def quasi_interpolate_bspline_distributed(
         valid = ", ".join(repr(v) for v in get_args(QIKind))
         raise ValueError(f"Unknown kind {kind!r}; expected one of {valid}.")
 
-    # Refuses a space of too high a degree on every rank alike, before any of them reaches the
-    # collective below. A window cannot tell: its border functions have lost part of their support.
-    whole = _functionals(global_space)
+    # Refuses a space of too high a degree. A window cannot tell: its border functions have lost
+    # part of their support. Ranks whose builds round differently can disagree near the limit, so
+    # one that raises still enters the gather below, where the others then raise too.
+    try:
+        whole = _functionals(global_space)
+    except Exception:
+        _cpp.announce_failure(as_communicator(distributed_space.comm))
+        raise
 
     local = distributed_space.local
     if local is not None:

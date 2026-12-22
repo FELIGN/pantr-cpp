@@ -89,6 +89,9 @@ def l2_project_f32_f32(
 ) -> NDArray[numpy.float32]:
     """Sum the owned-cell loads over the ranks and solve (space T, values Cm)."""
 
+def announce_failure(comm: object) -> None:
+    """Enter the gather of gather_owned as a rank that is raising, so that the others raise too."""
+
 def gather_owned(
     comm: object,
     n_global: int,

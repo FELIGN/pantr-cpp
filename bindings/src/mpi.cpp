@@ -333,6 +333,11 @@ void register_mpi(nb::module_& m) {
   def_l2<float, float>(m);
 
   m.def(
+      "announce_failure", [](nb::handle comm) { mpi::announce_failure(to_communicator(comm)); },
+      nb::arg("comm"),
+      "Enter the gather of gather_owned as a rank that is raising, so that the others raise too.");
+
+  m.def(
       "gather_owned",
       [](nb::handle comm, std::int64_t n_global, const Vec<std::int64_t>& local_to_global_dof,
          const Vec<bool>& owned_dof_mask, const Any<double>& coeffs) {

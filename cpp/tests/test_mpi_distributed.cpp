@@ -1756,6 +1756,18 @@ TEST_CASE("mpi gather_owned_coefficients refuses a DOF out of range or sent twic
       "DOF 3 is owned by more than one rank.", value_error);
 }
 
+TEST_CASE("mpi announce_failure makes the gather of the other ranks raise") {
+  // The failed rank's own payload, as the gather returns it to the others, whose coefficients have
+  // two components: the marker is read before the shapes are compared.
+  const mt::PresetComm sent = owned_preset({{0}, {mp::kRankFailed}}, {1, 2, 0}, {{1, 2}, {1}});
+  THB_THROWS_WITH_AS(
+      mp::gather_owned_coefficients(sent, 5, mp::OwnedCoefficients{{0}, {1, 2}, 2, false}),
+      "rank 1 could not compute its coefficients (its exception is raised there).", value_error);
+  THB_NOTHROW(mp::announce_failure(sent));
+  const Recorder<mp::SelfCommunicator> alone{mp::SelfCommunicator{}};
+  THB_NOTHROW(mp::announce_failure(alone));
+}
+
 TEST_CASE("mpi gather_owned_coefficients refuses blocks that disagree with each other") {
   const mp::OwnedCoefficients mine{{}, {}, 2, false};
   // Two DOFs but 6 coefficients where the first block fixes two per DOF.
@@ -2766,6 +2778,29 @@ TEST_CASE("mpi quasi_interpolate_distributed refuses a degree on every rank, as 
     message = e.what();
   }
   check_refused_on_every_rank(thb, 6, message);
+}
+
+TEST_CASE("mpi quasi_interpolate_distributed raises on every rank where one refuses alone") {
+  // Rank 1 holds a space of a refused degree on the same cells, standing for a build that rounds
+  // the bound to the other side. Bug caught: the ranks that accept their space wait in the gather.
+  const gr::Partition part(Owners{0, 0, 0, 1, 1, 1}, 3);  // rank 2 owns nothing
+  const std::vector<std::string> ranks =
+      mt::run_ranks<std::string>(3, [&](mt::HubComm comm) -> std::string {
+        const auto ds = mp::distribute(uniform_line(comm.rank() == 1 ? 40 : 2, 6), part, comm);
+        try {
+          static_cast<void>(mp::quasi_interpolate_distributed(
+              ds, comm, [](pantr::mdview<const double, 2> pts) { return block_values(pts, 1); }));
+        } catch (const value_error& e) {
+          return e.what();
+        }
+        return "returned";
+      });
+  REQUIRE(ranks.size() == 3);
+  CHECK(ranks[1].find("past degree") != std::string::npos);
+  const std::string other =
+      "rank 1 could not compute its coefficients (its exception is raised there).";
+  CHECK(ranks[0] == other);
+  CHECK(ranks[2] == other);
 }
 
 TEST_CASE("mpi quasi_interpolate_distributed returns the coefficients of a spline of the space") {
