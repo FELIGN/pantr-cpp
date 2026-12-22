@@ -711,11 +711,9 @@ class Bspline:
         by increasing the degree in each parametric direction and adjusting the
         control points and knot vectors accordingly.
 
-        Along a non-periodic direction of a space built with snapping (the default), every knot
-        keeps its value bit for bit, its multiplicity raised by the increment. Two knots of a space
-        built with ``snap_knots=False`` closer than its tolerance are snapped together in the
-        result, and the knots of a periodic direction outside its domain are rebuilt by the
-        conversion back to periodic form.
+        Along a non-periodic direction every knot keeps its value bit for bit, its multiplicity
+        raised by the increment, also in a space built with ``snap_knots=False``; the knots of a
+        periodic direction outside its domain are rebuilt by the conversion back to periodic form.
 
         Accuracy (derived): along a direction of degree ``p`` elevated by ``t``, each coordinate of
         each new control point is within ``gamma_K * M`` of the exact elevation of the stored
@@ -751,8 +749,8 @@ class Bspline:
                 to the B-spline dimension.
 
         Returns:
-            Bspline: A new B-spline with elevated degrees. A periodic direction's space
-                keeps that direction's ``tolerance``.
+            Bspline: A new B-spline with elevated degrees. Each direction's space keeps
+                that direction's ``tolerance``.
 
         Raises:
             ValueError: If any degree increment is negative.
@@ -838,8 +836,8 @@ class Bspline:
                 to the B-spline dimension.
 
         Returns:
-            Bspline: A new B-spline with reduced degrees. A periodic direction's space
-                keeps that direction's ``tolerance``.
+            Bspline: A new B-spline with reduced degrees. Each direction's space keeps
+                that direction's ``tolerance``.
 
         Raises:
             ValueError: If any degree decrement is negative.
@@ -916,7 +914,8 @@ class Bspline:
                 that knot: its multiplicity is raised and its value kept.
 
         Returns:
-            Bspline: New B-spline with the same geometry and refined knot vectors.
+            Bspline: New B-spline with the same geometry and refined knot vectors. Each
+                direction's space keeps its ``tolerance``.
 
         Raises:
             ValueError: If the sequence length does not match ``dim`` (multi-dim case).
@@ -1073,7 +1072,7 @@ class Bspline:
 
         Returns:
             Bspline: New B-spline with the same geometry (within tolerance)
-            and reduced knot vectors.
+            and reduced knot vectors. Each direction's space keeps its ``tolerance``.
 
         Raises:
             ValueError: If the B-spline is periodic in any direction.
@@ -1567,7 +1566,7 @@ class Bspline:
 
         Returns:
             Bspline | None: The reversed B-spline, or ``None`` when
-            ``in_place=True``. A reversed periodic direction keeps its ``tolerance``.
+            ``in_place=True``. The reversed direction keeps its ``tolerance``.
 
         Raises:
             ValueError: If ``direction`` is out of range ``[0, dim)``.
