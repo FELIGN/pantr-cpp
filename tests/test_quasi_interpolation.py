@@ -327,6 +327,23 @@ class TestHighDegree:
         assert not [degree for degree in refused if degree <= 20]
 
 
+def test_float32_space_keeps_the_accuracy_at_high_degree() -> None:
+    """Sampled in double precision, a ``float32`` space loses the cast of the coefficients at most.
+
+    Oracle: the Greville abscissae, at most 1, are the coefficients of ``x``. The B-spline's
+    coefficients are rounded to ``float32``; the THB spline's stay in double precision.
+    """
+    space = create_uniform_space([20], [2], dtype=np.float32)
+    greville = np.asarray(get_greville_abscissae(create_uniform_space([20], [2]).spaces[0]))
+    bspline = np.asarray(quasi_interpolate_bspline(_identity, space).control_points)
+    assert bspline.dtype == np.float32
+    cast = float(np.finfo(np.float32).eps) / 2.0
+    np.testing.assert_allclose(bspline.ravel(), greville, rtol=0, atol=REPRODUCTION_RTOL + cast)
+    thb = quasi_interpolate_thb_spline(_identity, create_thb_space(space)).control_points
+    assert thb.dtype == np.float64
+    np.testing.assert_allclose(thb.ravel(), greville, rtol=0, atol=REPRODUCTION_RTOL)
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Convergence smoke + TP consistency
 # ──────────────────────────────────────────────────────────────────────────────

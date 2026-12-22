@@ -431,11 +431,10 @@ Space uniform_space(std::size_t dim, int p, int n) {
 
 TEST_CASE("THBQuasiInterpolation: a high degree is reproduced within the stated bound") {
   // Oracle: the defining property, held to the bound the operator derives for itself plus the
-  // rounding of the sampled values, which here come from the library's own evaluation: that is
-  // `value_error_units` where the derivation counts one, and the bound's norm is what they are
-  // multiplied by, so scaling the whole bound by them covers it. Bug caught: a box that leaves
-  // the function's level (the coefficients then come back mixed with the finer level's), or
-  // weights read against the wrong functions.
+  // rounding of the sampled values, which here come from the library's own evaluation. Bug caught:
+  // a box that leaves the function's level (the coefficients then come back mixed with the finer
+  // level's), weights read against the wrong functions, or a functional shared by two functions
+  // whose boxes differ.
   struct Case {
     Space space;
     bool wide;
@@ -444,7 +443,11 @@ TEST_CASE("THBQuasiInterpolation: a high degree is reproduced within the stated 
       {uniform_space(1, 14, 16), true},
       {uniform_space(1, 7, 16).refine_region(0, Ivec{4}, Ivec{12}, std::nullopt), false},
       {uniform_space(2, 6, 8).refine_region(0, Ivec{2, 2}, Ivec{6, 6}, std::nullopt), true},
-      {uniform_space(2, 7, 8).refine_region(0, Ivec{0, 0}, Ivec{4, 4}, std::nullopt), true}};
+      {uniform_space(2, 7, 8).refine_region(0, Ivec{0, 0}, Ivec{4, 4}, std::nullopt), true},
+      // Off centre: functions sharing an index and a cell in one direction get different boxes.
+      {uniform_space(2, 7, 8).refine_region(0, Ivec{2, 0}, Ivec{6, 3}, std::nullopt), true},
+      // Accepted only with each functional cached under the rule that chose it.
+      {uniform_space(2, 6, 8).refine_region(0, Ivec{2, 2}, Ivec{8, 8}, std::nullopt), true}};
   for (const Case& c : cases) {
     const Qi qi(c.space);
     const auto n = static_cast<std::size_t>(c.space.num_total_basis());
@@ -463,7 +466,10 @@ TEST_CASE("THBQuasiInterpolation: a high degree is reproduced within the stated 
     for (std::size_t dof = 0; dof < n; ++dof) {
       worst = (std::max)(worst, std::abs(back.data()[dof] - coeffs.data()[dof]));
     }
-    CHECK(worst <= value_error_units(c.space) * qi.reproduction_bound());
+    // The bound holds `gamma_N` times the weights' norm, `N = 1 + sum_d (2 p_d + 1)`, and the
+    // library's evaluation adds `value_error_units` eps (2 units of roundoff each) of that norm.
+    const double count = pantr::bspline::detail::llm_contraction_count(c.space.degrees());
+    CHECK(worst <= qi.reproduction_bound() * (1.0 + 2.0 * value_error_units(c.space) / count));
     // The defining restriction: a function samples leaf cells of its own level, inside its support.
     const pantr::grid::HierarchicalGrid grid = c.space.grid();
     const std::size_t d = c.space.dim();
@@ -479,6 +485,54 @@ TEST_CASE("THBQuasiInterpolation: a high degree is reproduced within the stated 
       }
     }
   }
+}
+
+TEST_CASE(
+    "THBQuasiInterpolation: a window's functions of whole support sample as in the full space") {
+  // Oracle: the full space's functionals; the window holds the same knots and cells, so an owned
+  // function has the same points and weights. Bug caught: a window that keeps an owned function on
+  // one cell, or reverts the widest ones, or lets a border function widen every block.
+  const int p = 16;
+  const Space full = uniform_space(1, p, 64);
+  const std::span<const double> knots = full.root_space().spaces()[0].knots();
+  // The knots of functions 20 to 49 and `p` more on each side, as the tensor-product test cuts
+  // them.
+  const std::vector<double> cut(knots.begin() + 20 - p, knots.begin() + 50 + 2 * p + 1);
+  const Space window = thb_test::make_thb_space({cut}, {p}, Ivec(1, 2), thb_test::Reg(1), true);
+  const Qi whole(full);
+  const Qi part = Qi::of_window(window, whole);
+  REQUIRE(whole.block() > static_cast<std::size_t>(p) + 1);
+  REQUIRE(part.block() == whole.block());
+  const NdArray<double> a = whole.points();
+  const NdArray<double> b = part.points();
+  std::size_t checked = 0;
+  for (std::size_t j = 20; j < 50; ++j) {
+    const std::size_t local = j - 20 + static_cast<std::size_t>(p);
+    REQUIRE(local < part.num_functions());
+    const std::span<const double> wa = whole.weights(static_cast<I64>(j));
+    const std::span<const double> wb = part.weights(static_cast<I64>(local));
+    CHECK(std::equal(wa.begin(), wa.end(), wb.begin(), wb.end()));
+    for (std::size_t k = 0; k < whole.block(); ++k) {
+      CHECK(a.data()[j * whole.block() + k] == b.data()[local * whole.block() + k]);
+    }
+    ++checked;
+  }
+  CHECK(checked == 30);
+}
+
+TEST_CASE("THBQuasiInterpolation: a refused space with a stated regularity names its limit") {
+  // Bug caught: a lowered space built with the regularity of the refused degree, which the
+  // constructor refuses with its own message in place of the quasi-interpolant's.
+  const int p = 14;
+  std::vector<double> knots(static_cast<std::size_t>(p) + 1, 0.0);
+  for (int i = 1; i < 16; ++i) {
+    knots.push_back(static_cast<double>(i) / 16.0);
+  }
+  knots.insert(knots.end(), static_cast<std::size_t>(p) + 1, 1.0);
+  const Space space = thb_test::make_thb_space({knots}, {p}, Ivec(1, 2), thb_test::Reg{p - 1}, true)
+                          .refine_region(0, Ivec{4}, Ivec{12}, std::nullopt);
+  CHECK_THROWS_WITH_AS(static_cast<void>(Qi(space)), doctest::Contains("past degree "),
+                       pantr::value_error);
 }
 
 TEST_CASE("THBQuasiInterpolation: a refused space names the highest lower degree accepted") {
@@ -506,11 +560,6 @@ TEST_CASE("THBQuasiInterpolation: a refused space names the highest lower degree
     CAPTURE(q);
     CHECK_THROWS_AS(static_cast<void>(Qi(space_at(q))), pantr::value_error);
   }
-  // A window is not refused, whatever its border functions have lost, and takes no more samples
-  // per function than the larger space does. The refused space stands for a window here: the claim
-  // is about the policy.
-  const Qi whole(space_at(limit));
-  CHECK(Qi::of_window(space_at(degree), whole).block() == static_cast<std::size_t>(degree) + 1);
 }
 
 TEST_CASE("THBQuasiInterpolation: one thread and several give bit-identical coefficients") {

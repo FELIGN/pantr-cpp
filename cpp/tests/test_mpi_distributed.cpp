@@ -2935,6 +2935,30 @@ TEST_CASE("mpi thb quasi_interpolate_distributed on a float root equals the seri
   }
 }
 
+TEST_CASE(
+    "mpi thb quasi_interpolate_distributed equals the serial one where a window alone is "
+    "refused") {
+  // Degree 13 on 24 uniform cells in three slabs: a function samples a run of cells, and an end
+  // slab's window, built as a space of its own, is refused for its border functions. Oracle and
+  // tolerance as the tensor-product case above. Bug caught: a window built by the constructor, or
+  // one that keeps an owned function on one cell.
+  const bs::BsplineSpace<double> line = uniform_line(13, 24);
+  const std::vector<double> knots(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end());
+  const ThbSpace space = thb_test::make_thb_space({knots}, {13}, {2}, {std::nullopt}, true);
+  const THBQuasiInterpolation<double> qi(space);
+  CHECK(qi.block() > 14);
+  const NdArray<double> pts = qi.points();
+  const NdArray<double> values = block_values(pts.view<2>(), 1);
+  const NdArray<double> serial =
+      qi.coefficients(pantr::mdview<const double, 2>(values.data(), pts.shape()[0], 1));
+  const double tol = 2.0 * qi.reproduction_bound() * max_abs_of(values.flat());
+  Owners owner(24, 0);
+  std::fill(owner.begin() + 8, owner.begin() + 16, 1);
+  std::fill(owner.begin() + 16, owner.end(), 2);
+  check_against_serial<double>(run_thb_qi<double>(space, gr::Partition(owner, 3), 3, 1),
+                               serial.flat(), 1, space.num_total_basis(), tol);
+}
+
 TEST_CASE("mpi thb quasi_interpolate_distributed equals the serial one where boxes are wide") {
   // Degree 6 on 8 x 8 cells with the middle refined: some functions need a box of cells. Oracle and
   // tolerance as the tensor-product case above.

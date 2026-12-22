@@ -2884,6 +2884,9 @@ TEST_CASE("QuasiInterpolation: a refused space names the highest lower degree th
     CHECK(limit > 0);
     CHECK(limit < degree);
     CHECK(accepted(space_at(limit)));
+    // The first refused degree: the search for the limit starts one below it.
+    CHECK(refusal_of(space_at(limit + 1)).find(mark + std::to_string(limit) + " ") !=
+          std::string::npos);
     for (int q = limit + 1; q < degree; ++q) {
       INFO("degree " << q);
       CHECK_FALSE(accepted(space_at(q)));
@@ -2925,6 +2928,50 @@ TEST_CASE("QuasiInterpolation: a refused space names the highest lower degree th
   }
 }
 
+TEST_CASE("QuasiInterpolation: the stated accuracy is 2^-17") {
+  // The docstrings of both operators promise it. Bug caught: the policy moved without the promise,
+  // which no measured error reaches.
+  CHECK(bs::detail::llm_accuracy == 0x1p-17);
+}
+
+TEST_CASE("QuasiInterpolation: the reproduction bound holds every term of its derivation") {
+  // Oracle: the weights' 1-norm L, from the inverse of each block in exact arithmetic. On one
+  // interval K = p + 1, and the derivation (`detail/llm_functional.hpp`) puts the bound at
+  // (gamma_{6p+K+2} + gamma_{2p+2}) L or more. Bug caught: a term dropped from the bound, which
+  // accepts spaces it should refuse and which no measured error reaches. The 1e-6 covers the
+  // rounding of the computed L, of relative size kappa p u.
+  for (const int p : {3, 8, 12}) {
+    CAPTURE(p);
+    const bs::BsplineSpace<double> space = space_of<double>({Dir{clamped(p, {0.5}), p}});
+    const bs::QuasiInterpolation<double> qi(space);
+    const auto order = static_cast<std::size_t>(p) + 1;
+    REQUIRE(qi.block() == order);
+    const NdArray<double> pts = qi.points();
+    const std::vector<Rational> u = oracle::exact_knots<double>(space.spaces()[0].knots());
+    double largest = 0.0;
+    for (std::size_t j = 0; j < qi.num_functions(); ++j) {
+      Matrix block(order, std::vector<Rational>(order));
+      std::size_t first = 0;
+      for (std::size_t k = 0; k < order; ++k) {
+        oracle::BasisAt at(u, p, oracle::exact(pts.data()[j * order + k]));
+        first = at.span() - static_cast<std::size_t>(p);
+        for (std::size_t a = 0; a < order; ++a) {
+          block[k][a] = at.deriv(first + a, 0);
+        }
+      }
+      const Matrix inverse = solve_exact(block, identity(order));
+      Rational norm = 0;
+      for (const Rational& w : inverse[j - first]) {
+        norm += w < 0 ? Rational(-w) : w;
+      }
+      largest = (std::max)(largest, to_double(norm));
+    }
+    const double terms =
+        bs::detail::llm_gamma(7.0 * p + 3.0) + bs::detail::llm_gamma(2.0 * p + 2.0);
+    CHECK(qi.reproduction_bound() >= (1.0 - 1e-6) * terms * largest);
+  }
+}
+
 TEST_CASE("QuasiInterpolation: the knots of a lower degree keep the domain and the breakpoints") {
   // Oracle: closed forms.
   const auto lowered = [](const Dir& dir, int degree) {
@@ -2950,13 +2997,14 @@ TEST_CASE("QuasiInterpolation: a window's functions of whole support sample as i
   // The same knots and cells give the same functional, bit for bit. A window's border functions may
   // have no accurate functional, and it is not refused for them, where the space on the same knots
   // is. Oracle: the full space's points. Bug caught: a box chosen from data a window does not have.
-  const int p = 14;
+  const int p = 16;
   const bs::BsplineSpace<double> full = space_of<double>({Dir{clamped(p, inner_breaks(64)), p}});
   const std::span<const double> knots = full.spaces()[0].knots();
   // The knots of functions 20 to 49 and `p` more on each side: those 30 have their whole support in
   // the window's domain.
   const std::vector<double> cut(knots.begin() + 20 - p, knots.begin() + 50 + 2 * p + 1);
   const bs::BsplineSpace<double> window = space_of<double>({Dir{cut, p}});
+  CHECK_FALSE(accepted(window));
   const bs::QuasiInterpolation<double> whole(full);
   const auto part = bs::QuasiInterpolation<double>::of_window(window, whole);
   const NdArray<double> a = whole.points();

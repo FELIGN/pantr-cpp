@@ -113,14 +113,14 @@ def quasi_interpolate_thb_spline(
 
     In floating point, each coefficient of a THB spline of the space comes back to within
     ``2**-17`` (``get_default(np.float32)`` of :mod:`pantr.tolerance`) times the spline's
-    largest coefficient, plus the cast to the space's dtype, when ``func`` returns its values
-    accurate to double precision.  At low degree the error is far smaller.  The rounding of the
-    functionals grows with the degree, and faster for a function with few leaf cells of its own
-    level in its support, so past some degree, which depends on the knots, the refinement and the
-    number of directions, the bound on it exceeds that accuracy and the space is refused.  An
-    error in the values themselves is amplified, more at higher degree, and is not covered:
-    sample in double precision, also onto a ``float32`` space, whose own splines evaluate in
-    single precision.
+    largest coefficient, when ``func`` returns its values accurate to double precision; the
+    coefficients stay in double precision, also on a ``float32`` space. At low degree the error
+    is far smaller. The rounding of the functionals grows with the degree, and faster for a
+    function with few leaf cells of its own level in its support, so past some degree, which
+    depends on the knots, the refinement and the number of directions, the bound on it exceeds
+    that accuracy and the space is refused. An error in the values themselves is amplified, more
+    at higher degree, and is not covered: sample in double precision, also onto a ``float32``
+    space, whose own splines evaluate in single precision.
 
     Args:
         func (Callable): Function to quasi-interpolate.  Called once on an

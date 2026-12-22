@@ -389,8 +389,6 @@ class THBQuasiInterpolation {
       const std::vector<std::int64_t> cell = grid.cell_multi_index(leaf_[dof]);
       // `multi` is the function's index in its level's space, not a global dof.
       const std::span<const std::int64_t> function(multi.data() + dof * d, d);
-      const auto at = static_cast<std::ptrdiff_t>(dof * d);
-      const auto step = static_cast<std::ptrdiff_t>(d);
       std::vector<std::uint8_t> widen(d, 0);
       for (std::size_t k = 0; k < d; ++k) {
         const auto [it, fresh] =
@@ -431,17 +429,9 @@ class THBQuasiInterpolation {
       }
       double bound = bound_of();
       if (!(bound <= bspline::detail::llm_accuracy)) {
-        const std::vector<const Functional*> first(chosen.begin() + at, chosen.begin() + at + step);
         widen.assign(d, 1);
         choose(2);
-        const double smallest = bound_of();
-        // The box that grows in every direction can be the narrower one in a direction that needed
-        // it, so the first choice may be the better.
-        if (smallest < bound) {
-          bound = smallest;
-        } else {
-          std::copy(first.begin(), first.end(), chosen.begin() + at);
-        }
+        bound = bound_of();
       }
       if (whole != nullptr) {
         // A function that takes more samples than any does in the larger space has lost part of its
