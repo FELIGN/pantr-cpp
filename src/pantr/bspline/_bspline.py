@@ -1049,7 +1049,22 @@ class Bspline:
                 the current multiplicity, capped at the degree).
             tol (float | None): Maximum allowed geometric deviation for each
                 removal step, as a distance in the B-spline's own physical units
-                (projected coordinates, for a rational B-spline). ``None`` (default)
+                (projected coordinates, for a rational B-spline). An accepted removal
+                moves the control net, once the knot is inserted back, and so the
+                B-spline, by no more than ``tol``, up to round-off. Rounding also sets the
+                smallest ``tol`` that can be honored, the floor ``8 * (degree + 1) * eps *
+                scale * sqrt(n)``: ``eps`` is the machine epsilon of the B-spline's dtype,
+                ``n`` is as below, and ``scale`` is as below but the larger of its values
+                on the nets with and without the knot. The first copy of a knot is removed
+                whenever its removal moves the net by at most ``tol`` less the floor (a
+                distance over the ``n`` control points together), and a copy just inserted
+                whenever ``tol`` is at least the floor; a smaller ``tol`` may remove it or
+                keep it. For a rational B-spline both distances are homogeneous, and
+                ``tol`` counts there as ``tol * min w_i / (1 + max ||P_i||)``, ``P_i`` the
+                projected points. A later copy removed in the same call is graded on a
+                deviation that can exceed that move by a factor exponential in the degree,
+                so it can stay although its removal moves the B-spline by less than
+                ``tol``; another call grades it as a first copy. ``None`` (default)
                 derives the round-off floor ``8 * (degree + 1) * eps * scale *
                 sqrt(n)``, with ``scale = max(control-net bounding-box diagonal, largest
                 ||P_i||)`` taken on the control net the removal runs on (the homogeneous
