@@ -13,7 +13,7 @@
 /// holds: the space snaps the members of a knot class to its first knot at construction, so two
 /// knots of one class are bit-equal and two of different classes differ by more than the
 /// tolerance. On a space built with `snap_knots = false` the kernels keep two knots closer than the
-/// tolerance apart, and the space built from their result snaps them together.
+/// tolerance apart, and the result keeps them apart, at the input's tolerance.
 #pragma once
 
 #include "pantr/bezier/reduce.hpp"
