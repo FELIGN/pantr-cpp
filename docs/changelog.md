@@ -1551,13 +1551,13 @@
   moves the control net by less than `tol`, down to a stated rounding floor** (issue #213). The
   deviation it graded can be the net's rounding amplified by a factor exponential in the degree: in
   `float32` at degree 70, a knot just inserted at 1/4 of a clamped domain stayed for every `tol` up
-  to 1000. A first copy whose deviation exceeds `tol` is now removed again by reconstructions that
+  to 1000. A first copy whose deviation exceeds `tol` is now tried again with reconstructions that
   do not amplify rounding, and goes when the control net then moves by no more than `tol`, the
-  result's rounding included. So a copy just inserted goes for every `tol` from `8 * (degree + 1) *
-  eps * scale * sqrt(n)` on (`scale` and `n` as in the docstring), in `float64` too, and near a
-  clamped end or at a high degree more copies the spline needs go within the `tol` given. A removal
-  accepted before gives the same result, and the default `tol=None`, the later copies of a knot in
-  one call and the forced removal of `reduce_degree` are graded as before.
+  result's rounding included; the copies after it in that call are graded the same way. The
+  docstring states the rounding floor below which `tol` cannot be honored. The change reaches
+  `float64` too: near a clamped end or at a high degree, more copies the spline needs go within the
+  `tol` given. A removal made before gives the same result, and the default `tol=None` and the
+  forced removal of `reduce_degree` are graded as before.
 - **`insert_knots`, `elevate_degree`, `reduce_degree`, `remove_knots` and `reverse` keep the
   tolerance of a non-periodic space** (issue #202). Each built its result at the tolerance the
   result's knots give, `8 eps` times their scale, rather than the space's own, which can be smaller:

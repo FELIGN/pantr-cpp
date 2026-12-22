@@ -329,8 +329,8 @@ template <StorageFloat T>
 /// How a removal is graded against its deviation budget.
 enum class RemovalBudget : std::uint8_t {
   /// Every copy against the budget as given: an explicit tolerance, or an infinite budget. A first
-  /// copy whose deviation exceeds it is removed when `detail::remove_first_copy` finds a net that
-  /// moves the spline by no more than it.
+  /// copy whose deviation exceeds it is graded, with every copy after it, on a bound of the change
+  /// each removal makes (`detail::remove_copies_by_change`).
   fixed,
   /// Copy `t` against the budget times `detail::removal_floor_growth`: the budget is the
   /// first-copy round-off floor of `roundoff_deviation_floor`. A first copy whose deviation
@@ -865,7 +865,7 @@ template <StorageFloat T>
   return within(whole);
 }
 
-/// One copy of a knot removed by `remove_first_copy`.
+/// One copy of a knot removed by `remove_one_copy`.
 ///
 /// Attributes:
 ///     rows (std::vector<T>): The control rows `r - degree - 1, ..., r - multiplicity` of the net
@@ -874,7 +874,7 @@ template <StorageFloat T>
 ///     change (double): A bound on the largest control-point change, rounding included; NaN when a
 ///         coordinate is NaN.
 template <StorageFloat T>
-struct FirstCopy {
+struct OneCopy {
   std::vector<T> rows;
   double change;
 };
@@ -908,14 +908,15 @@ struct FirstCopy {
 /// norm's own rounding, and the difference's, are relative to the result: `(rank + 1) eps` of it.
 /// These hold to first order in `v`, and barring overflow and underflow.
 ///
-/// **The floor.** Let `d` be the change in exact arithmetic, `M` the largest row norm of the two
-/// nets and `eps` the storage type's. A step adds at most `5 eps M`, the chains have at most
-/// `degree - 1` steps and none amplifies, and row `m` weighs their two errors by `alpha_m` and `1 -
-/// alpha_m`; the bound's allowance is at most `8 eps M`. So `change <= d + (5 degree + 3) eps M`. A
-/// copy just inserted has `d <= 2 degree eps M` (each of the at most `degree` coefficients over
-/// `|c_m|` is at most 1, times the `2 eps M` of one insertion, see `change_bound_within`). So a
-/// tolerance of `8 (degree + 1) eps M`, the floor of `roundoff_deviation_floor`, removes every
-/// copy just inserted, and one of `d` plus that floor every other.
+/// **The floor.** Let `d` be what equation `m` is missed by in exact arithmetic, `M` the largest
+/// row norm of the two nets and `eps` the storage type's. A step adds at most `5 eps M`, the chains
+/// have at most `degree - 1` steps, none amplifies, and row `m` weighs their two errors by
+/// `alpha_m` and `1 - alpha_m`; the residual's own rounding and its allowance add at most `5 eps M`
+/// and `8 eps M`. So `change <= (1 + (rank + 1) v') d + (5 degree + 8) eps M`, `v'` the epsilon of
+/// `double`, to first order: a tolerance of `(1 + (rank + 1) v') d` plus the floor of
+/// `roundoff_deviation_floor`, `8 (degree + 1) eps M`, removes the copy. For a copy just inserted,
+/// into a class whose knots are stored equal, `d` is the insertion's rounding; that the floor alone
+/// removes it is observed, not proved.
 ///
 /// Args:
 ///     degree (int): Polynomial degree.
@@ -925,15 +926,15 @@ struct FirstCopy {
 ///     multiplicity (int): The multiplicity of that class, at most `degree`.
 ///
 /// Returns:
-///     FirstCopy<T>: The rows that replace those of the net, and the bound.
+///     OneCopy<T>: The rows that replace those of the net, and the bound.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed): the preconditions of
 ///     `remove_knot_kernel`. For general use, call `remove_knot_1d`.
 template <StorageFloat T>
-[[nodiscard]] FirstCopy<T> remove_first_copy(int degree, std::span<const T> knots,
-                                             mdview<const T, 2> ctrl, std::size_t knot_index,
-                                             int multiplicity) {
+[[nodiscard]] OneCopy<T> remove_one_copy(int degree, std::span<const T> knots,
+                                         mdview<const T, 2> ctrl, std::size_t knot_index,
+                                         int multiplicity) {
   const std::size_t rank = ctrl.extent(1);
   const auto p = static_cast<std::size_t>(degree);
   const std::size_t first = knot_index - p;
@@ -946,7 +947,7 @@ template <StorageFloat T>
            (static_cast<double>(knots[i + p + 1]) - lo);
   };
 
-  FirstCopy<T> out{.rows = std::vector<T>((last - first + 2) * rank), .change = 0.0};
+  OneCopy<T> out{.rows = std::vector<T>((last - first + 2) * rank), .change = 0.0};
   const auto fine = [&ctrl, rank](std::size_t i) {
     return std::span<const T>(ctrl.data_handle() + i * rank, rank);
   };
@@ -1009,7 +1010,8 @@ template <StorageFloat T>
     }
     const double magnitude = std::sqrt(sq_right) + std::sqrt(sq_left);
     const double rounding = tolerance::get_strict<double>() * magnitude;
-    const double change = std::sqrt(sq) * norm_rounding + rounding;
+    const double distance = std::sqrt(sq) * norm_rounding;
+    const double change = distance + rounding;
     if (std::isnan(change)) {
       out.change = change;
       break;
@@ -1019,13 +1021,67 @@ template <StorageFloat T>
   return out;
 }
 
+/// Remove a knot up to `num` times, each copy while the bound on its change is within `tol`.
+///
+/// Each copy is removed by `remove_one_copy` from the net the one before it left, so each moves the
+/// spline by at most `tol`, rounding included. The deviation of A5.8's later passes is no such
+/// bound: a later copy it accepts can move the net by more.
+///
+/// Args:
+///     degree (int): Polynomial degree.
+///     knots (std::span<const T>): Knot vector, `n + degree + 2` entries.
+///     ctrl (mdview<const T, 2>): Control points, extents `(n + 1, rank)`.
+///     knot_index (std::size_t): The index `r` of the last knot of the class.
+///     multiplicity (int): The multiplicity of that class, at most `degree`.
+///     num (int): The most removals to attempt, at most `multiplicity`.
+///     tol (double): The largest change of the net that one removal may make.
+///
+/// Returns:
+///     RemovalResult<T>: The knots, the control points and the number of removals.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): the preconditions of
+///     `remove_knot_kernel`. For general use, call `remove_knot_1d`.
+template <StorageFloat T>
+[[nodiscard]] RemovalResult<T> remove_copies_by_change(int degree, std::span<const T> knots,
+                                                       mdview<const T, 2> ctrl,
+                                                       std::size_t knot_index, int multiplicity,
+                                                       int num, double tol) {
+  const std::size_t rank = ctrl.extent(1);
+  std::vector<T> kept(knots.begin(), knots.end());
+  std::vector<T> rows(ctrl.data_handle(), ctrl.data_handle() + ctrl.extent(0) * rank);
+  const auto row = [&rows, rank](std::size_t i) {
+    return rows.begin() + static_cast<std::ptrdiff_t>(i * rank);
+  };
+  int removals = 0;
+  while (removals < num) {
+    const std::size_t r = knot_index - static_cast<std::size_t>(removals);
+    const int s = multiplicity - removals;
+    const OneCopy<T> copy =
+        remove_one_copy<T>(degree, std::span<const T>(kept),
+                           mdview<const T, 2>(rows.data(), rows.size() / rank, rank), r, s);
+    if (!(copy.change <= tol)) {  // a NaN bound is refused
+      break;
+    }
+    // The copy's rows end where the row after them moves down.
+    std::ranges::copy(copy.rows, row(r - static_cast<std::size_t>(degree) - 1));
+    const std::size_t dropped = r - static_cast<std::size_t>(s) + 1;
+    rows.erase(row(dropped), row(dropped + 1));
+    kept.erase(kept.begin() + static_cast<std::ptrdiff_t>(r));
+    ++removals;
+  }
+  NdArray<T> coarse({rows.size() / rank, rank}, for_overwrite);
+  std::ranges::copy(rows, coarse.data());
+  return RemovalResult<T>{std::move(kept), std::move(coarse), removals};
+}
+
 /// Remove a single knot value up to `num` times from a 1D B-spline.
 ///
 /// Implements Algorithm A5.8 from *The NURBS Book* (Piegl and Tiller, 1997). Each removal is
-/// accepted only if the resulting geometric deviation does not exceed `tol`; under
-/// `RemovalBudget::fixed`, a first copy whose deviation does is tried again by `remove_first_copy`,
-/// whose own bound on the change then decides, since the deviation can be the rounding of the net
-/// amplified by a factor exponential in the degree.
+/// accepted only if the resulting geometric deviation does not exceed `tol`. Under
+/// `RemovalBudget::fixed`, a first copy whose deviation does exceed it is left to
+/// `remove_copies_by_change`, with the copies after it: that deviation can be the rounding of the
+/// net amplified by a factor exponential in the degree.
 ///
 /// Arithmetic. The knots are of the storage type and so are the control points; the blending
 /// weights `alpha` are formed in `double` from the (exact) value and the knots, and every control
@@ -1041,8 +1097,8 @@ template <StorageFloat T>
 ///     multiplicity (int): The multiplicity `s` of that class, `1 <= s <= degree + 1`.
 ///     num (int): The most removals to attempt. **Load-bearing for memory safety**: see the note.
 ///     tol (double): The largest Euclidean distance between the two intermediate control-point
-///         approximations that still accepts a removal (or, for a first copy, the largest change of
-///         `remove_first_copy`); under `RemovalBudget::roundoff_floor`, the
+///         approximations that still accepts a removal (or the largest change, where
+///         `remove_copies_by_change` grades it); under `RemovalBudget::roundoff_floor`, the
 ///         first-copy floor, which pass `t` multiplies by `removal_floor_growth`, and which the
 ///         first pass also accepts on `removal_change_bound` (see `removal_floor_safety`).
 ///     budget (RemovalBudget): How `tol` is applied to each pass. Defaults to
@@ -1269,7 +1325,7 @@ template <StorageFloat T>
     // settled by the change bound instead (rationale in `removal_floor_safety`). Only the first
     // copy: later copies keep the grading by `removal_floor_growth` (the factor `kappa_t /
     // kappa_0`), and the bound there would change what a test pins, that a copy whose norm ratio is
-    // below 1 is graded at the first-copy floor (the default equal to the explicit floor).
+    // below 1 is graded at the first-copy floor (the default equal there to the explicit floor).
     if (!accepted && t == 0 && budget == RemovalBudget::roundoff_floor) {
       std::vector<T> rows = wc;
       write_back(rows);
@@ -1277,23 +1333,10 @@ template <StorageFloat T>
       accepted = change_bound_within<T>(degree, knots, ctrl, coarse, outside, tol);
     }
 
-    // The first copy under a tolerance as given. At multiplicity `degree + 1` there is no row to
-    // reconstruct (`last < first`), and the deviation is the change itself.
+    // The first copy under a tolerance as given: the change settles it, and the copies after it. At
+    // multiplicity `degree + 1` there is no row to reconstruct (`last < first`).
     if (!accepted && t == 0 && budget == RemovalBudget::fixed && last >= first) {
-      const FirstCopy<T> copy = remove_first_copy<T>(degree, knots, ctrl, knot_index, multiplicity);
-      accepted = copy.change <= tol;
-      if (accepted) {
-        // Its rows, `off` to `last`, in place of A5.8's, leaving free the middle row, which a later
-        // pass takes to be the one removed.
-        const Index gap = first + (last - first + 1) / 2;
-        for (Index k = first; k < last; ++k) {
-          const Index to = k < gap ? k : k + 1;
-          for (std::size_t d = 0; d < rank; ++d) {
-            at(temp, to - off, d) = copy.rows[static_cast<std::size_t>(k - off) * rank + d];
-          }
-        }
-        pass_gap_lo = gap;
-      }
+      return remove_copies_by_change<T>(degree, knots, ctrl, knot_index, multiplicity, num, tol);
     }
 
     if (!accepted) {
@@ -1420,7 +1463,7 @@ template <StorageFloat T, std::invocable<std::size_t> Knot>
 ///         to the multiplicity capped at the degree.
 ///     tol_space (double): Absolute parametric tolerance for the knot comparisons.
 ///     tol_deviation (double): The largest control-point deviation an accepted removal may have
-///         (for a first copy, the deviation or the change of `detail::remove_first_copy`), already
+///         (or change, where `detail::remove_copies_by_change` grades it), already
 ///         in the units the kernel measures in (homogeneous for a rational spline; see the
 ///         file note). Infinity accepts every removal. Under `RemovalBudget::roundoff_floor`, the
 ///         first-copy floor of `roundoff_deviation_floor`.

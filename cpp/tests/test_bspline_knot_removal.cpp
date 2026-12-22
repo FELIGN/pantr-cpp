@@ -1131,3 +1131,34 @@ TEST_CASE_TEMPLATE("knot removal: an explicit tolerance at the floor removes at 
     }
   }
 }
+
+TEST_CASE_TEMPLATE("knot removal: repeated copies graded on their change leave in one call", T,
+                   double, float) {
+  // Oracles as above, for the copies after a first one the deviation of A5.8 refuses: the knots
+  // before the insertion, and the whole net for the sweep. The degrees give an even and an odd
+  // number of rows to reconstruct.
+  for (const int p : {30, 41, 70}) {
+    CAPTURE(p);
+    const std::vector<Dir> dirs = {Dir{clamped(p, std::vector<double>{0.6}), p}};
+    const bs::Bspline<T> original =
+        bspline_test::scaled<T>(make_spline<T>(dirs, 2, false, 213U), 1.0 / 3.0);
+    const bs::Bspline<T> inserted = insert_in<T>(original, 0, {0.25, 0.25, 0.25});
+    const double floor =
+        (std::max)(bs::roundoff_deviation_floor<T>(original.control_points(), 2, p, 1),
+                   bs::roundoff_deviation_floor<T>(inserted.control_points(), 2, p, 1));
+    // Each removal hands the next a net off by its own rounding, within a floor, and the change of
+    // the next is at most `degree` times that.
+    const double tol = p * floor;
+    const std::vector<double> value = {0.25};
+    const OneAtATime<T> expected =
+        one_at_a_time<T>(inserted, value, std::nullopt, tol, bs::RemovalBudget::fixed);
+    const OneAtATime<T> actual =
+        swept<T>(inserted, value, std::nullopt, tol, bs::RemovalBudget::fixed);
+    CHECK(expected.removals == std::vector<int>{3});
+    CHECK(expected.knots == knots_of<T>(original, 0));
+    CHECK(actual.removals == expected.removals);
+    CHECK(actual.knots == expected.knots);
+    REQUIRE(actual.ctrl.size() == expected.ctrl.size());
+    CHECK(max_difference<T>(sp(actual.ctrl), sp(expected.ctrl)) <= tol);
+  }
+}

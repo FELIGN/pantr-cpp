@@ -1192,21 +1192,102 @@ class TestExplicitToleranceIsHonoredDownToItsFloor:
                     assert _exact_net_change(fine, result, r) <= tol, f"tol {tol}"
         assert accepted > 0
 
-    def test_near_equal_copies_are_graded_at_the_stored_knot(self) -> None:
-        """Two stored knots within the space's tolerance: the removal still keeps to ``tol``.
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize("degree", [30, 41, 70])
+    def test_every_inserted_copy_comes_out_in_one_call(
+        self, degree: int, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """Three copies inserted on a curve, a rational curve and a surface leave in one call.
 
-        Oracle: the exact re-insertion of the stored knot removed. The other knot of the class
-        then has a small non-zero weight in it, which a formula for exact copies leaves out.
+        Oracle: the knots before the insertion, and the net before it. The nets agree to the
+        rounding a removal adds, at most the floor per copy; the scale is that of values up to 1.
         """
-        degree = 30
-        near = 0.25 + 2.0**-51
-        knots = np.concatenate([np.zeros(degree + 1), [0.25, near, 0.5], np.ones(degree + 1)])
+        eps = float(np.finfo(dtype).eps)
+        curve = _identity_curve(degree, dtype)
+        line = BsplineSpace1D(np.array([0.0, 0.0, 1.0, 1.0], dtype=dtype), 1)
+        ctrl = np.asarray(curve.control_points)
+        surface = Bspline(
+            BsplineSpace([curve.space.spaces[0], line]), np.stack([ctrl, 1.0 - ctrl], axis=1)
+        )
+        weights = np.random.default_rng(degree).uniform(0.5, 1.0, ctrl.shape).astype(dtype)
+        homogeneous = np.hstack([np.multiply(ctrl, weights), weights]).astype(dtype)
+        rational = Bspline(curve.space, homogeneous, is_rational=True)
+        tol = 100.0 * (degree + 1) * eps
+        for original, bare in (
+            (curve, [0.25] * 3),
+            (rational, [0.25] * 3),
+            (surface, [[0.25] * 3, None]),
+        ):
+            inserted = original.insert_knots(bare)
+            at = 0.25 if original.dim == 1 else [0.25, None]
+            removed = inserted.remove_knots(at, tol=tol)
+            np.testing.assert_array_equal(
+                removed.space.spaces[0].knots, original.space.spaces[0].knots
+            )
+            t = np.linspace(0.0, 1.0, 33, dtype=dtype)
+            points = t if original.dim == 1 else np.stack([t, t[::-1]], axis=1)
+            np.testing.assert_allclose(
+                np.asarray(removed.evaluate(points), dtype=np.float64),
+                np.asarray(original.evaluate(points), dtype=np.float64),
+                rtol=0.0,
+                atol=4.0 * tol,
+            )
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize("degree", [30, 41])
+    def test_each_copy_of_one_call_moves_the_net_within_the_tolerance(
+        self, degree: int, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """Where the first copy is graded on its change, so is each later one, and it keeps to it.
+
+        Oracle: each step of the call, as stored, inserted back in rational arithmetic. The net is
+        off the coarse space, so a tolerance may stop the call after any number of copies.
+        """
+        copies = 3
+        inserted = _identity_curve(degree, dtype).insert_knots([0.25] * copies)
+        rng = np.random.default_rng(213)
+        bent = np.array(inserted.control_points)
+        bent += rng.uniform(-1.0e-4, 1.0e-4, bent.shape).astype(dtype)
+        fine = Bspline(inserted.space, bent)
+        size = fine.space.spaces[0].knots.size
+        counts = set()
+        for tol in np.logspace(-5, -2, 31):
+            before = fine
+            for num in range(1, copies + 1):
+                after = fine.remove_knots(0.25, num=num, tol=float(tol))
+                if after.space.spaces[0].knots.size != size - num:
+                    break
+                assert _exact_net_change(before, after, degree + copies - num + 1) <= tol
+                before = after
+            counts.add(size - before.space.spaces[0].knots.size)
+        assert counts == {0, 1, 2, 3}, "the premise: the call stops after every count"
+
+    def test_near_equal_copies_are_graded_at_the_stored_knot(self) -> None:
+        """Two stored knots a few ulps apart: the row only the stored knots move is counted.
+
+        The knot removed is the later of the class, and the earlier one then has a small non-zero
+        weight in the re-insertion; the row it moves is past those the removal solves for. The net
+        jumps there, so that row carries the largest change, twice its weight. Oracle: that weight,
+        and the exact change of an accepted removal.
+        """
+        degree = 70
+        near = 0.25 + 2.0**-21
+        coarse_knots = np.concatenate([np.zeros(degree + 1), [0.25, 0.5], np.ones(degree + 1)])
+        knots = np.sort(np.append(coarse_knots, near)).astype(np.float32)
         space = BsplineSpace1D(knots, degree, snap_knots=False)
         np.testing.assert_array_equal(space.knots, knots)
-        ctrl = np.asarray(get_greville_abscissae(space)).reshape(-1, 1)
+        r = degree + 2
+        a = _insertion_weights(knots, degree, r)
+        values = np.random.default_rng(213).uniform(-1.0, 1.0, degree + 3)
+        values[r - 2 : r] = -1.0, 1.0
+        coarse = [*(Fraction(float(x)) for x in values), Fraction(0)]
+        net = [a[k] * coarse[k] + (1 - a[k]) * coarse[k - 1] for k in range(len(a))]
+        ctrl = np.array([float(x) for x in net], dtype=np.float32).reshape(-1, 1)
         fine = Bspline(BsplineSpace([space]), ctrl)
 
-        result = fine.remove_knots(0.25, num=1, tol=1.0e-12)
-
-        assert result.space.spaces[0].knots.size == knots.size - 1
-        assert _exact_net_change(fine, result, degree + 2) <= 1.0e-12
+        jump_row = 2.0 * float(a[r - 1])  # what the net moves at the row past those solved for
+        loose = fine.remove_knots(0.25, num=1, tol=1.01 * jump_row)
+        assert loose.space.spaces[0].knots.size == knots.size - 1
+        assert 0.99 * jump_row <= _exact_net_change(fine, loose, r) <= 1.01 * jump_row
+        kept = fine.remove_knots(0.25, num=1, tol=0.9 * jump_row)
+        assert kept.space.spaces[0].knots.size == knots.size
