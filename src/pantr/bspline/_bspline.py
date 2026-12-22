@@ -1056,7 +1056,8 @@ class Bspline:
                 are stored equal).
                 Rounding also sets the smallest ``tol`` that can be honored: a first copy
                 is removed whenever its removal, which leaves one control point unmatched,
-                moves the net by at most ``tol`` less the floor ``8 * (degree + 1) * eps *
+                moves the net by at most ``tol`` (the root sum of squares over the ``n``
+                control points tested at once) less the floor ``8 * (degree + 1) * eps *
                 scale * sqrt(n)`` (and less the relative rounding of that distance).
                 ``eps`` is the machine epsilon of the B-spline's dtype, ``n`` is as below,
                 and ``scale`` is as below but the larger of its values on the nets with

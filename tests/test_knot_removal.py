@@ -1108,8 +1108,9 @@ class TestExplicitToleranceIsHonoredDownToItsFloor:
         """At ``tol`` just above ``8 (degree + 1) eps scale`` every inserted copy comes out.
 
         Oracle: the knots before the insertion; the copy is redundant by construction, to the
-        rounding of the insertion, which the floor's derivation counts. The scale is the larger of
-        those of the nets with and without the copy, as the docstring states it.
+        rounding of the insertion. That the floor covers that rounding is observed, not proved.
+        The scale is the larger of those of the nets with and without the copy, as the docstring
+        states it.
         """
         from pantr._testing import roundoff_deviation_floor  # noqa: PLC0415
 
@@ -1199,8 +1200,9 @@ class TestExplicitToleranceIsHonoredDownToItsFloor:
     ) -> None:
         """Three copies inserted on a curve, a rational curve and a surface leave in one call.
 
-        Oracle: the knots before the insertion, and the net before it. The nets agree to the
-        rounding a removal adds, at most the floor per copy; the scale is that of values up to 1.
+        Oracle: the knots and the values before the insertion. Each of the three removals moves the
+        spline by at most ``tol``, and the insertion and the evaluation round by far less than a
+        fourth ``tol``.
         """
         eps = float(np.finfo(dtype).eps)
         curve = _identity_curve(degree, dtype)
@@ -1262,13 +1264,30 @@ class TestExplicitToleranceIsHonoredDownToItsFloor:
             counts.add(size - before.space.spaces[0].knots.size)
         assert counts == {0, 1, 2, 3}, "the premise: the call stops after every count"
 
+    def test_a_change_whose_square_underflows_is_not_accepted(self) -> None:
+        """A copy a tiny net needs stays at a ``tol`` a millionth of the change.
+
+        Oracle: scale invariance, with the premise that the same net at unit scale keeps the copy.
+        The squares of the change are below the smallest ``float64`` at the small scale.
+        """
+        inserted = _identity_curve(30, np.float64).insert_knots([0.25])
+        shape = np.asarray(inserted.control_points).shape
+        ctrl = np.random.default_rng(213).uniform(-1.0, 1.0, shape)
+        change, _ = _smallest_one_row_change(Bspline(inserted.space, ctrl), 31)
+        for scale in (1.0, 1.0e-162):
+            fine = Bspline(inserted.space, scale * ctrl)
+            kept = fine.remove_knots(0.25, tol=1.0e-6 * change * scale)
+            np.testing.assert_array_equal(kept.space.spaces[0].knots, fine.space.spaces[0].knots)
+
     def test_near_equal_copies_are_graded_at_the_stored_knot(self) -> None:
         """Two stored knots a few ulps apart: the row only the stored knots move is counted.
 
         The knot removed is the later of the class, and the earlier one then has a small non-zero
         weight in the re-insertion; the row it moves is past those the removal solves for. The net
         jumps there, so that row carries the largest change, twice its weight. Oracle: that weight,
-        and the exact change of an accepted removal.
+        and the exact change of an accepted removal. The tolerances are below the documented
+        floor, a worst case; the other rows' changes are the rounding of the stored net, about a
+        fiftieth of that row's here.
         """
         degree = 70
         near = 0.25 + 2.0**-21

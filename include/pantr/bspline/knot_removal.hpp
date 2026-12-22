@@ -906,17 +906,19 @@ struct OneCopy {
 /// each weight is off by at most `3 v` relative, which with the products and the sum leaves at most
 /// `5 v (||Q_k|| + ||Q_{k-1}||)`; `get_strict<double>` (`8 v`) times those norms is added. The
 /// norm's own rounding, and the difference's, are relative to the result: `(rank + 1) eps` of it.
-/// These hold to first order in `v`, and barring overflow and underflow.
+/// These hold to first order in `v`. A square that underflows loses less than the smallest normal
+/// number `w`, so the sum loses less than `rank w` and the norm less than `sqrt(rank w)`, which is
+/// added; one that overflows makes the bound infinite or NaN, which refuses the copy.
 ///
 /// **The floor.** Let `d` be what equation `m` is missed by in exact arithmetic, `M` the largest
 /// row norm of the two nets and `eps` the storage type's. A step adds at most `5 eps M`, the chains
 /// have at most `degree - 1` steps, none amplifies, and row `m` weighs their two errors by
 /// `alpha_m` and `1 - alpha_m`; the residual's own rounding and its allowance add at most `5 eps M`
 /// and `8 eps M`. So `change <= (1 + (rank + 1) v') d + (5 degree + 8) eps M`, `v'` the epsilon of
-/// `double`, to first order: a tolerance of `(1 + (rank + 1) v') d` plus the floor of
-/// `roundoff_deviation_floor`, `8 (degree + 1) eps M`, removes the copy. For a copy just inserted,
-/// into a class whose knots are stored equal, `d` is the insertion's rounding; that the floor alone
-/// removes it is observed, not proved.
+/// `double`, to first order, barring overflow and underflow, and where the knots of the class are
+/// stored equal: a tolerance of `(1 + (rank + 1) v') d` plus the floor of
+/// `roundoff_deviation_floor`, `8 (degree + 1) eps M`, removes the copy. For a copy just inserted
+/// `d` is the insertion's rounding; that the floor alone removes it is observed, not proved.
 ///
 /// Args:
 ///     degree (int): Polynomial degree.
@@ -987,6 +989,8 @@ template <StorageFloat T>
   };
   const double norm_rounding =
       1.0 + static_cast<double>(rank + 1) * std::numeric_limits<double>::epsilon();
+  const double underflow =
+      std::sqrt(static_cast<double>(rank) * (std::numeric_limits<double>::min)());
   for (std::size_t k = first; k < knot_index; ++k) {
     const double alpha = weight(k);
     const std::span<const T> right = after(k);
@@ -1011,7 +1015,7 @@ template <StorageFloat T>
     const double magnitude = std::sqrt(sq_right) + std::sqrt(sq_left);
     const double rounding = tolerance::get_strict<double>() * magnitude;
     const double distance = std::sqrt(sq) * norm_rounding;
-    const double change = distance + rounding;
+    const double change = distance + rounding + underflow;
     if (std::isnan(change)) {
       out.change = change;
       break;
@@ -1114,20 +1118,22 @@ template <StorageFloat T>
 ///     `remove_knot_1d`.
 ///
 ///     **Preconditions on `multiplicity` and `num`, memory safety and not merely correctness:**
-///     `multiplicity <= degree + 1` and `2 * num <= degree + multiplicity`. The scratch buffer
-///     `temp` is sized `(2 degree + 1, rank)` once, before the removal loop. Pass `t` writes up to
-///     row `last + 1 - off` with `off = first - 1`; since `first` decreases and `last` increases by
-///     one per pass, that highest row is `degree - s + 2 t + 2`, growing by two each time. Keeping
-///     it within `2 degree` gives `t <= (degree + s - 2) / 2` for the final pass `t = num - 1`,
-///     which is the bound on `num`. The lowest row it writes is the seed row `degree - s + 2` of
-///     the first pass (`t = 0`), which is negative from `s = degree + 3` (a write below `temp`) and
-///     zero at `s = degree + 2` (the seed of the left end overwritten): `s <= degree + 1` keeps it
-///     at 1 or above. The same passes read control rows `off` and `last + 1`, which the
-///     precondition on `knot_index` keeps inside `[0, n]`: `off >= s - num >= 0` and `last + 1 <=
-///     r <= n`. `remove_knot_1d` establishes all three by refusing a knot of multiplicity above
-///     `degree + 1`, by capping `num` at `min(multiplicity, degree)`, which implies the bound on
-///     `num` and is one removal conservative for some pairs (`degree = 4`, `multiplicity = 2` would
-///     admit `num = 3`), and by refusing a knot that is not strictly inside the domain.
+///     `multiplicity <= degree + 1`, `2 * num <= degree + multiplicity` and, under
+///     `RemovalBudget::fixed`, `num <= multiplicity` (`remove_copies_by_change` reads outside the
+///     net past the last copy). The scratch buffer `temp` is sized `(2 degree + 1, rank)` once,
+///     before the removal loop. Pass `t` writes up to row `last + 1 - off` with `off = first - 1`;
+///     since `first` decreases and `last` increases by one per pass, that highest row is `degree -
+///     s + 2 t + 2`, growing by two each time. Keeping it within `2 degree` gives `t <= (degree + s
+///     - 2) / 2` for the final pass `t = num - 1`, which is the bound on `num`. The lowest row it
+///     writes is the seed row `degree - s + 2` of the first pass (`t = 0`), which is negative from
+///     `s = degree + 3` (a write below `temp`) and zero at `s = degree + 2` (the seed of the left
+///     end overwritten): `s <= degree + 1` keeps it at 1 or above. The same passes read control
+///     rows `off` and `last + 1`, which the precondition on `knot_index` keeps inside `[0, n]`:
+///     `off >= s - num >= 0` and `last + 1 <= r <= n`. `remove_knot_1d` establishes all three by
+///     refusing a knot of multiplicity above `degree + 1`, by capping `num` at `min(multiplicity,
+///     degree)`, which implies the bound on `num` and is one removal conservative for some pairs
+///     (`degree = 4`, `multiplicity = 2` would admit `num = 3`), and by refusing a knot that is not
+///     strictly inside the domain.
 template <StorageFloat T>
 [[nodiscard]] RemovalResult<T> remove_knot_kernel(int degree, std::span<const T> knots,
                                                   mdview<const T, 2> ctrl, double knot_value,
