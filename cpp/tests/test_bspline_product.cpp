@@ -107,6 +107,9 @@
 #include <pantr/linalg/dense.hpp>
 #include <pantr/tolerance.hpp>
 
+#include <Eigen/Core>
+#include <Eigen/SVD>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -117,6 +120,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -2846,4 +2851,376 @@ TEST_CASE(
       pantr::bspline::detail::boundary_multiplicities<float>(space, space.tolerance());
   CHECK(start == 1);
   CHECK(end == 1);
+}
+
+namespace {
+
+/// The open product knots of a uniform unclamped degree-`p` operand over `p + 1` intervals of
+/// `[0, 1]` times itself: degree `2 p`, each interior breakpoint `j / (p + 1)` repeated `p + 1`
+/// times, and `2 p + 1` copies of each end. The breakpoints are not dyadic, so they are rounded.
+template <class T>
+std::vector<T> uniform_open_product_knots(int p) {
+  std::vector<T> knots(static_cast<std::size_t>(2 * p + 1), T(0));
+  for (int j = 1; j <= p; ++j) {
+    const auto x = static_cast<T>(static_cast<double>(j) / static_cast<double>(p + 1));
+    knots.insert(knots.end(), static_cast<std::size_t>(p + 1), x);
+  }
+  knots.insert(knots.end(), static_cast<std::size_t>(2 * p + 1), T(1));
+  return knots;
+}
+
+/// The open product knots behind the unclamped direction `s` of a product: its interior
+/// breakpoints with their multiplicities and `degree + 1` copies of each domain end.
+template <class T>
+std::vector<T> open_knots_of(const bs::BsplineSpace1D<T>& s) {
+  const auto [knots, mults] = s.unique_knots_and_multiplicity(true);
+  const auto ends = static_cast<std::size_t>(s.degree()) + 1;
+  std::vector<T> out(ends, knots.front());
+  for (std::size_t i = 1; i + 1 < knots.size(); ++i) {
+    out.insert(out.end(), static_cast<std::size_t>(mults[i]), knots[i]);
+  }
+  out.insert(out.end(), ends, knots.back());
+  return out;
+}
+
+/// The system `ghost_to_open` forms for an unclamped target, dense, with its block sizes.
+template <class T>
+struct UnclampedSystem {
+  bs::detail::OsloRows<T> chain;
+  la::RowMatrix<T> dense;
+  Eigen::Index n_left;
+  Eigen::Index n_right;
+};
+
+template <class T>
+UnclampedSystem<T> unclamped_system(const std::vector<T>& open, int r,
+                                    bs::detail::EndMultiplicities ends, double class_tol) {
+  auto [ghost, chain] = bs::detail::ghost_to_open<T>(open, r, ends, class_tol);
+  const auto cols = static_cast<Eigen::Index>(ghost.size()) - r - 1;
+  const la::BandedRows<T> view{
+      .values = std::span<const T>(chain.alphas.data(), chain.alphas.size()),
+      .first_col = std::span<const std::int64_t>(chain.first_col),
+      .width = static_cast<Eigen::Index>(chain.alphas.shape()[1]),
+      .cols = cols};
+  la::RowMatrix<T> dense = la::detail::to_dense<T>(view);
+  return {.chain = std::move(chain),
+          .dense = std::move(dense),
+          .n_left = r + 1 - ends.start,
+          .n_right = r + 1 - ends.end};
+}
+
+/// Check that the system is square and `diag(U_L, I, U_R)`, `U_L` upper and `U_R` lower
+/// triangular (the knot-counting argument's form; the solve needs only the blocks), each entry
+/// outside the blocks within the unit roundoff `u` of `T` of the identity's. The solve reads the
+/// system as that form, so an entry off by `delta` that it ignores changes the residual, hence the
+/// converted values, by `delta` times a coefficient: `u` keeps that at the order of the
+/// solution's own rounding to `T`.
+template <class T>
+void expect_end_block_form(const UnclampedSystem<T>& sys) {
+  const la::RowMatrix<T>& a = sys.dense;
+  REQUIRE(a.rows() == a.cols());
+  const Eigen::Index n = a.rows();
+  REQUIRE(sys.n_left + sys.n_right < n);
+  const double u = unit_roundoff<T>();
+  // Counted, then checked once: a dense system of degree 80 has millions of entries.
+  std::size_t off = 0;
+  std::pair<Eigen::Index, Eigen::Index> first_off{-1, -1};
+  for (Eigen::Index i = 0; i < n; ++i) {
+    for (Eigen::Index j = 0; j < n; ++j) {
+      const bool in_left = i < sys.n_left && j < sys.n_left && j >= i;
+      const bool in_right = i >= n - sys.n_right && j >= n - sys.n_right && j <= i;
+      if (in_left || in_right) {
+        continue;
+      }
+      const double want = i == j && i >= sys.n_left && i < n - sys.n_right ? 1.0 : 0.0;
+      if (!(std::abs(static_cast<double>(a(i, j)) - want) <= u)) {
+        first_off = off == 0 ? std::pair{i, j} : first_off;
+        ++off;
+      }
+    }
+  }
+  CAPTURE(first_off.first);
+  CAPTURE(first_off.second);
+  CHECK(off == 0);
+}
+
+/// A deterministic right-hand side in `[-1, 1)`, `(rows, cols)`, from a 64-bit linear congruential
+/// generator (Knuth's MMIX constants): the same values on every platform, unlike a standard
+/// distribution.
+template <class T>
+la::RowMatrix<T> lcg_matrix(Eigen::Index rows, Eigen::Index cols, std::uint64_t seed) {
+  la::RowMatrix<T> out(rows, cols);
+  std::uint64_t state = seed;
+  for (Eigen::Index i = 0; i < rows; ++i) {
+    for (Eigen::Index c = 0; c < cols; ++c) {
+      state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+      out(i, c) = static_cast<T>(std::ldexp(static_cast<double>(state >> 11U), -52) - 1.0);
+    }
+  }
+  return out;
+}
+
+/// Unclamped operands of degree 2 on `[0, 1]` clamped at one end: a product with either is
+/// clamped at that end, so its end block there is empty.
+const Dir kLeftClamped{{0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5}, 2};
+const Dir kRightClamped{{-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0}, 2};
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("product: an unclamped conversion's system is the identity but its end blocks",
+                   T, double, float) {
+  // Issue #190: the unclamped conversion copies the middle of its system and solves only the two
+  // end blocks, which is right only if the system has that form. Oracle: the knot-counting
+  // argument in `design/port_design.md` (section 6), which says the conversion's system is
+  // `diag(U_L, I, U_R)` with triangular blocks of `r + 1 - m` rows at an end of multiplicity `m`
+  // (the multiplicities of `boundary_cases()` are worked by hand). Checked on every unclamped case
+  // of `boundary_cases()` at both placements (asymmetric ends included), on operands clamped at
+  // one end (an empty block), and on the uniform operands of degree 20 and 40 whose breakpoints
+  // are not dyadic.
+  std::vector<std::tuple<std::string, Dir, Dir, std::pair<std::int64_t, std::int64_t>>> cases;
+  for (const BoundaryCase& c : boundary_cases()) {
+    if (c.want == Boundary::unclamped) {
+      cases.emplace_back(c.name, c.f, c.g, c.ends);
+    }
+  }
+  REQUIRE(cases.size() == 6);
+  // `kLeftClamped` by `kUnc3`: start `max(3 + 3, 1 + 2) = 6 = r + 1`, end `max(1 + 3, 1 + 2) = 4`.
+  cases.emplace_back("left clamped by unclamped", kLeftClamped, kUnc3, std::pair{6, 4});
+  cases.emplace_back("right clamped by unclamped", kRightClamped, kUnc3, std::pair{4, 6});
+  for (const Placement pl : kPlacements) {
+    for (const auto& [name, fd, gd, want_ends] : cases) {
+      CAPTURE(name);
+      CAPTURE(pl.a);
+      const bs::Bspline<T> f = make_spline<T>({placed(fd, pl)}, 1, false, 13U);
+      const bs::Bspline<T> g = make_spline<T>({placed(gd, pl)}, 1, false, 14U);
+      const bs::BsplineSpace1D<T> s = dir_space<T>(bs::multiply<T>(f, g), 0);
+      const auto [start, end] = end_multiplicities<T>(s);
+      const UnclampedSystem<T> sys = unclamped_system<T>(
+          open_knots_of<T>(s), s.degree(), {.start = start, .end = end}, s.tolerance());
+      CHECK(sys.n_left == s.degree() + 1 - want_ends.first);
+      CHECK(sys.n_right == s.degree() + 1 - want_ends.second);
+      expect_end_block_form<T>(sys);
+    }
+  }
+  for (const int p : {20, 40}) {
+    CAPTURE(p);
+    const std::vector<T> open = uniform_open_product_knots<T>(p);
+    const bs::BsplineSpace1D<T> space(std::span<const T>(open), 2 * p);
+    const UnclampedSystem<T> sys =
+        unclamped_system<T>(open, 2 * p, {.start = p + 1, .end = p + 1}, space.tolerance());
+    REQUIRE(sys.n_left == p);
+    expect_end_block_form<T>(sys);
+  }
+}
+
+TEST_CASE_TEMPLATE(
+    "product: an unclamped conversion drops exactly the end blocks' small directions", T, double,
+    float) {
+  // Issue #190: each end block is truncated at numpy's cutoff for the block's size, and in `float`
+  // never below `eps(float)` relative. A cutoff for the whole system's size drops directions the
+  // block's keeps, and without the floor the `float` conversion keeps directions it drops.
+  //
+  // Oracle: the truncation rule `unclamped_end_cutoff` states, read on each end block's own SVD: a
+  // singular direction with `s <= max(k eps(double), eps(T)) s_max` (`k` the block's size, `s_max`
+  // its largest singular value) has no component in the solution, and a direction above it has
+  // its least-squares one. Uniform degree 40 over 41 intervals: the end blocks' singular values
+  // reach far below `eps(double) s_max`, and the knots are not dyadic. Premises, checked, each
+  // counting only directions whose least-squares component is more than twice the bounds below:
+  // in `double`, some kept direction lies at or below `n eps(double) s_max`, `n` the system's
+  // size, which a cutoff for the whole system drops (at the system's own largest singular value
+  // too, which is at least the block's); in `float`, some dropped direction lies above
+  // `k eps(double) s_max`, which the cutoff without the floor keeps. The oracle reads the
+  // directions off the same thin `BDCSVD` of the same block in `double` that
+  // `truncated_svd_solve` computes; another SVD in either would move the directions near the
+  // cutoff, and this test with them. The synthetic test below pins the cutoff's value.
+  //
+  // Bound on a dropped direction's component of the solution `x` (one column): the solution is
+  // `V y` in double rounded to `T`. Rounding to `T` moves it by at most `u_T |x|_2`; the product
+  // `V y`, `k` terms a row, is within `k u |V| |y|` of exact, at most `k sqrt(k) u |x|_2` in the
+  // 2-norm; the computed `V`'s columns are orthonormal within `k u` (a backward-stable SVD, the
+  // constant admitted as 1, a heuristic); and the test's own dot product `v_i^T x` adds `k u
+  // |x|_2`. So the component is at most `(u_T + (k sqrt(k) + 2 k) u) |x|_2`, `u` that of double. A
+  // kept direction's component is `u_i^T b / s_i` (`b` the block's right-hand side) to within that
+  // bound plus the rounding of that quotient, computed in the solve and here: a dot product `k u
+  // |b|_2 / s_i` in each, and three roundings `u |u_i^T b / s_i|` (the reciprocal and the product
+  // in the solve, the division here).
+  const int p = 40;
+  const int r = 2 * p;
+  const std::vector<T> open = uniform_open_product_knots<T>(p);
+  const bs::BsplineSpace1D<T> space(std::span<const T>(open), r);
+  const bs::detail::EndMultiplicities ends{.start = p + 1, .end = p + 1};
+  const UnclampedSystem<T> sys = unclamped_system<T>(open, r, ends, space.tolerance());
+  const Eigen::Index n = sys.dense.rows();
+  const la::RowMatrix<T> rhs = lcg_matrix<T>(n, 2, 190U);
+  const pantr::NdArray<T> x = bs::detail::solve_unclamped_conversion<T>(sys.chain, rhs, r, ends);
+  REQUIRE(x.shape()[0] == static_cast<std::size_t>(n));
+  const auto xm = Eigen::Map<const la::RowMatrix<T>>(x.data(), n, 2);
+  // The middle is the right-hand side's.
+  CHECK(xm.middleRows(sys.n_left, n - sys.n_left - sys.n_right) ==
+        rhs.middleRows(sys.n_left, n - sys.n_left - sys.n_right));
+
+  const double u = unit_roundoff<double>();
+  const double eps_double = std::numeric_limits<double>::epsilon();
+  const double eps_t = static_cast<double>(std::numeric_limits<T>::epsilon());
+  int whole_drops = 0;
+  int floor_drops = 0;
+  int kept = 0;
+  int dropped = 0;
+  for (const auto& [first, k] :
+       {std::pair{Eigen::Index{0}, sys.n_left}, std::pair{n - sys.n_right, sys.n_right}}) {
+    CAPTURE(first);
+    const Eigen::MatrixXd block = sys.dense.block(first, first, k, k).template cast<double>();
+    const Eigen::BDCSVD<Eigen::MatrixXd, Eigen::ComputeThinU | Eigen::ComputeThinV> svd(block);
+    REQUIRE(svd.info() == Eigen::Success);
+    const Eigen::VectorXd& s = svd.singularValues();
+    const double kd = static_cast<double>(k);
+    const double cutoff = (std::max)(kd * eps_double, eps_t) * s(0);
+    const Eigen::MatrixXd xe = xm.middleRows(first, k).template cast<double>();
+    const Eigen::MatrixXd be = rhs.middleRows(first, k).template cast<double>();
+    for (Eigen::Index c = 0; c < 2; ++c) {
+      const double bound =
+          (unit_roundoff<T>() + (kd * std::sqrt(kd) + 2.0 * kd) * u) * xe.col(c).norm();
+      for (Eigen::Index i = 0; i < k; ++i) {
+        CAPTURE(c);
+        CAPTURE(i);
+        CAPTURE(s(i) / s(0));
+        const double component = svd.matrixV().col(i).dot(xe.col(c));
+        const double want = svd.matrixU().col(i).dot(be.col(c)) / s(i);
+        const double slack = 2.0 * kd * u * be.col(c).norm() / s(i) + 3.0 * u * std::abs(want);
+        CAPTURE(component);
+        CAPTURE(want);
+        CAPTURE(bound);
+        // A direction whose least-squares component is far from zero, so either rule decides it.
+        const bool counted = c == 0 && std::abs(want) > 2.0 * (bound + slack);
+        if (s(i) <= cutoff) {
+          CHECK(std::abs(component) <= bound);
+          dropped += c == 0 ? 1 : 0;
+          floor_drops += counted && s(i) > kd * eps_double * s(0) ? 1 : 0;
+          continue;
+        }
+        CHECK(std::abs(component - want) <= bound + slack);
+        kept += c == 0 ? 1 : 0;
+        whole_drops += counted && s(i) <= static_cast<double>(n) * eps_double * s(0) ? 1 : 0;
+      }
+    }
+  }
+  CAPTURE(kept);
+  CAPTURE(whole_drops);
+  CAPTURE(floor_drops);
+  CAPTURE(dropped);
+  CHECK(kept > 0);
+  CHECK(dropped > 0);
+  if constexpr (std::is_same_v<T, float>) {
+    CHECK(floor_drops > 0);
+  } else {
+    CHECK(whole_drops > 0);
+  }
+}
+
+TEST_CASE_TEMPLATE("product: an unclamped end block's cutoff is max(k eps(double), eps(T))", T,
+                   double, float) {
+  // Issue #190: pins the cutoff's value, which the test above resolves only within the spacing of
+  // the singular values that happen to lie near it. Oracle: a synthetic system whose end blocks are
+  // diagonal, so their singular values are their entries, set at twice and half the cutoff
+  // `max(k eps(double), eps(T)) s_max` the rule states (`k = 4`, `s_max = 1`), both exact in `T`.
+  // The solution's component along an entry `d` is `b / d` where `d` is above the cutoff and 0
+  // below it, so a cutoff moved up by a factor 2 or down by more than 2, or no floor in `float`,
+  // gives the wrong one. The middle row is the identity's. Bound: a diagonal block's SVD is exact
+  // but for its factors' orthonormality, within `k u` (admitted as for the test above), which mixes
+  // the kept components into a dropped one by at most `k u` times the largest; a kept component
+  // rounds three times in `double` and once to `T`.
+  constexpr std::size_t kSize = 4;
+  const auto k = static_cast<Eigen::Index>(kSize);
+  const Eigen::Index n = 2 * k + 1;
+  const int degree = static_cast<int>(2 * k);
+  const bs::detail::EndMultiplicities ends{.start = degree + 1 - k, .end = degree + 1 - k};
+  const double cutoff = (std::max)(static_cast<double>(k) * std::numeric_limits<double>::epsilon(),
+                                   static_cast<double>(std::numeric_limits<T>::epsilon()));
+  // Left block in decreasing order, the right one permuted, so the solve's reading of either is
+  // checked too.
+  const std::array<double, kSize> left{1.0, 2.0 * cutoff, 0.5 * cutoff, 0.25 * cutoff};
+  const std::array<double, kSize> right{0.5 * cutoff, 1.0, 0.25 * cutoff, 2.0 * cutoff};
+  std::vector<double> diag(left.begin(), left.end());
+  diag.push_back(1.0);
+  diag.insert(diag.end(), right.begin(), right.end());
+  bs::detail::OsloRows<T> chain{
+      .alphas = pantr::NdArray<T>({static_cast<std::size_t>(n), 1}),
+      .first_col = std::vector<std::int64_t>(static_cast<std::size_t>(n))};
+  for (Eigen::Index i = 0; i < n; ++i) {
+    const auto d = static_cast<T>(diag[static_cast<std::size_t>(i)]);
+    REQUIRE(static_cast<double>(d) == diag[static_cast<std::size_t>(i)]);
+    chain.alphas.data()[i] = d;
+    chain.first_col[static_cast<std::size_t>(i)] = i;
+  }
+  const la::RowMatrix<T> rhs = lcg_matrix<T>(n, 1, 190U);
+  const pantr::NdArray<T> x = bs::detail::solve_unclamped_conversion<T>(chain, rhs, degree, ends);
+  REQUIRE(x.shape()[0] == static_cast<std::size_t>(n));
+  double largest = 0.0;
+  for (Eigen::Index i = 0; i < n; ++i) {
+    const double d = diag[static_cast<std::size_t>(i)];
+    largest =
+        d > cutoff ? (std::max)(largest, std::abs(static_cast<double>(rhs(i, 0)) / d)) : largest;
+  }
+  const double u = unit_roundoff<double>();
+  const double kd = static_cast<double>(k);
+  for (Eigen::Index i = 0; i < n; ++i) {
+    CAPTURE(i);
+    const double d = diag[static_cast<std::size_t>(i)];
+    const double got = static_cast<double>(x.data()[i]);
+    if (d > cutoff) {
+      const double want = static_cast<double>(rhs(i, 0)) / d;
+      CHECK(std::abs(got - want) <=
+            (3.0 * u + unit_roundoff<T>()) * std::abs(want) + kd * u * largest);
+    } else {
+      CHECK(std::abs(got) <= kd * u * largest);
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("product: an unclamped end block that is not finite is refused loudly", T,
+                   double, float) {
+  // Issue #190: the end blocks are solved by an SVD, which reports its failure rather than
+  // returning a solution. A finite knot vector gives finite blocks, so the solve is reached here
+  // directly, one entry of the start block made NaN. Oracle: the documented refusal.
+  const int p = 3;
+  const std::vector<T> open = uniform_open_product_knots<T>(p);
+  const bs::BsplineSpace1D<T> space(std::span<const T>(open), 2 * p);
+  const bs::detail::EndMultiplicities ends{.start = p + 1, .end = p + 1};
+  UnclampedSystem<T> sys = unclamped_system<T>(open, 2 * p, ends, space.tolerance());
+  REQUIRE(sys.chain.first_col.front() == 0);
+  sys.chain.alphas.data()[0] = std::numeric_limits<T>::quiet_NaN();
+  const la::RowMatrix<T> rhs = lcg_matrix<T>(sys.dense.rows(), 1, 190U);
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::detail::solve_unclamped_conversion<T>(sys.chain, rhs, 2 * p, ends)),
+      "SVD did not converge", pantr::value_error);
+}
+
+TEST_CASE_TEMPLATE("product: an operand clamped at one end converts with an empty end block", T,
+                   double, float) {
+  // Issue #190: a clamped end gives an empty end block. Oracle: exact-rational evaluation of f, g
+  // and h over the domain, and the end multiplicities worked by hand. `f` is clamped at one end
+  // only, so the product is unclamped, and that end of the product has multiplicity `max(3 + 3, 1 +
+  // 2) = 6 = r + 1` (p = 2, q = 3): it is clamped, its end block empty. The other end: `max(1 + 3,
+  // 1 + 2) = 4`. Breakpoints: `max(1 + 3, 1 + 2) = 4`.
+  for (const Placement pl : kPlacements) {
+    for (const bool left : {true, false}) {
+      CAPTURE(pl.a);
+      CAPTURE(left);
+      const bs::Bspline<T> f =
+          make_spline<T>({placed(left ? kLeftClamped : kRightClamped, pl)}, 1, false, 13U);
+      const bs::Bspline<T> g = make_spline<T>({placed(kUnc3, pl)}, 1, false, 14U);
+      const bs::Bspline<T> h = bs::multiply<T>(f, g);
+      const bs::BsplineSpace1D<T> s = dir_space<T>(h, 0);
+      CHECK(s.degree() == 5);
+      CHECK_FALSE(s.periodic());
+      CHECK_FALSE(s.has_open_knots());
+      CHECK(s.has_left_end_open() == left);
+      CHECK(s.has_right_end_open() == !left);
+      CHECK(end_multiplicities<T>(s) == (left ? std::make_pair(std::int64_t{6}, std::int64_t{4})
+                                              : std::make_pair(std::int64_t{4}, std::int64_t{6})));
+      expect_structure(interior_structure<T>(s),
+                       placed_breaks({{0.25, 4}, {0.5, 4}, {0.75, 4}}, pl), 0.0);
+      expect_product_values<T>(f, g, h, Route::converted);
+    }
+  }
 }

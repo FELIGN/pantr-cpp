@@ -1346,19 +1346,26 @@ class TestManyIntervalProduct:
 
 
 def _uniform_converted_bspline(
-    degree: int, *, periodic: bool, intervals: int | None = None
+    degree: int,
+    *,
+    periodic: bool,
+    intervals: int | None = None,
+    dtype: type[np.floating] = np.float64,
+    seed: int = 0,
 ) -> Bspline:
     """Return a uniform periodic or unclamped scalar B-spline of ``degree``.
 
     It spans ``intervals`` intervals, ``degree + 1`` by default. Both kinds are built on the
     uniform periodic knot vector; the unclamped one is that knot vector read as a non-periodic
     space, so its product is converted to the unclamped form. The coefficients are standard normal
-    draws from the fixed seed 0, as in :func:`_uniform_open_bspline`.
+    draws from the fixed ``seed``, 0 by default as in :func:`_uniform_open_bspline`. For another
+    ``dtype`` the knots and the coefficients are those of ``float64`` cast to it.
     """
     knots = create_uniform_periodic_knots(degree + 1 if intervals is None else intervals, degree)
-    space = BsplineSpace([BsplineSpace1D(knots, degree, periodic=periodic)])
-    rng = np.random.default_rng(0)
-    return Bspline(space, rng.standard_normal((space.spaces[0].num_basis, 1)))
+    space = BsplineSpace([BsplineSpace1D(knots.astype(dtype), degree, periodic=periodic)])
+    rng = np.random.default_rng(seed)
+    ctrl = rng.standard_normal((space.spaces[0].num_basis, 1)).astype(dtype)
+    return Bspline(space, ctrl)
 
 
 class TestHighDegreeConvertedProduct:
@@ -1389,22 +1396,19 @@ class TestHighDegreeConvertedProduct:
 
     @pytest.mark.parametrize(
         ("degree", "periodic"),
-        [
-            (20, True),
-            (40, True),
-            (20, False),
-            pytest.param(40, False, marks=pytest.mark.slow),
-        ],
+        [(20, True), (40, True), (20, False), (40, False)],
         ids=["20-periodic", "40-periodic", "20-unclamped", "40-unclamped"],
     )
     def test_values_are_the_pointwise_product(self, degree: int, periodic: bool) -> None:
         """``h(x) = f(x) f(x)`` at 101 points, within the suite's ``multiply`` tolerance.
 
-        Degree 40 is past the point where the rank certificate declines the periodic conversion,
-        so it holds the uncertified QR to the values; degree 20 is below it. The unclamped
-        conversion keeps the certificate and serves as a control, slow at degree 40, where it
-        takes the dense SVD. The oracle is the operand evaluated and squared, a route that goes
-        through neither the product's Bezier form nor its conversion.
+        Degree 40 is past the point where a rank certificate would decline the periodic
+        conversion, so it holds the uncertified QR to the values; degree 20 is below it. The
+        unclamped conversion solves the two end blocks of its system by a truncated SVD (issue
+        #190); these cases hold its values to the suite's tolerance at the cutoff it uses, and the
+        C++ tests pin the truncation. The oracle is
+        the operand evaluated and squared, a route that goes through neither the product's Bezier
+        form nor its conversion.
         """
         f = _uniform_converted_bspline(degree, periodic=periodic)
         h = f.multiply(f)
@@ -1484,6 +1488,158 @@ class TestConvertedProductCostFollowsTheBand:
         assert ratio <= _CONVERSION_GROWTH_BAR, (
             f"degree 72 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s "
             f"(bar {_CONVERSION_GROWTH_BAR}x)"
+        )
+
+
+_UNCLAMPED_COST_BAR = 3.0
+"""The largest cost ratio of the unclamped product of degree 32 to the periodic one (issue #190).
+
+The ticket's bar. On the same knots both conversions form their system as the banded product of
+two Oslo matrices' rows, about ``n r^2`` for ``n`` coefficients of degree ``r``. The periodic one
+then factors it by a banded QR of about the same cost; the unclamped one copies all but its first
+and last ``p`` coefficients and solves those by the SVD of two ``p`` by ``p`` blocks, so the ratio
+is about 1 or below. Its dense SVD of the whole system, cubic in ``n``, broke the bar.
+"""
+
+
+class TestUnclampedConversionSolvesItsEndBlocks:
+    """Issue #190: the unclamped conversion copies its middle and solves its two end blocks."""
+
+    @pytest.mark.slow
+    def test_cost_is_within_3x_of_the_periodic_product(self) -> None:
+        """Unclamped degree 32 over 33 intervals costs within 3x of the periodic product.
+
+        Both operands are on the same uniform knots; see ``_UNCLAMPED_COST_BAR`` for the models.
+        The ratio is measured, never a time.
+        """
+        operands = [_uniform_converted_bspline(32, periodic=per) for per in (False, True)]
+        t_unclamped, t_periodic = _interleaved_fastest_seconds(operands, 3)
+        ratio = t_unclamped / t_periodic
+        assert ratio <= _UNCLAMPED_COST_BAR, (
+            f"unclamped took {t_unclamped:.3g} s, {ratio:.2f}x the periodic {t_periodic:.3g} s "
+            f"(bar {_UNCLAMPED_COST_BAR}x)"
+        )
+
+    @pytest.mark.parametrize("intervals", [41, 1], ids=["41-intervals", "1-interval"])
+    def test_float32_degree_40_keeps_its_values(self, intervals: int) -> None:
+        """``float32`` unclamped degree-40 products match ``f(x)^2`` at 101 points within 1e-5.
+
+        The ticket's bar, held over the operands of the fixed seeds 0 to 11 rather than one: the
+        error is heavy-tailed over operands, and some of these break the bar without the
+        ``eps(float32)`` floor of the end blocks' truncation. One interval leaves a middle of one
+        coefficient between the end blocks. The oracle is the operand evaluated in ``float32`` and
+        squared in ``float64``, so the oracle adds no rounding of its own. The bar is the ticket's
+        absolute ``1e-5``; each product's largest value is asserted between 0.01 and 2, so the bar
+        is at most ``1e-3`` relative to it.
+        """
+        pts = np.linspace(0.0, 1.0, 101, dtype=np.float32)
+        for seed in range(12):
+            f = _uniform_converted_bspline(
+                40, periodic=False, intervals=intervals, dtype=np.float32, seed=seed
+            )
+            h = f.multiply(f)
+            assert h.control_points.dtype == np.float32
+            assert not h.space.spaces[0].periodic
+            square = f.evaluate(pts).astype(np.float64) ** 2
+            assert 0.01 < np.max(square) < 2.0, seed
+            np.testing.assert_allclose(
+                h.evaluate(pts), square, rtol=0.0, atol=1e-5, err_msg=f"seed {seed}"
+            )
+
+    def test_float32_product_unclamped_in_two_directions_keeps_its_values(self) -> None:
+        """A ``float32`` product unclamped in two directions of degree 24 keeps the ticket's bar.
+
+        Each direction is converted in turn, the second acting on the first's result, and without
+        the ``eps(float32)`` floor of the end blocks' truncation these products lost their values,
+        as they did before issue #190. One interval per direction keeps the operands small. The
+        oracle is the operand evaluated in ``float32`` and squared in ``float64`` on a 21 by 21
+        lattice, for the fixed seeds 0 to 3; the bar is the ticket's absolute ``1e-5``, each
+        product's largest value asserted between 0.01 and 2 as in the one-direction test.
+        """
+        degree = 24
+        knots = create_uniform_periodic_knots(1, degree).astype(np.float32)
+        space = BsplineSpace1D(knots, degree)
+        assert not space.has_left_end_open() and not space.has_right_end_open()
+        grid = np.linspace(0.0, 1.0, 21, dtype=np.float32)
+        pts = np.stack(np.meshgrid(grid, grid, indexing="ij"), axis=-1).reshape(-1, 2)
+        for seed in range(4):
+            rng = np.random.default_rng(seed)
+            ctrl = rng.standard_normal((space.num_basis**2, 1)).astype(np.float32)
+            f = Bspline(BsplineSpace([space, space]), ctrl)
+            h = f.multiply(f)
+            assert h.control_points.dtype == np.float32
+            square = f.evaluate(pts).astype(np.float64) ** 2
+            assert 0.01 < np.max(square) < 2.0, seed
+            np.testing.assert_allclose(
+                h.evaluate(pts), square, rtol=0.0, atol=1e-5, err_msg=f"seed {seed}"
+            )
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            "the eps(float32) floor of the unclamped end blocks' truncation loses the values of "
+            "operands whose exterior knots cluster at an end; tracked in #221"
+        ),
+    )
+    def test_float32_operand_with_clustered_exterior_knots_keeps_its_values(self) -> None:
+        """A ``float32`` operand whose exterior knots cluster at its start keeps the ticket's bar.
+
+        Its own left exterior knots sit at ``-1e-4 (p, ..., 1)`` before ``[0, 1]``, cut into 10
+        uniform intervals, at degree 20, where the floor breaks the bar and the code before issue
+        #190, truncating the whole system with no floor, met it. That the end block's small
+        singular directions then carry genuine coefficients, which the ``eps(float32)`` floor
+        drops, is inferred (#221). The oracle is the operand evaluated in ``float32`` and squared
+        in ``float64``, at 201 points over the domain and 51 in its first interval, where the
+        clustered knots act; the largest value is required between 0.1 and 1, so the ticket's
+        absolute ``1e-5`` applies as it does at degree 40. A premise that does not hold fails the
+        test outright rather than counting as the expected failure.
+        """
+        degree, intervals = 20, 10
+        inner = np.linspace(0.0, 1.0, intervals + 1)
+        left = -1e-4 * np.arange(degree, 0, -1)
+        right = 1.0 + np.arange(1, degree + 1) / intervals
+        knots = np.concatenate([left, inner, right]).astype(np.float32)
+        space = BsplineSpace1D(knots, degree)
+        if space.has_left_end_open() or space.has_right_end_open():
+            pytest.fail("premise: the operand is unclamped at both ends")
+        ctrl = np.random.default_rng(0).standard_normal((space.num_basis, 1)).astype(np.float32)
+        f = Bspline(BsplineSpace([space]), ctrl)
+        h = f.multiply(f)
+        if h.control_points.dtype != np.float32 or h.space.spaces[0].periodic:
+            pytest.fail("premise: the product is float32 and unclamped")
+        pts = np.concatenate(
+            [np.linspace(0.0, 1.0 / intervals, 51), np.linspace(0.0, 1.0, 201)]
+        ).astype(np.float32)
+        square = f.evaluate(pts).astype(np.float64) ** 2
+        if not 0.1 < np.max(square) < 1.0:
+            pytest.fail("premise: the largest value lies between 0.1 and 1")
+        np.testing.assert_allclose(h.evaluate(pts), square, rtol=0.0, atol=1e-5)
+
+    def test_both_ends_clamped_by_the_product_convert_as_the_identity(self) -> None:
+        """A periodic degree-0 operand times an unclamped cubic: both end blocks are empty.
+
+        Neither operand is open and not both are periodic, so the product is converted to the
+        unclamped form, and each end has multiplicity ``max(1 + 3, 1 + 0) = 4 = r + 1``: both end
+        blocks are empty and the conversion copies every coefficient. The oracle is the operands
+        evaluated and multiplied, at the suite's ``multiply`` tolerance, at points off the
+        degree-0 operand's breakpoints (asserted), where it jumps.
+        """
+        kp = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
+        f = Bspline(
+            BsplineSpace([BsplineSpace1D(kp, 0, periodic=True)]), np.arange(1.0, 5.0)[:, None]
+        )
+        ku = np.linspace(-0.75, 1.75, 11)
+        rng = np.random.default_rng(0)
+        g = Bspline(BsplineSpace([BsplineSpace1D(ku, 3)]), rng.standard_normal((7, 1)))
+        h = f.multiply(g)
+        space = h.space.spaces[0]
+        assert h.degree == (3,)
+        assert space.has_left_end_open() and space.has_right_end_open()
+        pts = np.linspace(0.01, 0.99, 96)
+        assert np.min(np.abs(pts[:, None] - kp[None, :])) > 1e-3
+        np.testing.assert_allclose(
+            h.evaluate(pts), f.evaluate(pts) * g.evaluate(pts), rtol=1e-11, atol=1e-11
         )
 
 

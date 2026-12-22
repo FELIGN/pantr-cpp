@@ -1031,24 +1031,30 @@
     sampled and in 960 more that pair each boundary type with each of the three (degrees 0 to 3,
     polynomial and rational, `float32` and `float64`). The control points are not: the C++ code
     orders its sums and products differently, and solves the least-squares projections (onto the
-    minimal product knot vectors, and onto a periodic or unclamped boundary) by a banded QR where
+    minimal product knot vectors, and onto a periodic boundary) by a banded QR where
     the previous release called LAPACK's SVD-based solver through NumPy. The projection and the
     periodic conversion have full column rank at positive degree, so the QR solves them
     without a rank test, keeping singular values that solver's cutoff dropped at high degree,
-    which moves coefficients but not values; the SVD (Eigen's) solves only what the QR cannot,
-    such as a degree-0 product with a basis function of empty support. The unclamped conversion
-    keeps the QR's answer only where it shows the system has full rank well clear of that
-    solver's cutoff, and the SVD solves the rest. For a product with an open direction the cost
-    of the projection onto the minimal knot vectors grows linearly with the number of intervals
-    rather than with its cube, its matrix held by its banded rows (#182); the conversion to a
-    periodic or unclamped boundary forms its system from the banded rows of two Oslo matrices,
-    where the previous release multiplied them dense at a cost cubic in the number of
-    coefficients (#187). A periodic direction solves it held by those rows and the columns the
-    wrap makes dense; an unclamped direction scatters it dense and solves it by an SVD where its
-    rank test fails, so those products gain less. A NaN or infinite control point no longer
-    sends these least-squares solves to the SVD: a column of control points along the
-    direction, at one coordinate, whose right-hand side holds one is NaN throughout, unsolved,
-    and the others are solved as for finite data (#188). Over 1 575 of the random products
+    which moves coefficients but not values; there the SVD (Eigen's) solves only what the QR
+    cannot, such as a degree-0 product with a basis function of empty support. The unclamped
+    conversion's system is the identity but for a block at each end of at most `min(p, q)` rows,
+    for operand degrees `p` and `q`: it copies the other coefficients and solves each block by the
+    SVD, truncated at numpy's cutoff for the block's size rather than the whole system's, and in
+    `float32` never below `eps(float32)` relative (#190). As observed, that floor keeps the
+    `float32` coefficients of uniform operands small, and most products unclamped in two
+    directions of high degree within that bar; on operands whose exterior knots cluster at an
+    end it loses accuracy the previous cutoff kept (#221).
+    For a product with an open direction the cost of the projection onto the minimal knot vectors
+    grows linearly with the number of intervals rather than with its cube, its matrix held by its
+    banded rows (#182); the conversion to a periodic or unclamped boundary forms its system from
+    the banded rows of two Oslo matrices, where the previous release multiplied them dense at a
+    cost cubic in the number of coefficients (#187). A periodic direction solves it held by
+    those rows and the columns the wrap makes dense, an unclamped one by its two end blocks
+    (#190), so for one coordinate and no other direction the conversion costs about what forming
+    its system does. A NaN or infinite control point no longer sends these least-squares solves
+    to the SVD: a column of control points along the direction, at one coordinate, whose
+    right-hand side holds one is NaN throughout, unsolved, and the others are solved as for
+    finite data (#188). Over 1 575 of the random products
     (one to three directions, open,
     unclamped and periodic operands in any pairing, polynomial and
     rational, `float32` and `float64`, domains of length 3e-4 to 3e3), the largest difference seen

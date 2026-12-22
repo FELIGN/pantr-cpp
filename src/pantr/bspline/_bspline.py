@@ -1452,7 +1452,7 @@ class Bspline:
         where it falls back to the dense SVD; the conversion of a periodic direction
         holds its system by banded rows and ``k_d`` dense columns (symbols below), so
         its memory grows as ``n_d (w_d + k_d + c_d)``, and that of an unclamped one
-        holds it dense, ``n_d^2``. The cost is that of three steps. Each
+        by banded rows alone, ``n_d (w_d + c_d)``. The cost is that of three steps. Each
         element's Bernstein product multiplies every coefficient of one operand by
         every coefficient of the other: ``prod_d (p_d + 1) (q_d + 1)`` products per
         element and component. Each direction whose minimal knots differ from the
@@ -1472,10 +1472,16 @@ class Bspline:
         the system has full column rank, so no rank test is needed. A product of
         degree 0 whose knots give a basis function of empty support makes it
         rank-deficient, and it is then solved by a dense SVD costing ``O(n_d^3)``.
-        An unclamped direction scatters the system dense, ``O(n_d^2)``, keeps the
-        banded QR only where a rank certificate holds and otherwise takes that
-        dense SVD, so from moderate degree on this last step dominates for
-        unclamped products.
+        An unclamped direction's system is the identity but for a block of at most
+        ``e_d = min(p_d, q_d)`` rows and columns at each end, so its solve copies the
+        other coefficients and solves those two blocks by a truncated SVD, costing
+        ``O(e_d^3 + e_d w_d + (e_d^2 + n_d) c_d)``, the ``e_d w_d`` reading the blocks
+        from the rows: while ``(e_d^2 + n_d) c_d`` stays below ``n_d r_d^2``, the
+        conversion costs about what forming its system does. As observed, the
+        truncation keeps ``float32`` coefficients small on uniform operands of high
+        degree; on an operand whose exterior knots cluster at an end of its domain
+        it drops coefficients the values need, and the product's ``float32`` values
+        lose accuracy.
 
         NaN and infinite control points (weights included) are not refused. The
         Bernstein product carries a non-finite coefficient of an operand's Bézier

@@ -36,9 +36,12 @@
 /// k) (w + k + c))`, for the system's band width `w` and `c` right-hand sides; the system has full
 /// column rank (see `convert_product_boundary`). A product of degree 0 with a function of empty
 /// support is rank-deficient, and is solved by a dense SVD, cubic in the system's size. An
-/// unclamped direction scatters the system dense, `O(m n)` for `n` coefficients, and keeps the QR
-/// only where a rank certificate holds, which it stops doing from moderate degree on, and solves
-/// the rest by that dense SVD.
+/// unclamped direction's system is the identity but for two end blocks of at most `e = min(p, q)`
+/// rows each, for operand degrees `p` and `q`: its solve copies the other coefficients and solves
+/// the blocks by a truncated SVD, `O(e^3 + e w + (e^2 + m) c)`, the `e w` reading the blocks from
+/// the rows (see `solve_unclamped_conversion`). In `float` the truncation keeps the coefficients
+/// of uniform operands far smaller than without its floor, and drops ones of operands whose
+/// exterior knots cluster at an end that their values need (observed; see `unclamped_end_cutoff`).
 ///
 /// A column of a least-squares step's right-hand side (one coordinate at one index of the other
 /// directions) that holds a NaN or an infinity is not solved: its solution is NaN throughout
@@ -47,9 +50,9 @@
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
 /// (Python floats, and `numpy.linalg.lstsq`, which decomposes in `double`;
-/// `linalg::lstsq_min_norm_banded`, which gives its solution by a banded QR where the system has
-/// certified full column rank, and `linalg::lstsq_known_rank_banded`, which gives it by that QR
-/// where the rank is known). Eleven departures from it: each direction groups its knots at its own
+/// `linalg::lstsq_known_rank_banded`, which gives its solution by a banded QR where the rank is
+/// known, and the unclamped conversion's truncated SVD of its end blocks, also in `double`).
+/// Twelve departures from it: each direction groups its knots at its own
 /// tolerance (that implementation used the largest of any direction), a boundary conversion groups
 /// the open product's knots at the open space's own tolerance in a product of several directions
 /// as in one (see `convert_product_boundary`; that implementation used the operands' larger
@@ -79,15 +82,20 @@
 /// the whole class of the end, compared in `double` as the space classifies its knots (see
 /// `boundary_multiplicities`; it counted among the first and last `degree + 1` knots only, in `T`,
 /// so a seam stored past them was undercounted, and a knot at the tolerance rounded to `float` was
-/// counted as a copy of the end, though the space keeps it apart), and an unclamped conversion
+/// counted as a copy of the end, though the space keeps it apart), an unclamped conversion
 /// gives each end its own multiplicity (see `convert_product_boundary`; it gave both ends the
-/// smaller).
+/// smaller), and it truncates each of its end blocks at a cutoff of its own, numpy's for the
+/// block's size rather than for the whole system's, and never below `eps(T)` relative (see
+/// `unclamped_end_cutoff`; it truncated the whole system at `eps(double)` times its size, which
+/// grows with the number of intervals, so it dropped directions the block's cutoff keeps, and in
+/// `float` kept directions below `eps(float)` relative, which the floor drops).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
 #include "pantr/bspline/bspline.hpp"
 #include "pantr/bspline/detail/oslo.hpp"
 #include "pantr/bspline/detail/refine_common.hpp"
+#include "pantr/bspline/fit.hpp"
 #include "pantr/bspline/knot_insertion.hpp"
 #include "pantr/bspline/knots.hpp"
 #include "pantr/bspline/periodic.hpp"
@@ -591,6 +599,114 @@ template <StorageFloat T, std::invocable<const linalg::RowMatrix<T>&> Solve>
   return out;
 }
 
+/// The relative cutoff of the singular values of one end block of the unclamped conversion
+/// (`solve_unclamped_conversion`): a singular value `s` of the `k` by `k` block is kept where
+/// `s > max(lstsq_rcond(k, k), eps(T)) s_max`, `s_max` the block's largest.
+///
+/// `lstsq_rcond(k, k)` is numpy's rank cutoff for the block's size. The previous release applied
+/// `lstsq_rcond(n, n)` to the whole system of `n` columns, a cutoff that grows with the number of
+/// intervals, which says nothing about the blocks. The whole system's singular values and
+/// directions are those of `U_L`, `I` and `U_R`, so at one absolute cutoff the blocks drop the
+/// directions an SVD of the whole system drops; numpy's cutoff for the block is the smaller
+/// (`k < n`), so it keeps those whose singular values fall between the two. Keeping them is a trade
+/// between inputs, observed rather than derived: in `double`, where the floor never binds
+/// (`lstsq_rcond(k, k) >= eps(double)`), the values come closer to the exact product's than with
+/// the whole system's cutoff on uniform operands of high degree over many intervals, and go farther
+/// on operands whose exterior knots cluster at an end.
+///
+/// The floor `eps(T)` binds in `float`, and is a heuristic that serves one class of operands at
+/// the cost of another (issue #190), observed rather than derived. A direction kept at singular
+/// value `s` carries the right-hand side's rounding along it amplified by `1 / s`. Without the
+/// floor, the coefficients of uniform operands of high degree grow many orders past their values,
+/// and the product's values lose accuracy near the domain's ends, past the bar of issue #190 for
+/// some random operands of high degree, and by orders of magnitude for some operands unclamped in
+/// two directions (observed; that the loss is the large coefficients' rounding to `float` is
+/// inferred). With the floor the first was not seen, and the second loses far less, though some
+/// operands of higher degree still exceed that bar (observed, #221). Its cost: dropping
+/// direction `i` changes the residual by `s_i (v_i^T x) u_i`, for `x` the block's untruncated
+/// solution, and the converted values by at most that change's largest entry, the open B-splines
+/// being a partition of unity. On operands whose own exterior knots cluster near an end, the
+/// components of `x` along the directions the floor drops are genuine coefficients, large because
+/// their B-splines barely reach into the domain (inferred), so dropping them loses the values
+/// (#221).
+///
+/// Args:
+///     k (Eigen::Index): The size of the block.
+///
+/// Returns:
+///     double: The cutoff relative to the block's largest singular value.
+template <StorageFloat T>
+[[nodiscard]] double unclamped_end_cutoff(Eigen::Index k) {
+  return (std::max)(linalg::lstsq_rcond(k, k),
+                    static_cast<double>(std::numeric_limits<T>::epsilon()));
+}
+
+/// Solve the unclamped conversion's system `chain x = rhs` by its two end blocks.
+///
+/// For an unclamped target the system is block diagonal, `chain = diag(U_L, I, U_R)`, square, with
+/// `U_L` the first `n_L = degree + 1 - ends.start` rows and columns and `U_R` the last
+/// `n_R = degree + 1 - ends.end`, `n_L, n_R <= min(p, q)` for operand degrees `p` and `q`, and
+/// `n_L + n_R <= degree < n`: the blocks never meet (the knot-counting argument is in
+/// `design/port_design.md`, section 6). The middle coefficients are therefore the right-hand
+/// side's, copied, and each end block is read from the rows, `O(n_L w + n_R w)` for the rows' width
+/// `w`, solved by a truncated SVD in `double` (`truncated_svd_solve`) at `unclamped_end_cutoff`
+/// and rounded to `T`: `O(n_L^3 + n_R^3 + (n_L^2 + n_R^2 + n) c)` for `c` right-hand sides, where
+/// an SVD of the whole system costs `O(n^3)`.
+///
+/// Args:
+///     chain (const OsloRows<T>&): The rows of the system (`ghost_to_open`), `n` of them over `n`
+///         columns.
+///     rhs (const linalg::RowMatrix<T>&): The right-hand side, extents `(n, c)`, finite.
+///     degree (int): The product degree.
+///     ends (EndMultiplicities): The end multiplicities of the ghost knot vector.
+///
+/// Returns:
+///     NdArray<T>: The solution, extents `(n, c)`.
+///
+/// Raises:
+///     value_error: The SVD of an end block does not converge ("SVD did not converge").
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): `chain` is block diagonal as
+///     above, which is argued in `design/port_design.md` and checked by the tests, not at run
+///     time.
+template <StorageFloat T>
+[[nodiscard]] NdArray<T> solve_unclamped_conversion(const OsloRows<T>& chain,
+                                                    const linalg::RowMatrix<T>& rhs, int degree,
+                                                    EndMultiplicities ends) {
+  using MatD = linalg::RowMatrix<double>;
+  const Eigen::Index n = rhs.rows();
+  const Eigen::Index cols = rhs.cols();
+  const auto width = static_cast<Eigen::Index>(chain.alphas.shape()[1]);
+  NdArray<T> out({static_cast<std::size_t>(n), static_cast<std::size_t>(cols)}, for_overwrite);
+  Eigen::Map<linalg::RowMatrix<T>> x(out.data(), n, cols);
+  x = rhs;
+  const auto solve_block = [&chain, &rhs, &x, width, cols](Eigen::Index first, Eigen::Index k) {
+    // An end of the target clamped like the open product's (`k = 0`) has an empty block, which
+    // `truncated_svd_solve` answers with no rows.
+    MatD block = MatD::Zero(k, k);
+    for (Eigen::Index i = 0; i < k; ++i) {
+      const auto row = static_cast<std::size_t>(first + i);
+      const T* run = chain.alphas.data() + row * static_cast<std::size_t>(width);
+      const Eigen::Index base = static_cast<Eigen::Index>(chain.first_col[row]) - first;
+      for (Eigen::Index l = 0; l < width; ++l) {
+        const Eigen::Index j = base + l;
+        // The slots outside the block hold zeros: block diagonal, or padding past the row's end.
+        if (j >= 0 && j < k) {
+          block(i, j) = static_cast<double>(run[l]);
+        }
+      }
+    }
+    const MatD b = rhs.middleRows(first, k).template cast<double>();
+    const NdArray<double> y = truncated_svd_solve<double>(block, b, unclamped_end_cutoff<T>(k));
+    x.middleRows(first, k) = Eigen::Map<const MatD>(y.data(), k, cols).template cast<T>();
+  };
+  solve_block(0, static_cast<Eigen::Index>(degree) + 1 - ends.start);
+  const Eigen::Index n_right = static_cast<Eigen::Index>(degree) + 1 - ends.end;
+  solve_block(n - n_right, n_right);
+  return out;
+}
+
 /// Convert one direction's flattened open product control points to its target boundary form.
 ///
 /// The converted control points are the least-squares fit, through the Oslo chain of
@@ -734,14 +850,16 @@ template <StorageFloat T>
     }
     return {std::move(space), std::move(ctrl)};
   }
-  // The unclamped solve keeps the certificate: `chain` alone has full column rank by the argument
-  // above, but the ghost B-splines that barely reach into `[a, b]` leave its solution so large at
-  // high degree that, rounded to `float`, the converted spline's values lose their accuracy,
-  // where the dense solve's truncation keeps them.
-  const Mat chain_dense = linalg::detail::to_dense<T>(chain_rows);
+  // The unclamped solve truncates: `chain` alone has full column rank by the argument above, but
+  // the ghost B-splines that barely reach into `[a, b]` make it so ill-conditioned at high degree
+  // that its exact solution from the rounded data is large, and solved without truncation the
+  // `float` conversion loses the values' accuracy (observed, issue #190). The system is block
+  // diagonal, and only its two end blocks are solved; `unclamped_end_cutoff` says what its cutoff
+  // keeps and drops.
   NdArray<T> ctrl = solve_finite_columns<T>(
-      rhs, static_cast<std::size_t>(n_full),
-      [&chain_dense](const Mat& b) { return linalg::lstsq_min_norm_banded<T>(chain_dense, b); });
+      rhs, static_cast<std::size_t>(n_full), [&rows = chain, r, ends](const Mat& b) {
+        return solve_unclamped_conversion<T>(rows, b, r, ends);
+      });
   return {BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, false, open_tol),
           std::move(ctrl)};
 }
