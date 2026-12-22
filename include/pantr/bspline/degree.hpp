@@ -1158,12 +1158,13 @@ namespace detail {
 ///         only a space of degree 0 holds, or a knot distinct from the seam within `tol` of it);
 ///         one is periodic of degree 0, whose elevated form repeats the seam `increment + 1` times,
 ///         above the new degree, a discontinuous seam that `to_periodic_1d` refuses
-///         (`check_boundary_multiplicity`; elevate the open form instead); one is periodic, its
-///         stored knots periodic only to rounding (off the period by up to about one unit in its
-///         last place) next to knot intervals at the seam narrow enough to amplify that defect,
-///         and closing the result again refuses it ("Function values do not match at the domain
-///         endpoints"): `periodic_knot_allowance` computes the defect as a difference of rounded
-///         doubles, which can read it as zero (seen in `double` only).
+///         (`check_boundary_multiplicity`; elevate the open form instead); one is periodic and
+///         `to_periodic_1d` refuses to close its elevated net again, as that function's `Raises`
+///         lists: a valid spline meets this over distinct knots within the tolerance of each other,
+///         as only an unsnapped space holds, over a ghost knot that rounds into the class of a
+///         domain end, and with knots or control points so small or so large that they, or a
+///         product of the two, leave the range of normal numbers; or such distinct knots, grouped
+///         as one, repeat too often for the elevated degree.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> elevate_degree(const Bspline<T>& b,
                                         std::span<const long long> increments) {
@@ -1324,13 +1325,13 @@ inline void check_periodic_reduction_size(int new_degree, int dec, std::int64_t 
 ///         periodic knot vector has no ghost knots (`to_periodic_1d` refuses it by
 ///         `check_boundary_multiplicity`; reduce the open form instead); one is periodic and its
 ///         reduced space would have fewer than `degree + 1` basis functions
-///         (`detail::check_periodic_reduction_size`); one is periodic, its stored knots periodic
-///         only to rounding (off the period by up to about one unit in its last place) next to
-///         knot intervals at the seam narrow enough to amplify that defect, and closing the result
-///         again refuses it ("Function values do not match at the domain endpoints"):
-///         `periodic_knot_allowance` computes the defect as a difference of rounded doubles, which
-///         can read it as zero (seen in `double` only); or a rational result has a control weight
-///         that is not strictly positive.
+///         (`detail::check_periodic_reduction_size`); one is periodic and `to_periodic_1d` refuses
+///         to close its reduced net again, as that function's `Raises` lists: a valid spline meets
+///         this over a ghost knot that rounds into the class of a domain end, and with knots or
+///         control points so small or so large that they, or a product of the two, leave the range
+///         of normal numbers; distinct knots within the tolerance of each other, as only an
+///         unsnapped space holds, grouped as one, repeat too often for the reduced degree; or a
+///         rational result has a control weight that is not strictly positive.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> reduce_degree(const Bspline<T>& b, std::span<const long long> decrements) {
   if (decrements.size() != b.dim()) {
