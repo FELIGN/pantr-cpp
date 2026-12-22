@@ -394,6 +394,44 @@ template <StorageFloat T>
   return detail::closure_budget_in<T>((mag_b > mag_a) ? mag_b : mag_a, tol_deviation, 1.0);
 }
 
+namespace detail {
+
+/// The exact difference of two doubles: `value + error`, `value` the rounded difference.
+///
+/// Attributes:
+///     value (double): `a - b`, rounded to nearest.
+///     error (double): `(a - b) - value`, which a double holds.
+struct ExactDifference {
+  double value{};
+  double error{};
+};
+
+/// Get the exact difference of two doubles, by Knuth's two-sum of `a` and `-b` (Shewchuk, Discrete
+/// Comput. Geom. 18, 1997, Theorem 7, doi:10.1007/PL00009321).
+///
+/// Args:
+///     a (double): The minuend.
+///     b (double): The subtrahend.
+///
+/// Returns:
+///     ExactDifference: The rounded difference and its rounding error.
+///
+/// Note:
+///     No validation is performed. The theorem assumes rounding to nearest and no overflow. Under
+///     gradual underflow a sum of doubles is exact in the subnormal range, so small operands need
+///     no hypothesis. There is no product here, so contraction leaves it alone, but a compiler
+///     allowed to reassociate would delete the error.
+[[nodiscard]] inline ExactDifference exact_difference(double a, double b) {
+  const double value = a - b;
+  const double b_virtual = a - value;
+  const double a_virtual = value + b_virtual;
+  const double b_error = b_virtual - b;
+  const double a_error = a - a_virtual;
+  return {.value = value, .error = a_error + b_error};
+}
+
+}  // namespace detail
+
 /// Get how far the two end values of a periodic spline may sit apart because its stored knots are
 /// periodic only to rounding: `32 degree E M / h`, in control-point units.
 ///
@@ -422,7 +460,27 @@ template <StorageFloat T>
 /// so `f(a)` is as likely to be the one that moves; the allowance takes twice that move, a margin
 /// admitted as one, and is `32 degree E M / h`. It is an upper bound for every input, loose by a
 /// constant, not a fit: the measurement belongs to the test that exercises it, which shows a
-/// seam open by `1e-6 M` still refused beside it.
+/// seam open by `1e-6 M` still refused beside it. Intervals within the space's tolerance are left
+/// out of `h` because no ratio above divides by one: each denominator spans the knot interval of
+/// the domain next to the seam, which `to_open_1d` refuses if it is that narrow.
+///
+/// **The defect.** The stored knots can be off the period by less than the spacing of doubles near
+/// `L`. A difference of rounded doubles reads such a defect as zero, while a narrow interval at the
+/// seam still opens the spline by `E / h`. So each length is taken with its rounding error,
+/// `knots[i + n] - knots[i] = g + e` and `L = l + e_L` exactly (`detail::exact_difference`), and
+/// the defect of the pair is computed as `|(g - l) + r| + eps |r|`, `r` the rounded `e - e_L`. This
+/// is at least `1 - 4 u` times the exact `|(g - l) + (e - e_L)|`, `u = eps / 2`:
+///
+/// - where `g` and `l` are within a factor two of each other, `g - l` is exact (Sterbenz's lemma),
+///   the rounding of `r`, at most `u |r|` to first order, is what `eps |r|` covers, and the sums
+///   round relative to their results;
+/// - elsewhere `|g - l|` is at least half the larger of the two, so `|r|` is at most about
+///   `3 u |g - l|`, and every rounding is relative to the defect.
+///
+/// The margin of two above covers that factor and the few roundings of the expression. The computed
+/// `E` is zero exactly where the knots are exactly periodic: equal lengths have equal `g` and equal
+/// `e`, and unequal ones differ in one of them. No length overflows, since a space refuses knots
+/// whose domain length does.
 ///
 /// Norm and error: the sup norm of the control points, and the **forward** error of the spline's
 /// value at the two ends, which for a conversion that moves the ends not at all (the first and
@@ -450,11 +508,16 @@ template <StorageFloat T>
   const std::span<const T> knots = space.knots();
   const auto period = static_cast<std::size_t>(space.num_basis());
   const auto [lo, hi] = space.domain();
-  const double length = static_cast<double>(hi) - static_cast<double>(lo);
+  const detail::ExactDifference length =
+      detail::exact_difference(static_cast<double>(hi), static_cast<double>(lo));
   double defect = 0.0;
   for (std::size_t i = 0; i + period < knots.size(); ++i) {
-    const double gap = static_cast<double>(knots[i + period]) - static_cast<double>(knots[i]);
-    defect = (std::max)(defect, std::abs(gap - length));
+    const detail::ExactDifference shift = detail::exact_difference(
+        static_cast<double>(knots[i + period]), static_cast<double>(knots[i]));
+    const double errors = shift.error - length.error;
+    const double off = std::abs((shift.value - length.value) + errors) +
+                       std::numeric_limits<double>::epsilon() * std::abs(errors);
+    defect = (std::max)(defect, off);
   }
   const double tol = space.tolerance();
   double h_min = std::numeric_limits<double>::infinity();
