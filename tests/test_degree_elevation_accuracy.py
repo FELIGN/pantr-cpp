@@ -162,7 +162,7 @@ MIXED_DEGREES: Final = (2, 3, 4, 5, 6, 8, 11, 14, 17, 20, 25, 30)
 """The degrees of the mixed families: below and above degree 10, where the wrong region begins."""
 
 HIGH_DEGREES: Final = (45, 60)
-"""The degrees above the grid's 30 that ``HIGH_DEGREE_FAMILIES`` run at, to the largest accepted."""
+"""The degrees above the grid's 30 that ``HIGH_DEGREE_FAMILIES`` run at."""
 
 HIGH_DEGREE_FAMILIES: Final = ("uniform", "c0", "jump", "half_multiplicity", "mixed_wide")
 """The knot families run at ``HIGH_DEGREES``: smooth, one heavy knot, and two runs side by side."""
@@ -203,17 +203,17 @@ RANGE_DEGREES: Final = (7, 8, 10, 15, 16, 31, 32, 60)
 """The degrees of the range tests.
 
 ``p + 1`` is a power of 2 at 7, 15 and 31, one past a power of 2 at 8, 16 and 32, and lies between
-two at 10; 60 is the largest degree whose elevation, 61, the library accepts. One past a power of
-2 is where the prescale ``2**-k`` needs its last bit: one bit short there, the weighted sum
-reaches ``(p + 1) 2**-(k - 1) M > M`` and overflows at the top of the range.
+two at 10; 60 is the largest degree sampled. One past a power of 2 is where the prescale
+``2**-k`` needs its last bit: one bit short there, the weighted sum reaches
+``(p + 1) 2**-(k - 1) M > M`` and overflows at the top of the range.
 """
 
 TOP_BACKOFF: Final = 2.0**-20
 """How far below the largest finite number the top-of-range data sit.
 
-``M = (1 - 2**-20) max_finite`` keeps ``(1 + gamma_K) M`` finite at every degree the library
-accepts (``K = 6 p + 2 <= 362``, so ``gamma_K < 2**-20``), the condition on which the documented
-bound promises a finite result.
+``M = (1 - 2**-20) max_finite`` keeps ``(1 + gamma_K) M`` finite at every degree of
+``RANGE_DEGREES`` (``K = 6 p + 2 <= 362``, so ``gamma_K < 2**-20``), the condition on which the
+documented bound promises a finite result.
 """
 
 COLUMN_SPREAD: Final = (0, 37, 101)
@@ -533,7 +533,7 @@ def test_elevation_error_is_within_the_derived_bound_on_further_families(
     ``tiny_edge`` puts the short interval at ``TINY_EDGE_FACTOR`` merge tolerances; the mixed
     families put two knots of unequal multiplicity above 1 side by side, so that a wrong run count
     or window bookkeeping where two runs meet shows. ``HIGH_DEGREES`` carry five of the families
-    to degrees 45 and 60, inside the range the library accepts and above the grid's 30, where an
+    to degrees 45 and 60, above the grid's 30, where an
     index or a size that holds up to 30 could still be wrong.
 
     Args:
@@ -872,8 +872,7 @@ def test_elevation_commutes_with_power_of_two_scaling_at_the_top_of_the_range(
     value chooses a branch. That is an exact property of one implementation, not the bit-identity
     between implementations or builds that ``ST-bit-identity-is-not-a-criterion`` refuses, which
     the rest of this file holds to derived tolerances. ``p + 1`` is a power of 2 at 7, 15 and 31,
-    where the prescaled sum reaches ``M`` exactly; 60 is the largest degree whose elevation, 61, is
-    accepted.
+    where the prescaled sum reaches ``M`` exactly; 60 is the largest degree sampled.
 
     Args:
         family (str): The knot family.

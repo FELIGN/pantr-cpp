@@ -26,7 +26,6 @@
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
-#include "pantr/core/binomial.hpp"
 #include "pantr/core/errors.hpp"
 #include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
@@ -48,12 +47,27 @@
 
 namespace pantr::bspline {
 
-/// The largest degree B-spline elevation accepts.
+/// The largest degree B-spline elevation accepts: the largest `n` at which the rounding bound of
+/// `elevate_degree_1d` holds for every elevation to degree `n` or less.
 ///
-/// A policy limit: the blossom kernel builds no binomial coefficients and has no limit of its own.
-/// It is kept at `bincoeff_max_n`, the limit of the operations that do build them (Bézier
-/// elevation among them), until no operation on a space of higher degree is shown to need them.
-inline constexpr long long elevation_max_degree = bincoeff_max_n;
+/// The blossom kernel builds no binomial coefficients. Its bound, `gamma_K M` with
+/// `gamma_K = K u / (1 - K u)`, `K = 6 p t + 3 t^2 - t` and `u = 2^-53`, needs `K u < 1`. Among the
+/// elevations to degree `n = p + t`, `K = 6 n t - 3 t^2 - t` grows with `t`
+/// (`K(t + 1) - K(t) = 6 (n - t) - 4 > 0` for `t < n`), so its largest value is `3 n^2 - n`, from
+/// degree 0, and the limit is the largest `n` with `3 n^2 - n < 2^53`. One limit serves every
+/// starting degree, though a small increment keeps its bound far past it.
+///
+/// The limit is nominal. The bound holds up to it but grows with `K`, quadratic in the degree, and
+/// stops bounding anything useful far below it; and the cost, `O(p^3)` per new control point and
+/// degree step, keeps every call far from it. It also keeps a degree, and the sum of two, inside
+/// `int`.
+inline constexpr long long elevation_max_degree = 54'794'158;
+static_assert(3 * elevation_max_degree * elevation_max_degree - elevation_max_degree <
+                      (1LL << 53) &&
+                  3 * (elevation_max_degree + 1) * (elevation_max_degree + 1) -
+                          (elevation_max_degree + 1) >=
+                      (1LL << 53),
+              "elevation_max_degree is the largest n with 3 n^2 - n < 2^53");
 
 /// Report which ends of a knot vector carry a run of `degree + 1` equal knots.
 ///
@@ -755,7 +769,8 @@ template <StorageFloat T>
 ///     std::string: The largest degree B-spline elevation accepts, with its value.
 [[nodiscard]] inline std::string elevation_degree_limit_clause() {
   return "the largest degree that B-spline elevation accepts, " +
-         std::to_string(elevation_max_degree) + ", a limit fixed by policy";
+         std::to_string(elevation_max_degree) +
+         ", the largest at which its rounding bound holds from any starting degree";
 }
 
 /// Refuse an elevated degree above the limit of B-spline elevation.

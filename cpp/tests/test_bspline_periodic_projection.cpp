@@ -548,8 +548,8 @@ TEST_CASE("periodic projection: an end class a space holds is not refused") {
 
 TEST_CASE("periodic projection: the residual of periodic data is within the tier at every degree") {
   // The tier the closure budget grades with, 4096 eps times the larger of the two nets' magnitudes,
-  // is observed, not proved, to cover the solve (`closure_deviation_budget`): held here up to the
-  // largest degree elevation admits, at the largest block (`m_bdy = 1`, `g = degree`), for few and
+  // is observed, not proved, to cover the solve (`closure_deviation_budget`): held here up to
+  // degree 61, at the largest block (`m_bdy = 1`, `g = degree`), for few and
   // many control points. Dyadic knots, so the periodic vector is periodic exactly and the open form
   // carries no knot defect. Oracle for `M x`: `to_open_1d` of the periodic points, no solver.
   const double tier = static_cast<double>(pantr::tolerance::get_conservative<double>());

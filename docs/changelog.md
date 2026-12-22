@@ -367,6 +367,17 @@
   and at 1e-12, degree 1) was refused as having different end classes.
 
 ### Changed
+- **B-spline degree elevation accepts degrees above 61** (issue #177). `Bspline.elevate_degree`,
+  `Bspline.derivative` with `keep_degree=True`, the derivative of a rational B-spline, and
+  `make_compat`, `join` and `create_ruled` where they elevate, refused an elevated degree above 61, a
+  policy limit kept from when elevation formed binomial coefficients. Elevation now refuses only a
+  degree above 54794158, the largest at which its documented rounding bound (`K u < 1`,
+  `K = 6 p t + 3 t^2 - t`) holds from any starting degree, and the non-rational degree-preserving
+  derivative, whose one-step elevation keeps that bound at every degree, refuses none. The limit is
+  nominal: the bound `gamma_K M` grows quadratically with the degree, and the cost stays cubic in
+  the degree per new control point and degree step, so no call comes near it. The derivative of a
+  rational B-spline multiplies two operands of its degree, and so stops where `multiply` does, at a
+  product degree of 1029 (an `OverflowError`).
 - **The refusal of a cardinal extraction past its degree cap names the extraction**:
   `BsplineSpace1D.tabulate_cardinal_extraction_operators`, and `SpanwiseElementExtraction` and
   `MultiLevelExtraction` with `target="cardinal"`, refuse a degree above 8 in float32 or 14 in float64 with a `ValueError` whose
@@ -1584,10 +1595,9 @@
   for bit, its multiplicity raised. The cost is cubic in the degree per control point, and the calls
   release the GIL from an estimate that counts it.
   The C++ `elevate_degree_1d` now refuses knots whose span is not finite, for which it returned
-  NaN. The clamped-knot refusal message states its new reason. The refusal of an elevated degree
-  above 61 (and of the degree-preserving derivative above it) is unchanged, but its message no
-  longer says that binomial coefficients would wrap: the kernel computes none, and the message
-  states the limit as the largest degree B-spline elevation accepts.
+  NaN. The clamped-knot refusal message states its new reason. Its message for an elevated degree
+  above the limit no longer says that binomial coefficients would wrap: the kernel computes none.
+  (The limit itself, 61 here, is lifted by the issue #177 entry above.)
 - **`remove_knots`, and the knot coarsening that ends `reduce_degree`, take time linear in the
   number of intervals at fixed degree** (issue #195), where each removal used to reclassify and
   copy the whole knot vector and control net, quadratic over many removals. The removals now run

@@ -1,4 +1,4 @@
-"""The degree limit at ``BINCOEFF_MAX_N``: each entry point at the limit and one past it.
+"""The degree limit at ``BINCOEFF_MAX_N``: each entry point at the envelope and one past it.
 
 Two different reasons stand at that one number.
 
@@ -11,12 +11,13 @@ envelope here. Elevation and composition preserve values, so a coefficient wrong
 would corrupt the geometry silently instead of raising.
 
 B-spline elevation forms no binomial coefficient: it averages blossom values obtained by knot
-insertion. It refuses past the same degree as a policy limit, and its message says so. The
-refusal reaches callers who ask for no elevation: the derivative of a rational B-spline
-re-elevates internally, and so does a non-rational one with ``keep_degree=True``. At the limit
-the explicit elevation and the degree-preserving derivative are held to the derived rounding bound
-of the elevation, against an exact elevation. The rational derivative's elevating stage is not
-visible through its result, so its test checks the wiring only.
+insertion, so it is not held to the envelope. It accepts degrees past it, up to the largest at which
+its rounding bound holds from any starting degree (``ELEVATION_MAX_DEGREE``), and so do the callers
+that elevate without being asked to: the derivative of a rational B-spline re-elevates internally,
+and so does a non-rational one with ``keep_degree=True``. On both sides of the envelope the explicit
+elevation and the degree-preserving derivative are held to the derived rounding bound of the
+elevation, against an exact elevation. The rational derivative's elevating stage is not visible
+through its result, so its test checks the wiring only.
 
 Two Bézier entry points reach the envelope with no degree change requested, or with small operand
 degrees: ``Bezier.minimize_degree`` re-elevates each trial to score it, and ``Bezier.compose`` has
@@ -48,11 +49,22 @@ INSIDE = _BINCOEFF_MAX_N
 OUTSIDE = _BINCOEFF_MAX_N + 1
 
 ENVELOPE_MSG = "beyond the largest upper index"
-# The refusal of B-spline elevation, which states a policy limit and no binomial coefficient.
-ELEVATION_LIMIT_MSG = "largest degree that B-spline elevation accepts"
+# The refusal of B-spline elevation past the degree where its rounding bound stops holding.
+ELEVATION_LIMIT_MSG = "largest degree that B-spline elevation accepts, 54794158"
 
 UNIT_ROUNDOFF: Final = Fraction(1, 2**53)
 """The unit roundoff ``u`` of ``double``, the working precision of B-spline elevation."""
+
+ELEVATION_MAX_DEGREE: Final = 54_794_158
+"""The largest degree B-spline elevation accepts: the largest ``n`` with ``3 n**2 - n < 2**53``.
+
+``K = 6 p t + 3 t**2 - t`` in the rounding bound is largest, among the elevations to degree
+``n = p + t``, from degree 0, where it is ``3 n**2 - n``, and the bound needs ``K u < 1``.
+``test_the_limit_is_where_the_bound_stops_holding`` checks the value against that definition.
+"""
+
+HIGH_DEGREE: Final = 100
+"""A degree past the envelope at which elevation is held to its bound, against an exact oracle."""
 
 
 def _elevation_bound(degree: int, increment: int, scale: Fraction | int) -> Fraction:
@@ -77,14 +89,8 @@ def _elevation_bound(degree: int, increment: int, scale: Fraction | int) -> Frac
     return k * UNIT_ROUNDOFF / (1 - k * UNIT_ROUNDOFF) * scale
 
 
-QUADRATIC_ELEVATION_BOUND: Final = _elevation_bound(2, INSIDE - 2, 1)
-"""The bound on a coefficient of the identity quadratic elevated to the limit: ``gamma_11092``.
-
-The control points ``[0, 1/2, 1]`` have ``M = 1``, ``p = 2`` and ``t = 59``.
-"""
-
 HODOGRAPH_SEED: Final = 20261214
-"""The seed of the control points of the degree-61 curve whose hodograph is re-elevated."""
+"""The seed of the control points of the curves whose hodographs are re-elevated."""
 
 WIRING_ATOL: Final = 2.0**-20
 """The tolerance of the rational derivative's wiring check: a heuristic, not a derived bound.
@@ -144,7 +150,10 @@ class TestKernelEnvelope:
 
 
 class TestBsplineElevateDegree:
-    """``Bspline.elevate_degree`` stays within its rounding bound up to the limit, then refuses."""
+    """``Bspline.elevate_degree`` stays within its rounding bound past the envelope.
+
+    It refuses only past ``ELEVATION_MAX_DEGREE``.
+    """
 
     @staticmethod
     def _quadratic() -> Bspline:
@@ -153,42 +162,58 @@ class TestBsplineElevateDegree:
         ctrl = np.array([[0.0], [0.5], [1.0]])
         return Bspline(BsplineSpace([BsplineSpace1D(knots, 2)]), ctrl)
 
-    def test_elevation_inside_the_envelope_preserves_values(self) -> None:
-        """Elevating the identity quadratic to the limit gives the coefficients ``i / 61``.
+    @pytest.mark.parametrize("degree", [INSIDE, OUTSIDE, HIGH_DEGREE])
+    def test_elevation_preserves_values(self, degree: int) -> None:
+        """Elevating the identity quadratic to ``degree`` gives the coefficients ``i / degree``.
 
         The control points ``[0, 1/2, 1]`` are the identity map ``f(x) = x`` in the Bernstein
         basis of degree 2, and so of every higher degree, where the coefficients are
         ``i / degree``: the oracle is that closed form, exact in rationals, not a second
         elevation. The coefficients are compared against it with ``rtol = 0`` and the derived
-        bound ``QUADRATIC_ELEVATION_BOUND``, so an elevation that breaks its documented bound
-        fails. A comparison of values under numpy's default relative tolerance would let it
-        through by several orders of magnitude.
+        bound ``gamma_K M`` (``M = 1``, ``p = 2``, ``t = degree - 2``), so an elevation that breaks
+        its documented bound fails. A comparison of values under numpy's default relative
+        tolerance would let it through by several orders of magnitude. The degrees are the
+        envelope, one past it, and ``HIGH_DEGREE``.
         """
         curve = self._quadratic()
+        bound = _elevation_bound(2, degree - 2, 1)
 
-        elevated = curve.elevate_degree((INSIDE - 2,))
+        elevated = curve.elevate_degree((degree - 2,))
 
-        assert elevated.degree == (INSIDE,)
+        assert elevated.degree == (degree,)
         coefficients = np.asarray(elevated.control_points).ravel()
-        errors = [abs(Fraction(float(c)) - Fraction(i, INSIDE)) for i, c in enumerate(coefficients)]
+        errors = [abs(Fraction(float(c)) - Fraction(i, degree)) for i, c in enumerate(coefficients)]
         worst = max(errors)
-        assert coefficients.shape == (INSIDE + 1,)
-        assert worst <= QUADRATIC_ELEVATION_BOUND, (
-            f"coefficient {errors.index(worst)} is off the exact {errors.index(worst)}/{INSIDE} "
-            f"by {float(worst):.3e}, past the derived bound gamma_K M = "
-            f"{float(QUADRATIC_ELEVATION_BOUND):.3e}"
+        assert coefficients.shape == (degree + 1,)
+        assert worst <= bound, (
+            f"coefficient {errors.index(worst)} is off the exact {errors.index(worst)}/{degree} "
+            f"by {float(worst):.3e}, past the derived bound gamma_K M = {float(bound):.3e}"
         )
 
-    def test_elevation_past_the_envelope_raises(self) -> None:
-        """One increment past the limit raises, naming the limit as a policy.
+    def test_the_limit_is_where_the_bound_stops_holding(self) -> None:
+        """``ELEVATION_MAX_DEGREE`` is the largest ``n`` with ``3 n**2 - n < 2**53``.
 
-        The kernel forms no binomial coefficient, so nothing in it fails past the limit: the
-        refusal is the only thing that stops the request.
+        The largest ``K`` among the elevations to degree ``n`` is the one from degree 0 (the
+        constant's docstring), so the bound's hypothesis ``K u < 1`` holds from every starting
+        degree up to the limit and fails from degree 0 one past it.
+        """
+
+        def worst_k(n: int) -> int:
+            return max(6 * (n - t) * t + 3 * t**2 - t for t in (1, n // 2, n - 1, n))
+
+        assert worst_k(ELEVATION_MAX_DEGREE) * UNIT_ROUNDOFF < 1
+        assert worst_k(ELEVATION_MAX_DEGREE + 1) * UNIT_ROUNDOFF >= 1
+        assert worst_k(ELEVATION_MAX_DEGREE) == 3 * ELEVATION_MAX_DEGREE**2 - ELEVATION_MAX_DEGREE
+
+    def test_elevation_past_the_limit_raises(self) -> None:
+        """One increment past ``ELEVATION_MAX_DEGREE`` raises, naming the limit.
+
+        The refusal comes before any work, so the request costs nothing.
         """
         curve = self._quadratic()
 
         with pytest.raises(ValueError, match=ELEVATION_LIMIT_MSG):
-            curve.elevate_degree((OUTSIDE - 2,))
+            curve.elevate_degree((ELEVATION_MAX_DEGREE - 1,))
 
     def test_the_cap_names_the_offending_direction(self) -> None:
         """A 2D spline reports which direction overflowed."""
@@ -197,11 +222,11 @@ class TestBsplineElevateDegree:
         surface = Bspline(space, np.zeros((3, 3, 1)))
 
         with pytest.raises(ValueError, match="direction 1"):
-            surface.elevate_degree((0, OUTSIDE - 2))
+            surface.elevate_degree((0, ELEVATION_MAX_DEGREE - 1))
 
 
 class TestDegreePreservingDerivative:
-    """A derivative that keeps its degree re-elevates the hodograph, so it has the degree limit."""
+    """A derivative that keeps its degree re-elevates the hodograph, at any degree."""
 
     @staticmethod
     def _identity_on_integer_knots(degree: int) -> Bspline:
@@ -216,41 +241,43 @@ class TestDegreePreservingDerivative:
         ctrl = np.arange(degree + 1, dtype=np.float64).reshape(-1, 1)
         return Bspline(BsplineSpace([BsplineSpace1D(knots, degree)]), ctrl)
 
-    def test_derivative_at_the_limit_elevates_within_the_bound(self) -> None:
-        """The re-elevated hodograph of a degree-61 curve is within ``gamma_362 M`` of the exact.
+    @pytest.mark.parametrize("degree", [INSIDE, OUTSIDE, HIGH_DEGREE])
+    def test_derivative_elevates_within_the_bound(self, degree: int) -> None:
+        """The re-elevated hodograph is within ``gamma_K M`` of the exact, ``K = 6 degree - 4``.
 
         The curve is one Bézier piece with two coordinates of random control points on ``[-1, 1]``
-        (``HODOGRAPH_SEED``). The plain derivative gives the degree-60 hodograph ``d``, which is
-        the net the degree-preserving derivative elevates, both forming it by the same difference
-        quotient. The oracle is the exact elevation of ``d`` by one degree, in rational arithmetic
-        (:func:`tests.oracles.degree_elevation_exact.elevate`, exact on one piece). Each
-        coordinate of the result is held to ``gamma_K M`` of the elevation (``K = 362``, ``M`` the
-        largest magnitude of that coordinate of ``d``), so the rounding of the hodograph itself,
-        which that bound does not cover, is outside the check. This is the elevation the
-        rational derivative reaches for its numerator and its weights.
+        (``HODOGRAPH_SEED``). The plain derivative gives the hodograph ``d`` of degree
+        ``degree - 1``, which is the net the degree-preserving derivative elevates, both forming
+        it by the same difference quotient. The oracle is the exact elevation of ``d`` by one
+        degree, in rational arithmetic (:func:`tests.oracles.degree_elevation_exact.elevate`, exact
+        on one piece). Each coordinate of the result is held to ``gamma_K M`` of the elevation
+        (``M`` the largest magnitude of that coordinate of ``d``), so the rounding of the
+        hodograph itself, which that bound does not cover, is outside the check. This is the
+        elevation the rational derivative reaches for its numerator and its weights. The degrees
+        are the envelope, one past it, and ``HIGH_DEGREE``.
         """
-        knots = np.concatenate([np.zeros(INSIDE + 1), np.ones(INSIDE + 1)])
-        ctrl = np.random.default_rng(HODOGRAPH_SEED).uniform(-1.0, 1.0, size=(INSIDE + 1, 2))
-        curve = Bspline(BsplineSpace([BsplineSpace1D(knots, INSIDE)]), ctrl)
+        knots = np.concatenate([np.zeros(degree + 1), np.ones(degree + 1)])
+        ctrl = np.random.default_rng(HODOGRAPH_SEED).uniform(-1.0, 1.0, size=(degree + 1, 2))
+        curve = Bspline(BsplineSpace([BsplineSpace1D(knots, degree)]), ctrl)
         hodograph = np.asarray(curve.derivative(0).control_points)
 
         deriv = curve.derivative(0, keep_degree=True)
 
-        assert deriv.degree == (INSIDE,)
+        assert deriv.degree == (degree,)
         got = np.asarray(deriv.control_points)
-        assert got.shape == (INSIDE + 1, 2)
+        assert got.shape == (degree + 1, 2)
         _, exact = elevate(
-            [Fraction(0)] * INSIDE + [Fraction(1)] * INSIDE,
-            INSIDE - 1,
+            [Fraction(0)] * degree + [Fraction(1)] * degree,
+            degree - 1,
             [[Fraction(float(x)) for x in row] for row in hodograph],
             1,
         )
         for coordinate in range(2):
             scale = max(abs(Fraction(float(x))) for x in hodograph[:, coordinate])
-            bound = _elevation_bound(INSIDE - 1, 1, scale)
+            bound = _elevation_bound(degree - 1, 1, scale)
             errors = [
                 abs(Fraction(float(got[i, coordinate])) - exact[i][coordinate])
-                for i in range(INSIDE + 1)
+                for i in range(degree + 1)
             ]
             worst = max(errors)
             assert worst <= bound, (
@@ -259,15 +286,21 @@ class TestDegreePreservingDerivative:
                 f"{float(bound):.3e}"
             )
 
-    def test_derivative_past_the_limit_raises(self) -> None:
-        """A degree-62 B-spline is refused at the re-elevation from degree 61 to 62.
+    def test_derivative_past_the_envelope_is_that_of_the_identity(self) -> None:
+        """The degree-preserving derivative of the degree-62 identity is the constant 1.
 
-        The refusal names the limit as a policy, as the explicit elevation's does.
+        The hodograph's control points are all exactly 1, and the exact elevation of a constant
+        net is that constant, so every control point of the result is within ``gamma_K`` of 1,
+        ``K`` that of one elevation step from degree 61 (``M = 1``).
         """
         curve = self._identity_on_integer_knots(OUTSIDE)
+        bound = _elevation_bound(OUTSIDE - 1, 1, 1)
 
-        with pytest.raises(ValueError, match=ELEVATION_LIMIT_MSG):
-            curve.derivative(0, keep_degree=True)
+        deriv = curve.derivative(0, keep_degree=True)
+
+        assert deriv.degree == (OUTSIDE,)
+        worst = max(abs(Fraction(float(c)) - 1) for c in np.asarray(deriv.control_points).ravel())
+        assert worst <= bound, f"off 1 by {float(worst):.3e}, past gamma_K = {float(bound):.3e}"
 
 
 class TestRationalDerivative:
@@ -285,11 +318,11 @@ class TestRationalDerivative:
         ctrl = np.stack([coords, np.ones(degree + 1)], axis=1)
         return Bspline(BsplineSpace([BsplineSpace1D(knots, degree)]), ctrl, is_rational=True)
 
-    def test_derivative_at_the_limit_is_that_of_the_identity(self) -> None:
-        """A wiring check: the derivative of the identity NURBS at the limit is 1 everywhere.
+    def test_derivative_at_the_envelope_is_that_of_the_identity(self) -> None:
+        """A wiring check: the derivative of the identity NURBS at the envelope is 1 everywhere.
 
         The rational derivative applies the quotient rule to the numerator and the weights, each
-        differentiated with its degree kept, which elevates their hodographs to the limit. It
+        differentiated with its degree kept, which elevates their hodographs to degree 61. It
         returns only the quotient, so the elevated coefficients are not visible here, and this test
         holds no accuracy bound of the elevation: it shows that the call reaches the elevation at
         degree 61, is not refused, and returns the derivative, to ``WIRING_ATOL``. The elevation's
@@ -307,22 +340,31 @@ class TestRationalDerivative:
             1.0,
             rtol=0,
             atol=WIRING_ATOL,
-            err_msg="derivative of the identity NURBS at the limit",
+            err_msg="derivative of the identity NURBS at the envelope",
         )
 
-    def test_derivative_past_the_envelope_raises(self) -> None:
-        """``derivative()`` on a degree-62 NURBS is refused at its internal re-elevation.
+    @pytest.mark.parametrize("degree", [OUTSIDE, HIGH_DEGREE])
+    def test_derivative_past_the_envelope_is_that_of_the_identity(self, degree: int) -> None:
+        """``derivative()`` on a NURBS of degree past the envelope re-elevates, unrefused.
 
-        No ``keep_degree`` and no elevation requested: being rational is enough to
-        route through the degree-elevation kernel.
+        No ``keep_degree`` and no elevation requested: being rational is enough to route through
+        the degree-elevation kernel. A wiring check, to ``WIRING_ATOL``, as at the envelope.
         """
-        curve = self._rational_line(OUTSIDE)
+        curve = self._rational_line(degree)
+        pts = degree * np.array([0.3, 0.5, 0.7])
 
-        with pytest.raises(ValueError, match=ELEVATION_LIMIT_MSG):
-            curve.derivative(0)
+        deriv = curve.derivative(0)
+
+        np.testing.assert_allclose(
+            np.asarray(deriv.evaluate(pts)),
+            1.0,
+            rtol=0,
+            atol=WIRING_ATOL,
+            err_msg=f"derivative of the degree-{degree} identity NURBS",
+        )
 
     def test_nonrational_derivative_is_unaffected(self) -> None:
-        """A non-rational derivative lowers the degree and elevates nothing, so it has no limit."""
+        """A non-rational derivative lowers the degree and elevates nothing."""
         knots = np.concatenate([np.zeros(OUTSIDE + 1), np.ones(OUTSIDE + 1)])
         ctrl = _bernstein_line(OUTSIDE)
         curve = Bspline(BsplineSpace([BsplineSpace1D(knots, OUTSIDE)]), ctrl)
