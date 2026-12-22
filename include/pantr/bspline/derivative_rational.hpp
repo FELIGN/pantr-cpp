@@ -131,10 +131,13 @@ template <StorageFloat T>
 ///     value_error: `b` is not rational; the direction is out of range or has degree 0; the
 ///         direction is periodic with a `C^0` seam (seam multiplicity equal to the degree; a
 ///         periodic space holds no more, `check_periodic_seam`); or as
-///         `derivative_keep_degree_nonrational` (a degree above `elevation_max_degree`, a
-///         direction of degree 2 or more not clamped at both ends, a `C^-1` interior knot); or the
+///         `derivative_keep_degree_nonrational` (a direction of degree 2 or more not clamped at
+///         both ends, a `C^-1` interior knot); or the
 ///         direction is opened (periodic, or not clamped) and `to_open_1d` refuses it (a knot
 ///         distinct from an end within `tol` of it).
+///     std::overflow_error: As `multiply`, whose binomial coefficients of the product degree
+///         leave the `double` range past a product degree of 1029: a degree above 514 in any
+///         direction, since the quotient rule multiplies operands of `b`'s degrees.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> derivative_rational(const Bspline<T>& b, long long direction) {
   if (!b.rational()) {

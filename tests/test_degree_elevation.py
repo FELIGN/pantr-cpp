@@ -1,4 +1,16 @@
+"""Degree elevation of a B-spline: structure, refusals, special values, and the same mapping.
+
+A "same mapping" check evaluates the original and the elevated spline exactly
+(:func:`tests.oracles.bspline_exact.homogeneous`) and holds their difference to the derived
+rounding bound of the elevation (``design/degree_elevation_error_bound.md``): exact evaluation
+leaves the elevation's own rounding as the only error, which the bound covers at every point.
+"""
+
 from __future__ import annotations
+
+from collections.abc import Sequence
+from fractions import Fraction
+from typing import Final
 
 import numpy as np
 import numpy.typing as npt
@@ -6,6 +18,72 @@ import pytest
 
 from pantr._testing import degree_elevate_1d
 from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D, create_uniform_periodic_knots
+from pantr.tolerance import get_conservative
+from tests._degree_elevation_support import _gamma, _roundings
+from tests.oracles.bspline_exact import exact, homogeneous
+
+PERIODIC_FACTOR: Final = exact(get_conservative(np.float64))
+"""The allowance, in units of ``M``, for a periodic direction: a heuristic tier, not derived.
+
+A periodic direction is elevated through its open form and back, conversions the derived bound
+does not count (``K``), and the comparison goes through ``to_open_bspline`` on both sides. The
+conservative tier of :mod:`pantr.tolerance` is what the C++ suite holds the same case to.
+"""
+
+
+def _elevation_factor(degrees: Sequence[int], increments: Sequence[int]) -> Fraction:
+    """Get ``E``: every stored coordinate of the elevation is within ``E M`` of the exact one.
+
+    ``E = prod_d (1 + gamma_{K_d}) - 1``, ``K_d = 6 p_d t_d + 3 t_d**2 - t_d``, for directions
+    elevated one at a time (``design/degree_elevation_error_bound.md``). ``M`` is the largest
+    magnitude of the coordinate among the original stored control points.
+
+    Args:
+        degrees (Sequence[int]): The degree of each direction before elevation.
+        increments (Sequence[int]): The increment of each direction.
+
+    Returns:
+        Fraction: ``E``.
+    """
+    growth = Fraction(1)
+    for degree, increment in zip(degrees, increments, strict=True):
+        growth *= 1 + _gamma(_roundings(degree, increment))
+    return growth - 1
+
+
+def _assert_same_mapping(
+    original: Bspline, elevated: Bspline, pts: npt.NDArray[np.float64], factor: Fraction
+) -> None:
+    """Assert that two splines differ by at most ``factor M`` per coordinate at ``pts``, exactly.
+
+    Both are evaluated in exact arithmetic from their stored knots and control points (the
+    homogeneous ones for a rational spline), so the difference is that of the control points alone.
+    The elevated basis is a nonnegative partition of unity, so a control point error within
+    ``factor M`` bounds the difference of the curves at every point.
+
+    Args:
+        original (Bspline): The spline before elevation, open in every direction.
+        elevated (Bspline): Its elevation, open in every direction.
+        pts (npt.NDArray[np.float64]): The points, ``(n,)`` or ``(n, dim)``.
+        factor (Fraction): The allowance in units of ``M``.
+    """
+    dim = len(original.degree)
+    points = np.asarray(pts, dtype=np.float64).reshape(-1, dim)
+    ctrl = np.asarray(original.control_points)
+    scales = [max(abs(exact(v)) for v in ctrl[..., j].ravel()) for j in range(ctrl.shape[-1])]
+
+    def at(spline: Bspline, x: Sequence[float]) -> list[Fraction]:
+        knots = [space.knots for space in spline.space.spaces]
+        net = np.asarray(spline.control_points)
+        return homogeneous(knots, list(spline.degree), net, x, [0] * dim)
+
+    for x in points.tolist():
+        got, want = at(elevated, x), at(original, x)
+        for j, (g, w) in enumerate(zip(got, want, strict=True)):
+            assert abs(g - w) <= factor * scales[j], (
+                f"coordinate {j} at {x}: exact difference {float(abs(g - w)):.3e} exceeds "
+                f"{float(factor * scales[j]):.3e}"
+            )
 
 
 def test_degree_elevation_1d_linear_to_quadratic() -> None:
@@ -21,14 +99,11 @@ def test_degree_elevation_1d_linear_to_quadratic() -> None:
     assert elevated.degree == (2,)
     # New knot vector for p=2 should be [0,0,0,1,1,1] for a single segment
     expected_knots = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
-    np.testing.assert_allclose(elevated.space.spaces[0].knots, expected_knots)
+    np.testing.assert_array_equal(elevated.space.spaces[0].knots, expected_knots)
 
     # Evaluate at some points
     pts = np.linspace(0, 1, 10)
-    vals_orig = bspline.evaluate(pts)
-    vals_elev = elevated.evaluate(pts)
-
-    np.testing.assert_allclose(vals_orig, vals_elev, atol=1e-14)
+    _assert_same_mapping(bspline, elevated, pts, _elevation_factor([1], [1]))
 
 
 def test_degree_elevation_1d_quadratic_to_quartic() -> None:
@@ -45,10 +120,7 @@ def test_degree_elevation_1d_quadratic_to_quartic() -> None:
 
     # Evaluate at some points
     pts = np.linspace(0, 1, 20)
-    vals_orig = bspline.evaluate(pts)
-    vals_elev = elevated.evaluate(pts)
-
-    np.testing.assert_allclose(vals_orig, vals_elev, atol=1e-14)
+    _assert_same_mapping(bspline, elevated, pts, _elevation_factor([2], [2]))
 
 
 def test_degree_elevation_2d() -> None:
@@ -69,10 +141,7 @@ def test_degree_elevation_2d() -> None:
     # Evaluate at random points
     n_pts = 10
     pts = rng.random((n_pts, 2))
-    vals_orig = bspline.evaluate(pts)
-    vals_elev = elevated.evaluate(pts)
-
-    np.testing.assert_allclose(vals_orig, vals_elev, atol=1e-14)
+    _assert_same_mapping(bspline, elevated, pts, _elevation_factor([1, 2], [1, 1]))
 
 
 def test_degree_elevation_rational() -> None:
@@ -91,11 +160,9 @@ def test_degree_elevation_rational() -> None:
     assert elevated.is_rational
 
     # Evaluate
+    # The homogeneous net is what is elevated, so it is what the bound holds.
     pts = np.linspace(0, 1, 10)
-    vals_orig = bspline.evaluate(pts)
-    vals_elev = elevated.evaluate(pts)
-
-    np.testing.assert_allclose(vals_orig, vals_elev, atol=1e-14)
+    _assert_same_mapping(bspline, elevated, pts, _elevation_factor([2], [1]))
 
 
 def test_degree_elevation_zero_increment_raises() -> None:
@@ -319,9 +386,9 @@ class TestPeriodicBsplineElevateDegree:
         elevated = bsp.elevate_degree((inc,))
 
         pts = np.linspace(0.01, 0.99, 50)
-        orig = bsp.to_open_bspline().evaluate(pts)
-        elev = elevated.to_open_bspline().evaluate(pts)
-        np.testing.assert_allclose(orig, elev, atol=1e-12)
+        _assert_same_mapping(
+            bsp.to_open_bspline(), elevated.to_open_bspline(), pts, PERIODIC_FACTOR
+        )
 
     def test_elevate_degree_multidim_mixed_periodic_open(self) -> None:
         """elevate_degree preserves periodicity for mixed periodic/open 2D splines."""
@@ -345,9 +412,9 @@ class TestPeriodicBsplineElevateDegree:
 
         pts = rng.random((30, 2))
         pts[:, 0] = pts[:, 0] * 0.98 + 0.01
-        orig = bsp.to_open_bspline().evaluate(pts)
-        elev = elevated.to_open_bspline().evaluate(pts)
-        np.testing.assert_allclose(orig, elev, atol=1e-12)
+        _assert_same_mapping(
+            bsp.to_open_bspline(), elevated.to_open_bspline(), pts, PERIODIC_FACTOR
+        )
 
     def test_elevate_degree_rational_periodic(self) -> None:
         """elevate_degree preserves periodic NURBS geometry."""
@@ -368,9 +435,9 @@ class TestPeriodicBsplineElevateDegree:
         assert elevated.space.spaces[0].degree == expected_degree
 
         pts = np.linspace(0.01, 0.99, 50)
-        orig = bsp.to_open_bspline().evaluate(pts)
-        elev = elevated.to_open_bspline().evaluate(pts)
-        np.testing.assert_allclose(orig, elev, atol=1e-12)
+        _assert_same_mapping(
+            bsp.to_open_bspline(), elevated.to_open_bspline(), pts, PERIODIC_FACTOR
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -430,7 +497,7 @@ class TestElevateDegreeDiscontinuous:
 
         # Stay off the jumps: the value there is a one-sided convention.
         pts = np.linspace(0.0, 1.0, 97)[1:-1] + 1.0e-7
-        np.testing.assert_allclose(elevated.evaluate(pts), bsp.evaluate(pts), atol=1e-12)
+        _assert_same_mapping(bsp, elevated, pts, _elevation_factor([degree], [increment]))
 
     def test_degree_zero_keeps_its_domain(self) -> None:
         """A piecewise constant elevates to the same step function on the same domain."""
@@ -443,7 +510,7 @@ class TestElevateDegreeDiscontinuous:
         space_1d = elevated.space.spaces[0]
         assert elevated.degree == (2,)
         assert (float(space_1d.domain[0]), float(space_1d.domain[1])) == (0.0, 1.0)
-        np.testing.assert_allclose(
+        np.testing.assert_array_equal(
             space_1d.knots,
             [0.0, 0.0, 0.0, 0.25, 0.25, 0.25, 0.6, 0.6, 0.6, 1.0, 1.0, 1.0],
         )
@@ -463,7 +530,7 @@ class TestElevateDegreeDiscontinuous:
         for xi, mult in breaks:
             assert _multiplicity(elevated, xi) == mult + 2
         pts = np.linspace(0.0, 1.0, 97)[1:-1] + 1.0e-7
-        np.testing.assert_allclose(elevated.evaluate(pts), bsp.evaluate(pts), atol=1e-12)
+        _assert_same_mapping(bsp, elevated, pts, _elevation_factor([3], [2]))
 
 
 # ---------------------------------------------------------------------------

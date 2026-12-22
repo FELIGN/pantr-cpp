@@ -649,11 +649,6 @@ class Bspline:
         Raises:
             ValueError: If ``direction`` is out of range ``[0, dim)``.
             ValueError: If the degree in the given direction is 0.
-            ValueError: If the degree the result has to be built at exceeds the
-                largest degree B-spline elevation accepts (61, a limit fixed by
-                policy). Reachable with ``keep_degree=True``, and
-                for a rational B-spline with either setting, since that path
-                always re-elevates.
             ValueError: If the call re-elevates and the differentiated direction's
                 knot vector is not clamped, meaning a run of ``degree + 1`` equal
                 knots at each end. Re-elevating is ``keep_degree=True`` and any
@@ -664,6 +659,9 @@ class Bspline:
                 ``keep_degree=False``, which asks nothing of the ends, and a
                 direction of degree 1, whose hodograph is degree 0 and so has no
                 end runs to lack.
+            OverflowError: For a rational B-spline of degree above 514 in some
+                direction: the quotient rule multiplies operands of its degrees, and
+                :meth:`multiply` raises past a product degree of 1029.
             ValueError: If the call re-elevates and the differentiated direction has
                 an interior knot of multiplicity ``degree + 1`` (a ``C^-1`` knot): the
                 hodograph then repeats that knot more than its own degree allows, and
@@ -757,7 +755,10 @@ class Bspline:
             ValueError: If all degree increments are zero.
             ValueError: If the number of increments does not match the dimension.
             ValueError: If an elevated degree would exceed the largest degree
-                B-spline elevation accepts (61, a limit fixed by policy).
+                B-spline elevation accepts, 54794158: the largest at which its
+                rounding bound holds from any starting degree. The limit is nominal:
+                the bound grows quadratically with the degree, and the cost grows as
+                ``p**2 log p`` in the degree ``p`` per new control point and degree step.
             ValueError: If a direction to be elevated is not periodic and its knot
                 vector is not clamped, meaning a run of ``degree + 1`` equal knots
                 at each end. Elevation raises the multiplicity of every knot, the end

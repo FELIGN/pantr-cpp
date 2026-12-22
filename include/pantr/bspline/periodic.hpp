@@ -360,9 +360,8 @@ template <StorageFloat T>
 /// ||m_j||_2 <= sum_ij M_ij = 2 g`, and the residual is at most `gamma~_{2 g^2} (4 g + 2 sqrt(2
 /// g))` times that larger magnitude, `|y_j|` being `|x_j|` to first order. With `c` left open, this
 /// does not show that the conservative tier's 4096 epsilons cover it: that is observed, not proved,
-/// at the degrees the test of the residual against the number of control points samples, up to 61,
-/// the largest degree elevation admits (`elevation_max_degree`); between them and above 61, where a
-/// direct call can take any degree, it is not observed. Nor does it cover the rounding the open
+/// at the degrees the test of the residual against the number of control points samples, up to 61;
+/// between them and above 61 it is not observed. Nor does it cover the rounding the open
 /// control points carry before the solve: from the clamping of a vector that is not clamped, from
 /// an elevation or an insertion chain, or from the rational derivative's quotient rule, whose
 /// rounding follows the products `A' w` and `A w'` and not their difference, so the derivative of a

@@ -40,14 +40,12 @@ def _derivative_keep_degree_nonrational(bspline: Bspline, direction: int) -> Bsp
         keeps the representation it had.
 
     Raises:
-        ValueError: If the direction's degree exceeds the largest degree B-spline
-            elevation accepts (61, a limit fixed by policy), or if the
-            hodograph's own knot vector -- ``knots[1:-1]`` at degree ``p - 1`` -- is not
-            clamped or repeats a knot more than ``p`` times, since re-elevating it needs a
-            clamped vector and cannot raise such a run above its new degree. A direction
-            clamped at both ends yields a clamped hodograph, and so does **any** direction
-            of degree 1, whose hodograph is degree 0 and has no end runs to lack; every
-            other unclamped direction is refused. Clamped is not enough, though: an
+        ValueError: If the hodograph's own knot vector -- ``knots[1:-1]`` at degree
+            ``p - 1`` -- is not clamped or repeats a knot more than ``p`` times, since
+            re-elevating it needs a clamped vector and cannot raise such a run above its new
+            degree. A direction clamped at both ends yields a clamped hodograph, and so does
+            **any** direction of degree 1, whose hodograph is degree 0 and has no end runs to
+            lack; every other unclamped direction is refused. Clamped is not enough, though: an
             interior knot of multiplicity ``p + 1`` (a ``C^-1`` knot) becomes a run of
             ``p + 1`` in a hodograph of degree ``p - 1``, one more than a knot may repeat,
             and the direction is refused, degree 1 included.
