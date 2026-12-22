@@ -392,8 +392,7 @@ def test_the_closed_narrow_seam_spline_keeps_its_values(operation: str) -> None:
 
     Tolerance: that of ``tests/test_bspline_periodic_offset.py`` for the same operations on knots
     periodic only to rounding, the ``atol=1e-12`` of the periodic refinement and elevation tests
-    plus the exact seam gap of the input, which a result closed at the seam cannot match at both
-    ends.
+    plus the exact seam gap of the input, which a result closed at the seam need not reproduce.
     """
     f = _narrow_seam_spline()
     g = _apply(f, operation, 1, _INSERTED)
@@ -422,7 +421,8 @@ def test_reducing_the_elevated_narrow_seam_spline_recovers_it() -> None:
     """Elevating and then reducing gives the narrow-seam spline back.
 
     Tolerance: the ``atol=1e-11`` of ``TestBsplineReduceDegreePeriodic``'s round trips, plus the
-    input's exact seam gap as above.
+    input's exact seam gap as above: closing the seam moves the control points next to it by a part
+    of that gap, which the splines of those tests do not have.
     """
     f = _narrow_seam_spline()
     g = f.elevate_degree(1).reduce_degree(1)
