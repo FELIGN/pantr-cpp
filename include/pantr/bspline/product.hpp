@@ -22,24 +22,27 @@
 /// least-squares solve whose matrix, the Oslo matrix from the minimal to the Bézier knots, is held
 /// by its banded rows (`detail::oslo_rows`, `linalg::BandedRows`): for `m` Bézier coefficients,
 /// degree `r` and `c` right-hand sides it costs `O(m r (r + c))` time and `O(m (r + c))` memory
-/// where the banded QR answers (see `multiply_open_nonrational`). It declines non-finite control
-/// points, or a solution that is not finite, and the dense matrix is then formed and solved by a
-/// dense SVD, cubic in its size.
+/// where the banded QR answers (see `multiply_open_nonrational`). It declines a solution that is
+/// not finite, and the dense matrix is then formed and solved by a dense SVD, cubic in its size.
 ///
 /// Rational operands are multiplied in homogeneous form: numerators and weights separately, a
 /// non-rational operand taking unit weights. Each direction's boundary structure is kept: either
 /// operand open gives an open direction, both periodic a periodic one, otherwise unclamped. The
 /// product is formed in open form and a non-open direction is converted at the end through its
 /// ghost knot vector and a least-squares change of representation. That conversion forms its
-/// system by a dense product of two Oslo matrices, cubic in the direction's number of
-/// coefficients. A periodic direction solves it by a banded QR, which costs `O(m n)` to scan the
-/// dense `m` by `n` system and `O(m (r + k) (r + k + c))` to rotate it, for degree `r`, `k`
-/// wrapped columns and `c` right-hand sides; the system has full column rank (see
-/// `convert_product_boundary`). A product of degree 0 with a function of empty support is
-/// rank-deficient, and non-finite control points give the QR no answer either; both are solved by a
-/// dense SVD, cubic in the system's size. An unclamped direction keeps the QR only where a rank
-/// certificate holds, which it stops doing from moderate degree on, and solves the rest by that
-/// dense SVD.
+/// system as the banded product of two Oslo matrices' rows (`detail::oslo_rows_product`), `O(m
+/// r^2)` for `m` open coefficients of degree `r`. A periodic direction holds the system by those
+/// rows and the `k` columns the wrap makes dense, and solves it by a banded QR costing `O(m (w +
+/// k) (w + k + c))`, for the system's band width `w` and `c` right-hand sides; the system has full
+/// column rank (see `convert_product_boundary`). A product of degree 0 with a function of empty
+/// support is rank-deficient, and is solved by a dense SVD, cubic in the system's size. An
+/// unclamped direction scatters the system dense, `O(m n)` for `n` coefficients, and keeps the QR
+/// only where a rank certificate holds, which it stops doing from moderate degree on, and solves
+/// the rest by that dense SVD.
+///
+/// A column of a least-squares step's right-hand side (one coordinate at one index of the other
+/// directions) that holds a NaN or an infinity is not solved: its solution is NaN throughout
+/// (`solve_finite_columns`).
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
@@ -101,8 +104,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <utility>
@@ -486,6 +491,9 @@ template <StorageFloat T>
 /// to control points over the open product knots `open_knots` (the Oslo chain: ghost to
 /// ghost-with-clamped-ends, trimmed, then to the open knots).
 ///
+/// The chain is formed from the two refinement matrices' banded rows by `oslo_rows_product`,
+/// `O(n r^2)` for `n` open coefficients and degree `r`, and is held by its banded rows.
+///
 /// Args:
 ///     open_knots (std::span<const T>): The open product knot vector of the direction.
 ///     degree (int): The product degree.
@@ -493,15 +501,17 @@ template <StorageFloat T>
 ///     class_tol (double): Tolerance at which the open knots are grouped into breakpoints.
 ///
 /// Returns:
-///     std::pair<std::vector<T>, linalg::RowMatrix<T>>: The ghost knot vector and the matrix,
-///     extents `(n_open, n_ghost_full)`, multiplied in `T`.
+///     std::pair<std::vector<T>, OsloRows<T>>: The ghost knot vector and the rows of the matrix,
+///     one per open control point, over the `ghost.size() - degree - 1` ghost control points,
+///     multiplied in `T`.
 ///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
-[[nodiscard]] std::pair<std::vector<T>, linalg::RowMatrix<T>> ghost_to_open(
-    std::span<const T> open_knots, int degree, EndMultiplicities ends, double class_tol) {
-  using Mat = linalg::RowMatrix<T>;
+[[nodiscard]] std::pair<std::vector<T>, OsloRows<T>> ghost_to_open(std::span<const T> open_knots,
+                                                                   int degree,
+                                                                   EndMultiplicities ends,
+                                                                   double class_tol) {
   const auto r = static_cast<std::size_t>(degree);
   const Breakpoints<T> inner = interior_classes<T>(open_knots, degree, class_tol);
   const T a = open_knots[r];
@@ -516,16 +526,69 @@ template <StorageFloat T>
   inter.insert(inter.end(), n_left, ga);
   inter.insert(inter.end(), n_right, gb);
   std::sort(inter.begin(), inter.end());
-  const NdArray<T> oslo1 = oslo_matrix<T>(degree, ghost, inter);
+  const OsloRows<T> oslo1 = oslo_rows<T>(degree, ghost, inter);
 
   const std::span<const T> per_open =
       std::span<const T>(inter).subspan(n_left, inter.size() - n_left - n_right);
   const std::size_t n_per_open = per_open.size() - r - 1;
-  const NdArray<T> oslo2 = oslo_matrix<T>(degree, per_open, open_knots);
-  const Mat trimmed = linalg::as_matrix(oslo1).middleRows(static_cast<Eigen::Index>(n_left),
-                                                          static_cast<Eigen::Index>(n_per_open));
-  Mat chain = linalg::as_matrix(oslo2) * trimmed;
+  const OsloRows<T> oslo2 = oslo_rows<T>(degree, per_open, open_knots);
+  const auto n_ghost = static_cast<std::int64_t>(ghost.size() - r - 1);
+  OsloRows<T> chain =
+      oslo_rows_product<T>(oslo2, static_cast<std::int64_t>(n_per_open), oslo1, n_left, n_ghost);
   return {std::move(ghost), std::move(chain)};
+}
+
+/// Solve one direction's least-squares step by `solve`, column by column of its right-hand side
+/// where some column holds a NaN or an infinity: that column's solution is NaN throughout and is
+/// not computed, and the finite columns are solved together.
+///
+/// A least-squares fit of a non-finite right-hand side has no solution to give, and the banded QR
+/// declines one for the dense SVD, cubic in the system's size, which only spreads the NaN. The
+/// finite columns are unaffected by the split: the factorization reads the matrix alone, and each
+/// column of the solution its own right-hand side.
+///
+/// Args:
+///     rhs (const linalg::RowMatrix<T>&): The right-hand side, extents `(m, cols)`.
+///     n (std::size_t): Rows of the solution.
+///     solve (const Solve&): Solves the system for a right-hand side of the same rows, returning
+///         `n` rows.
+///
+/// Returns:
+///     NdArray<T>: Extents `(n, cols)`.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): `solve` returns `n` rows.
+template <StorageFloat T, std::invocable<const linalg::RowMatrix<T>&> Solve>
+[[nodiscard]] NdArray<T> solve_finite_columns(const linalg::RowMatrix<T>& rhs, std::size_t n,
+                                              const Solve& solve) {
+  if (rhs.allFinite()) {
+    return solve(rhs);
+  }
+  const Eigen::Index cols = rhs.cols();
+  std::vector<Eigen::Index> finite;
+  for (Eigen::Index c = 0; c < cols; ++c) {
+    if (rhs.col(c).allFinite()) {
+      finite.push_back(c);
+    }
+  }
+  NdArray<T> out({n, static_cast<std::size_t>(cols)}, for_overwrite);
+  std::fill_n(out.data(), out.size(), std::numeric_limits<T>::quiet_NaN());
+  if (finite.empty()) {
+    return out;
+  }
+  const auto n_finite = static_cast<Eigen::Index>(finite.size());
+  linalg::RowMatrix<T> sub(rhs.rows(), n_finite);
+  for (Eigen::Index k = 0; k < n_finite; ++k) {
+    sub.col(k) = rhs.col(finite[static_cast<std::size_t>(k)]);
+  }
+  const NdArray<T> x = solve(sub);
+  const auto ucols = static_cast<std::size_t>(cols);
+  for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t k = 0; k < finite.size(); ++k) {
+      out.data()[i * ucols + static_cast<std::size_t>(finite[k])] = x.data()[i * finite.size() + k];
+    }
+  }
+  return out;
 }
 
 /// Convert one direction's flattened open product control points to its target boundary form.
@@ -576,12 +639,18 @@ template <StorageFloat T>
   // its row of `R` unset and gives no answer, and the minimum-norm solve it falls back to gives
   // that function's coefficient 0.
   const std::span<const T> open_knots = open_space.knots();
-  for (Eigen::Index i = 0; i < chain.rows(); ++i) {
-    const auto k = static_cast<std::size_t>(i);
+  const std::size_t width = chain.alphas.shape()[1];
+  for (std::size_t k = 0; k < chain.first_col.size(); ++k) {
     if (!(open_knots[k] < open_knots[k + static_cast<std::size_t>(r) + 1])) {
-      chain.row(i).setZero();
+      std::fill_n(chain.alphas.data() + k * width, width, T(0));
     }
   }
+  const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
+  const linalg::BandedRows<T> chain_rows{
+      .values = std::span<const T>(chain.alphas.data(), chain.alphas.size()),
+      .first_col = std::span<const std::int64_t>(chain.first_col),
+      .width = static_cast<Eigen::Index>(width),
+      .cols = n_full};
 
   const Mat rhs =
       Eigen::Map<const Mat>(flat.data_handle(), static_cast<Eigen::Index>(flat.extent(0)),
@@ -618,20 +687,45 @@ template <StorageFloat T>
   // tolerance.
   const double open_tol = open_space.tolerance();
   if (target == ProductBoundary::periodic) {
-    const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
     BsplineSpace1D<T> space =
         detail::periodic_result_space<T>(std::span<const T>(ghost), r, open_tol);
     const auto n_per = static_cast<Eigen::Index>(space.num_basis());
     // `chain` times the wrap matrix (ghost column `i` onto periodic column `i % n_per`), with the
     // periodic columns that receive a wrapped ghost column, `[0, n_wrap)`, moved last: they are the
-    // dense trailing columns of the banded solve, and the rest stay banded.
+    // dense trailing columns of the banded solve, and the rest stay banded. The banded part is the
+    // chain's own rows shifted `n_wrap` columns left: ghost columns `[n_wrap, n_per)` are periodic
+    // ones moved to `[0, n_per - n_wrap)`, and a run's entries outside that range are the wrapped
+    // ghost columns, which `BandedRows` does not read there. Those are summed into the dense
+    // columns, in increasing ghost column.
     const Eigen::Index n_wrap = (std::min)(n_full - n_per, n_per);
     const auto moved = [&](Eigen::Index c) { return c < n_wrap ? n_per - n_wrap + c : c - n_wrap; };
-    Mat system = Mat::Zero(chain.rows(), n_per);
-    for (Eigen::Index i = 0; i < n_full; ++i) {
-      system.col(moved(i % n_per)) += chain.col(i);
+    const auto rows = static_cast<Eigen::Index>(chain.first_col.size());
+    std::vector<std::int64_t> first_col(chain.first_col.size());
+    std::vector<T> border(static_cast<std::size_t>(rows * n_wrap), T(0));
+    for (Eigen::Index i = 0; i < rows; ++i) {
+      const auto row = static_cast<std::size_t>(i);
+      const std::int64_t base = chain.first_col[row];
+      first_col[row] = base - static_cast<std::int64_t>(n_wrap);
+      for (std::size_t l = 0; l < width; ++l) {
+        // `oslo_rows_product` starts every run at column 0 or later; slots past a row's end hold
+        // zero and may fall past the last ghost column.
+        const Eigen::Index j = static_cast<Eigen::Index>(base) + static_cast<Eigen::Index>(l);
+        if (j >= n_full || (j >= n_wrap && j < n_per)) {
+          continue;
+        }
+        border[static_cast<std::size_t>(i * n_wrap + j % n_per)] +=
+            chain.alphas.data()[row * width + l];
+      }
     }
-    const NdArray<T> x = linalg::lstsq_known_rank_banded<T>(system, rhs, n_wrap);
+    const linalg::BandedRows<T> system{.values = chain_rows.values,
+                                       .first_col = std::span<const std::int64_t>(first_col),
+                                       .width = chain_rows.width,
+                                       .cols = n_per,
+                                       .border = std::span<const T>(border),
+                                       .border_cols = n_wrap};
+    const NdArray<T> x = solve_finite_columns<T>(
+        rhs, static_cast<std::size_t>(n_per),
+        [&system](const Mat& b) { return linalg::lstsq_known_rank_banded<T>(system, b); });
     NdArray<T> ctrl({static_cast<std::size_t>(n_per), x.shape()[1]}, for_overwrite);
     const std::size_t cols = x.shape()[1];
     for (Eigen::Index c = 0; c < n_per; ++c) {
@@ -644,7 +738,10 @@ template <StorageFloat T>
   // above, but the ghost B-splines that barely reach into `[a, b]` leave its solution so large at
   // high degree that, rounded to `float`, the converted spline's values lose their accuracy,
   // where the dense solve's truncation keeps them.
-  NdArray<T> ctrl = linalg::lstsq_min_norm_banded<T>(chain, rhs);
+  const Mat chain_dense = linalg::detail::to_dense<T>(chain_rows);
+  NdArray<T> ctrl = solve_finite_columns<T>(
+      rhs, static_cast<std::size_t>(n_full),
+      [&chain_dense](const Mat& b) { return linalg::lstsq_min_norm_banded<T>(chain_dense, b); });
   return {BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, false, open_tol),
           std::move(ctrl)};
 }
@@ -902,7 +999,9 @@ template <StorageFloat T>
         // product's (`numpy.linalg.lstsq`'s truncation kept them closer), but the residual stays
         // at rounding, and it bounds the spline's error, the Bézier-knot B-splines being a
         // non-negative partition of unity.
-        NdArray<T> ctrl = linalg::lstsq_known_rank_banded<T>(a, rhs);
+        NdArray<T> ctrl = solve_finite_columns<T>(
+            rhs, static_cast<std::size_t>(a.cols),
+            [&a](const Mat& b) { return linalg::lstsq_known_rank_banded<T>(a, b); });
         return {BsplineSpace1D<T>(std::span<const T>(knots_opt[d]), r), std::move(ctrl)};
       });
 }
@@ -969,6 +1068,13 @@ template <StorageFloat T>
 /// of a product of positive degree repeat past `degree + 1` (the product's degree), the extra
 /// copies are dropped with their identically zero basis functions, so the product has fewer
 /// control points and the same values.
+///
+/// Special values: NaN and infinite control points (weights included) are not refused. The Bézier
+/// product propagates them to the control points whose formula reads them, and a direction
+/// re-expressed by least squares (the projection onto the minimal knots, the periodic or unclamped
+/// conversion) gives NaN throughout each column of control points along it, at one coordinate and
+/// one index of the other directions, whose right-hand side holds one; the other columns are solved
+/// as for finite data.
 ///
 /// Args:
 ///     f (const Bspline<T>&): The first operand.

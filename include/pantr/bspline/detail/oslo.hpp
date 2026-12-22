@@ -1,6 +1,6 @@
 /// @file oslo.hpp
-/// @brief The Oslo algorithm's kernels: the banded rows of the knot-refinement matrix, the dense
-/// matrix, and the refined control points.
+/// @brief The Oslo algorithm's kernels: the banded rows of the knot-refinement matrix, the banded
+/// rows of a product of two, the dense matrix, and the refined control points.
 ///
 /// Implements the discrete B-spline recurrence of Cohen, Lyche and Riesenfeld (1980), which maps
 /// old control points to new ones in one pass. It is run row by row over a band of `degree + 1`
@@ -35,11 +35,12 @@
 
 namespace pantr::bspline::detail {
 
-/// The banded rows of a refinement matrix.
+/// The banded rows of a refinement matrix, or of a product of two (`oslo_rows_product`).
 ///
 /// Attributes:
-///     alphas (NdArray<T>): Extents `(m + 1, degree + 1)`. Entry `(i, l)` is the coefficient of old
-///         control point `first_col[i] + l` in new control point `i`.
+///     alphas (NdArray<T>): Extents `(m + 1, width)`, `width` being `degree + 1` for a refinement
+///         matrix. Entry `(i, l)` is the coefficient of old control point `first_col[i] + l` in new
+///         control point `i`.
 ///     first_col (std::vector<std::int64_t>): `m + 1` entries. Negative when the span sits within
 ///         the first `degree` knots (non-clamped knot vectors); the leading entries of such a row
 ///         are meaningless and callers skip columns outside `[0, n]`.
@@ -207,6 +208,94 @@ template <StorageFloat T>
       const std::int64_t col = base + static_cast<std::int64_t>(l);
       if (0 <= col && col < static_cast<std::int64_t>(n1)) {
         out.data()[i * n1 + static_cast<std::size_t>(col)] = rows.alphas.data()[i * width + l];
+      }
+    }
+  }
+  return out;
+}
+
+/// Compute the banded rows of the product `A B` of two refinement matrices held by their banded
+/// rows: `A` from `a`, and `B` the rows `[b_first_row, b_first_row + a_cols)` of the matrix `b`
+/// holds, over its columns `[0, b_cols)`.
+///
+/// Row `i` of the product combines the rows of `B` that row `i` of `A` selects, so it costs
+/// `O(w_a w_b)` and the product `O(m w_a w_b)`, where the dense product of an `m` by `n` and an `n`
+/// by `n'` matrix costs `O(m n n')`. Its run covers the columns from the first to the last that
+/// those rows of `B` reach. Each entry sums its terms in `T` in increasing column of `A`; the
+/// dense product sums in an order of its own, so the two agree up to rounding. Entries of `A`
+/// outside `[0, a_cols)` and of `B` outside `[0, b_cols)` are not read.
+///
+/// Args:
+///     a (const OsloRows<T>&): The rows of `A`.
+///     a_cols (std::int64_t): Columns of `A`.
+///     b (const OsloRows<T>&): Rows holding those of `B`.
+///     b_first_row (std::size_t): The row of `b` that is row 0 of `B`.
+///     b_cols (std::int64_t): Columns of `B`.
+///
+/// Returns:
+///     OsloRows<T>: One row per row of `A`, `alphas` of extents `(rows, width)` with `width` the
+///     widest run, `>= 1`; a row's slots past its run hold zero.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed): `b` holds the rows
+///     `[b_first_row, b_first_row + a_cols)`.
+template <StorageFloat T>
+[[nodiscard]] OsloRows<T> oslo_rows_product(const OsloRows<T>& a, std::int64_t a_cols,
+                                            const OsloRows<T>& b, std::size_t b_first_row,
+                                            std::int64_t b_cols) {
+  const std::size_t rows = a.first_col.size();
+  const std::size_t wa = a.alphas.shape()[1];
+  const std::size_t wb = b.alphas.shape()[1];
+  // The columns of `A`'s row `i` inside `[0, a_cols)`, and the columns of `B` they reach.
+  const auto a_run = [&a, wa, a_cols](std::size_t i) {
+    const std::int64_t base = a.first_col[i];
+    return std::pair<std::int64_t, std::int64_t>{
+        (std::max)(base, std::int64_t{0}),
+        (std::min)(base + static_cast<std::int64_t>(wa), a_cols)};
+  };
+  const auto b_run = [&b, wb, b_first_row, b_cols](std::int64_t k) {
+    const std::int64_t base = b.first_col[b_first_row + static_cast<std::size_t>(k)];
+    return std::pair<std::int64_t, std::int64_t>{
+        (std::max)(base, std::int64_t{0}),
+        (std::min)(base + static_cast<std::int64_t>(wb), b_cols)};
+  };
+  std::vector<std::int64_t> first(rows, 0);
+  std::vector<std::int64_t> last(rows, -1);
+  std::int64_t width = 1;
+  for (std::size_t i = 0; i < rows; ++i) {
+    const auto [k0, k1] = a_run(i);
+    std::int64_t lo = b_cols;
+    std::int64_t hi = 0;
+    for (std::int64_t k = k0; k < k1; ++k) {
+      const auto [j0, j1] = b_run(k);
+      if (j0 < j1) {
+        lo = (std::min)(lo, j0);
+        hi = (std::max)(hi, j1);
+      }
+    }
+    if (lo < hi) {
+      first[i] = lo;
+      last[i] = hi - 1;
+      width = (std::max)(width, hi - lo);
+    }
+  }
+  const auto w = static_cast<std::size_t>(width);
+  OsloRows<T> out{NdArray<T>({rows, w}), std::move(first)};
+  T* alphas = out.alphas.data();
+  for (std::size_t i = 0; i < rows; ++i) {
+    if (last[i] < out.first_col[i]) {
+      continue;
+    }
+    T* row = alphas + i * w;
+    const auto [k0, k1] = a_run(i);
+    for (std::int64_t k = k0; k < k1; ++k) {
+      const T coef = a.alphas.data()[i * wa + static_cast<std::size_t>(k - a.first_col[i])];
+      const std::int64_t base = b.first_col[b_first_row + static_cast<std::size_t>(k)];
+      const T* b_row = b.alphas.data() + (b_first_row + static_cast<std::size_t>(k)) * wb;
+      const auto [j0, j1] = b_run(k);
+      for (std::int64_t j = j0; j < j1; ++j) {
+        row[static_cast<std::size_t>(j - out.first_col[i])] +=
+            coef * b_row[static_cast<std::size_t>(j - base)];
       }
     }
   }
