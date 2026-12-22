@@ -890,7 +890,7 @@ struct OneCopy {
 /// multiplies the error it is given by `(1 - alpha_i) / alpha_i` and one from the right by
 /// `alpha_i / (1 - alpha_i)`, so where the weights stay on one side of 1/2 up to the middle row,
 /// one of its chains amplifies rounding exponentially in the degree (by `3^(degree / 2)` for a knot
-/// at 1/4 of a clamped domain with no other knot below it).
+/// at 1/4 of a clamped domain with no other interior knot).
 ///
 /// **Where they meet here.** The equations are consistent when a combination of the rows vanishes,
 /// whose coefficients satisfy `|c_{i+1} / c_i| = alpha_i / (1 - alpha_{i+1})`, and meeting at `m`
@@ -914,9 +914,9 @@ struct OneCopy {
 /// row norm of the two nets and `eps` the storage type's. A step adds at most `5 eps M`, the chains
 /// have at most `degree - 1` steps, none amplifies, and row `m` weighs their two errors by
 /// `alpha_m` and `1 - alpha_m`; the residual's own rounding and its allowance add at most `5 eps M`
-/// and `8 eps M`. So `change <= (1 + (rank + 1) v') d + (5 degree + 8) eps M`, `v'` the epsilon of
-/// `double`, to first order, barring overflow and underflow, and where the knots of the class are
-/// stored equal: a tolerance of `(1 + (rank + 1) v') d` plus the floor of
+/// and `8 eps M`. So `change <= (1 + 2 (rank + 2) v') d + (5 degree + 8) eps M`, `v'` the epsilon
+/// of `double`, to first order, barring overflow and underflow, and where the knots of the class
+/// are stored equal: a tolerance of `(1 + 2 (rank + 2) v') d` plus the floor of
 /// `roundoff_deviation_floor`, `8 (degree + 1) eps M`, removes the copy. For a copy just inserted
 /// `d` is the insertion's rounding; that the floor alone removes it is observed, not proved.
 ///
