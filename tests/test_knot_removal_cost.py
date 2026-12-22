@@ -96,15 +96,15 @@ def _c2_cubic(n: int, *, periodic: bool) -> Bspline:
     return Bspline(BsplineSpace([space_1d]), ctrl)
 
 
-def _remove_every_interior_knot(f: Bspline) -> Callable[[], object]:
-    """Return a call removing each interior knot value of ``f`` once, with the default budget.
+def _remove_every_interior_knot(f: Bspline, tol: float | None = None) -> Callable[[], object]:
+    """Return a call removing each interior knot value of ``f`` once, by default at ``tol=None``.
 
     The random control points make no knot removable, so every value runs the whole test of its
     first copy, the change bound included, and the spline comes back unchanged.
     """
     unique, _ = f.space.spaces[0].get_unique_knots_and_multiplicity(in_domain=True)
     interior = unique[1:-1]
-    return lambda: f.remove_knots(interior, num=1)
+    return lambda: f.remove_knots(interior, num=1, tol=tol)
 
 
 def _reduce_degree(f: Bspline) -> Callable[[], object]:
@@ -116,6 +116,9 @@ _CASES: dict[str, Callable[[int], Callable[[], object]]] = {
     "reduce_degree_open": lambda n: _reduce_degree(_c2_cubic(n, periodic=False)),
     "reduce_degree_periodic": lambda n: _reduce_degree(_c2_cubic(n, periodic=True)),
     "remove_knots": lambda n: _remove_every_interior_knot(_c2_cubic(n, periodic=False)),
+    "remove_knots_explicit_tol": lambda n: _remove_every_interior_knot(
+        _c2_cubic(n, periodic=False), tol=1.0e-9
+    ),
 }
 """For each operation, a factory from the interval count to the call to time."""
 

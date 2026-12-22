@@ -1047,9 +1047,22 @@ class Bspline:
             num (int | None): Maximum number of removals per distinct knot
                 value. ``None`` (default) removes as many as possible (up to
                 the current multiplicity, capped at the degree).
-            tol (float | None): Maximum allowed geometric deviation for each
-                removal step, as a distance in the B-spline's own physical units
-                (projected coordinates, for a rational B-spline). ``None`` (default)
+            tol (float | None): Largest change one removal may make, as a distance in
+                the B-spline's own physical units (projected coordinates, for a rational
+                B-spline). The first copy of a knot removed in a call changes the control
+                net (the knot inserted back), and so the B-spline, by at most ``tol``, up
+                to round-off and any difference between the value in ``knot_values`` and
+                the stored knot. It goes whenever the removal that leaves one control point
+                unmatched changes the net by at most ``tol - floor``: the change is the root
+                sum of squares over the ``n`` control points tested at once, and ``floor``
+                is that of ``None`` below, its ``scale`` the larger of the nets' with and
+                without the knot. A smaller ``tol`` may remove the copy or keep it. A later
+                copy in the same call has neither guarantee; remove one per call (``num=1``)
+                to have both for each. Both need the copies of the knot stored equal and
+                values far from the dtype's overflow and underflow limits. For a rational
+                B-spline both are about the homogeneous form, at ``tol * min w_i / (1 + max
+                ||P_i||)`` (``P_i`` the projected points, both taken before the direction's
+                removals), so the projected B-spline can move by more. ``None`` (default)
                 derives the round-off floor ``8 * (degree + 1) * eps * scale *
                 sqrt(n)``, with ``scale = max(control-net bounding-box diagonal, largest
                 ||P_i||)`` taken on the control net the removal runs on (the homogeneous
@@ -1069,7 +1082,8 @@ class Bspline:
                 projected curve), by no more than the first-copy floor, up to the
                 rounding of one re-insertion, once the knot is inserted back: close to the
                 start of a clamped domain the deviation is the net's rounding amplified
-                far beyond that move.
+                far beyond that move. At a high degree ``None`` can keep a first copy that
+                an explicit ``tol`` of the same size removes.
 
         Returns:
             Bspline: New B-spline with the same geometry (within tolerance)
