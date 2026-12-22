@@ -1041,9 +1041,15 @@
     solver's cutoff, and the SVD solves the rest. For a product with an open direction the cost
     of the projection onto the minimal knot vectors grows linearly with the number of intervals
     rather than with its cube, its matrix held by its banded rows (#182); the conversion to a
-    periodic or unclamped boundary still forms a dense matrix product first, as the previous
-    release did, whose cost is cubic, so those
-    products gain less. Over 1 575 of the random products (one to three directions, open,
+    periodic or unclamped boundary forms its system from the banded rows of two Oslo matrices,
+    where the previous release multiplied them dense at a cost cubic in the number of
+    coefficients (#187). A periodic direction solves it held by those rows and the columns the
+    wrap makes dense; an unclamped direction scatters it dense and solves it by an SVD where its
+    rank test fails, so those products gain less. A NaN or infinite control point no longer
+    sends these least-squares solves to the SVD: a column of control points along the
+    direction, at one coordinate, whose right-hand side holds one is NaN throughout, unsolved,
+    and the others are solved as for finite data (#188). Over 1 575 of the random products
+    (one to three directions, open,
     unclamped and periodic operands in any pairing, polynomial and
     rational, `float32` and `float64`, domains of length 3e-4 to 3e3), the largest difference seen
     against the previous release, in units of `eps * max(1, |largest control value|)` of the
@@ -1694,6 +1700,13 @@
   open form keeps the budgets it had, and a seam open by `1e-6 M` is still refused. For the
   derivative of a rational spline the expression is a heuristic, with the derivative's own degree
   and control-point magnitude, not a derived bound.
+- **`insert_knots`, `elevate_degree` and `reduce_degree` of a periodic direction with very narrow
+  knot intervals at its seam, and the derivative of a rational one** (issue #204) no longer refuse the spline as "not periodic" for the
+  rounding of its knots. Stored knots can be off the period by less than a difference of rounded
+  doubles shows. The allowance of issue #129 read such a defect as zero, while seam intervals near
+  `1e-10` turned it into a gap between the two end values, so a valid spline raised `ValueError`
+  ("The B-spline is not periodic"). The defect is now computed with the rounding errors of its
+  differences.
 - **`Bspline.reverse` of a periodic direction whose seam knot is repeated** (issue #128) returns the
   reversed spline. Such a space may start its domain on any copy of the seam knot and ends it on the
   first copy, and reflecting the knots reversed the order of the copies, so the reflected domain

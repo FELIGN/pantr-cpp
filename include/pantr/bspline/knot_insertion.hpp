@@ -656,12 +656,14 @@ template <StorageFloat T>
 ///         knots to insert, which is opened first, is refused as `to_open_1d` refuses; a periodic
 ///         direction of degree 0 has knots to insert, which cannot be closed again because a
 ///         periodic knot vector has no ghost knots (`to_periodic_1d` refuses it by
-///         `check_boundary_multiplicity`; insert into the open form instead); a periodic direction
-///         whose stored knots are periodic only to rounding (off the period by up to about one unit
-///         in its last place), next to knot intervals at the seam narrow enough to amplify that
-///         defect, is refused when its refined result is closed again ("Function values do not
-///         match at the domain endpoints"): `periodic_knot_allowance` computes the defect as a
-///         difference of rounded doubles, which can read it as zero (seen in `double` only).
+///         `check_boundary_multiplicity`; insert into the open form instead); `to_periodic_1d`
+///         refuses to close the refined net of a periodic direction again, as that function's
+///         `Raises` lists: a valid spline meets this over distinct knots within the tolerance of
+///         each other, as only an unsnapped space holds, over a ghost knot that rounds into the
+///         class of a domain end, and with knots or control points so small or so large that they,
+///         or a product of the two, leave the range of normal numbers; or an insertion into the
+///         space of any direction, periodic or not, that holds such distinct knots leaves the
+///         refined knots out of order.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> insert_knots(const Bspline<T>& b,
                                       std::span<const std::span<const T>> new_knots) {
