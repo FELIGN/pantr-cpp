@@ -638,6 +638,36 @@ template <StorageFloat T>
   return build_periodic_knot_vector<T>(open_knots, degree, interior_bp, interior_mults, m_bdy);
 }
 
+/// Build the periodic space an operation returns, at the tolerance its knots were grouped at.
+///
+/// Every operation returning a periodic direction groups, snaps or counts the result's knots at
+/// some tolerance `tol` (the input space's, or, for a product, the open product's), and the result
+/// is built here at that same `tol`, so its basis count and its refusals (a class of more than
+/// `degree + 1` knots) read the classes the operation computed. A caller that needs the periodic
+/// basis count reads it from the returned space. The constructor would read its tolerance off the
+/// periodic knot vector instead (`knot_tolerance`, `8 eps` times the vector's scale), and the ghost
+/// knots past the domain widen that scale: the tolerance it reads can exceed `tol` and merge knots
+/// kept apart at `tol`, such as a breakpoint near the seam with the seam, so the space refuses a
+/// class of more than `degree + 1` knots or counts a basis the control points do not match (#152,
+/// #193, #194). The knots are stored as given, without the constructor's snapping, since the
+/// control points were computed for them.
+///
+/// Args:
+///     knots (std::span<const T>): The periodic knot vector, ghost knots included.
+///     degree (int): Degree.
+///     tol (double): The tolerance the knots were grouped at.
+///
+/// Returns:
+///     BsplineSpace1D<T>: The periodic space at `tol`.
+///
+/// Raises:
+///     value_error: As `BsplineSpace1D::from_state` refuses the knots at `tol`.
+template <StorageFloat T>
+[[nodiscard]] BsplineSpace1D<T> periodic_result_space(std::span<const T> knots, int degree,
+                                                      double tol) {
+  return BsplineSpace1D<T>::from_state(knots, degree, true, tol);
+}
+
 /// Count the knots among the last `degree + 1` of a knot vector within `tol` of the first of them,
 /// `knots[size - degree - 1]`: the copies of the domain end, read as `num_basis` reads those of the
 /// domain start.
@@ -982,10 +1012,8 @@ template <StorageFloat T>
         const long long m_bdy = static_cast<long long>(p) - c;
         const double tol = space.tolerance();
         KnotsAndCtrl<T> r = to_periodic_1d<T>(space.knots(), p, flat, m_bdy, tol);
-        // The result keeps the tolerance its knots were classed at. The one of the periodic
-        // vector itself is wider, its ghost knots spanning past the domain, and would merge
-        // knots the input keeps apart, a breakpoint near the seam with the seam among them.
-        return {BsplineSpace1D<T>::from_state(std::span<const T>(r.knots), p, true, tol),
+        // At the tolerance its knots were classed at (`periodic_result_space`).
+        return {detail::periodic_result_space<T>(std::span<const T>(r.knots), p, tol),
                 std::move(r.ctrl)};
       });
 }

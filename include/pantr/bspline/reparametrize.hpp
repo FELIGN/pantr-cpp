@@ -9,6 +9,7 @@
 #include "pantr/bezier/detail/net_ops.hpp"
 #include "pantr/bspline/bspline.hpp"
 #include "pantr/bspline/knots.hpp"
+#include "pantr/bspline/periodic.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
@@ -115,12 +116,14 @@ template <StorageFloat T>
     }
   }
   std::vector<BsplineSpace1D<T>> spaces = whole.spaces();
-  // A periodic direction keeps its tolerance, at which `reflected_seam_shift` classed the seam:
-  // the reflected vector's own, read over its ghost knots, can be wider and merge its knots.
+  // At the input's tolerance, open or periodic (`periodic_result_space`). The reflected knots are
+  // stored unsnapped, each `sum - x` rounded once, so two knots just over the tolerance apart in
+  // the input can come within it here.
   spaces[d] = old_space.periodic()
-                  ? BsplineSpace1D<T>::from_state(std::span<const T>(reflected), old_space.degree(),
-                                                  true, old_space.tolerance())
-                  : BsplineSpace1D<T>(std::span<const T>(reflected), old_space.degree());
+                  ? detail::periodic_result_space<T>(std::span<const T>(reflected),
+                                                     old_space.degree(), old_space.tolerance())
+                  : BsplineSpace1D<T>::from_state(std::span<const T>(reflected), old_space.degree(),
+                                                  false, old_space.tolerance());
   std::size_t shift = 0;
   if (old_space.periodic()) {
     const std::size_t n_full = knots.size() - static_cast<std::size_t>(old_space.degree()) - 1;

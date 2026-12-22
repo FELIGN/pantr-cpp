@@ -1591,7 +1591,10 @@ template <StorageFloat T>
         }
         RemovalResult<T> removed = std::move(sweep).take();
         extents[d] = removed.ctrl.shape()[0];
-        return {BsplineSpace1D<T>(std::span<const T>(removed.knots), space.degree()),
+        // At the input's tolerance, at which the sweep classed the knots: the one the remaining
+        // knots give can be larger and merge two of its classes.
+        return {BsplineSpace1D<T>::from_state(std::span<const T>(removed.knots), space.degree(),
+                                              false, space.tolerance()),
                 std::move(removed.ctrl)};
       });
 }

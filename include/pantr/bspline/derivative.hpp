@@ -15,6 +15,7 @@
 #include "pantr/bspline/detail/refine_common.hpp"
 #include "pantr/bspline/knot_insertion.hpp"
 #include "pantr/bspline/knots.hpp"
+#include "pantr/bspline/periodic.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
@@ -242,20 +243,17 @@ template <StorageFloat T>
         const std::vector<T>& kept_knots = kept.knots;
         deriv = std::move(kept.ctrl);
         if (periodic) {
-          // Trim to the periodic control point count of the derivative's knot vector.
-          const auto n_new = static_cast<std::size_t>(
-              num_basis<T>(std::span<const T>(kept_knots), new_degree, true, space.tolerance()));
+          // At the input's tolerance, at which the copies were dropped (`periodic_result_space`),
+          // and trimmed to the periodic control point count of that space.
+          BsplineSpace1D<T> result = detail::periodic_result_space<T>(
+              std::span<const T>(kept_knots), new_degree, space.tolerance());
+          const auto n_new = static_cast<std::size_t>(result.num_basis());
           const std::size_t cols = deriv.shape()[1];
           NdArray<T> trimmed({n_new, cols}, for_overwrite);
           std::copy(deriv.data(), deriv.data() + n_new * cols, trimmed.data());
-          deriv = std::move(trimmed);
+          return {std::move(result), std::move(trimmed)};
         }
-        // A periodic derivative keeps the input's tolerance, at which its functions were counted
-        // above: the derivative's vector, its ghost knots spread differently, has another.
-        return {periodic ? BsplineSpace1D<T>::from_state(std::span<const T>(kept_knots), new_degree,
-                                                         true, space.tolerance())
-                         : BsplineSpace1D<T>(std::span<const T>(kept_knots), new_degree),
-                std::move(deriv)};
+        return {BsplineSpace1D<T>(std::span<const T>(kept_knots), new_degree), std::move(deriv)};
       });
 }
 

@@ -87,6 +87,7 @@
 #include "pantr/bspline/detail/refine_common.hpp"
 #include "pantr/bspline/knot_insertion.hpp"
 #include "pantr/bspline/knots.hpp"
+#include "pantr/bspline/periodic.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
@@ -606,13 +607,10 @@ template <StorageFloat T>
   // coefficients are then not the exact ones, but the residual stays at rounding, as at the
   // projection in `multiply_open_nonrational`.
   //
-  // The converted space carries the open space's tolerance (`from_state`), the one the ghost was
-  // grouped at, and the periodic basis is counted by that space, so its classes are the open
-  // product's. A larger tolerance (the ghost knot vector's own, which its exterior knots make
-  // larger, or the operands') can make two of those classes one: the space then refuses a class of
-  // more than `r + 1` knots, or a count at it takes a knot just below the domain's end for a seam
-  // copy and fits one coefficient more than the space has. `from_state` stores the ghost as built,
-  // without the snapping the constructor does; none is owed, since each of its classes is already
+  // The converted space carries the open space's tolerance (`periodic_result_space`, which says
+  // why), the one the ghost was grouped at, and the periodic basis is counted by that space, so its
+  // classes are the open product's. The ghost is stored as built, without the snapping the
+  // constructor does; none is owed, since each of its classes is already
   // one value. In the domain a class is one open knot. Outside it, each side takes `r + 1 - m <=
   // min(p, q)` knots, `m >= 1 + max(p, q)` that end's multiplicity, while every interior class of
   // the open product repeats at least `1 + min(p, q)` times, so each side holds copies of one open
@@ -622,7 +620,7 @@ template <StorageFloat T>
   if (target == ProductBoundary::periodic) {
     const auto n_full = static_cast<Eigen::Index>(ghost.size()) - r - 1;
     BsplineSpace1D<T> space =
-        BsplineSpace1D<T>::from_state(std::span<const T>(ghost), r, true, open_tol);
+        detail::periodic_result_space<T>(std::span<const T>(ghost), r, open_tol);
     const auto n_per = static_cast<Eigen::Index>(space.num_basis());
     // `chain` times the wrap matrix (ghost column `i` onto periodic column `i % n_per`), with the
     // periodic columns that receive a wrapped ghost column, `[0, n_wrap)`, moved last: they are the

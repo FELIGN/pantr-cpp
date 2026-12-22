@@ -194,9 +194,10 @@ class BsplineSpace1D:
     Attributes:
         _h (Any): The compiled value (``BsplineSpace1DF64`` or ``BsplineSpace1DF32``).
         _tol (float): Absolute tolerance for parametric comparisons on this space,
-            in the units of its knots. Derived once at construction as
+            in the units of its knots. Derived at construction as
             ``8 * eps(dtype) * max(span, |knots[0]|, |knots[-1]|)``, so it tracks
-            the knot vector's own magnitude instead of being a per-dtype constant.
+            the knot vector's own magnitude instead of being a per-dtype constant, or
+            carried from the space it came from (see :attr:`tolerance`).
         _knots (npt.NDArray[np.float32 | np.float64]): Knot vector defining the
             B-spline, a read-only view of ``_h``.
         _degree (int): Polynomial degree of the B-spline.
@@ -417,9 +418,11 @@ class BsplineSpace1D:
         this of an end is inside the domain, and two knot intervals differing by less
         than this are the same length. The intervals and the evaluation read the
         stored knots as they are, so in a space built with ``snap_knots=False`` two
-        knots closer than this stay two knots. A window from :meth:`restrict` and a space
-        restored from its pickled state carry the tolerance of the space they came
-        from instead.
+        knots closer than this stay two knots. A space restored from its pickled state, a
+        window from :meth:`restrict`, the result of :meth:`insert_knots`, and each direction
+        of a :class:`~pantr.bspline.Bspline` returned by ``insert_knots``, ``elevate_degree``,
+        ``reduce_degree``, ``remove_knots``, ``reverse``, ``restrict`` or ``split`` carry the
+        tolerance of the space they came from instead.
 
         Being an absolute parametric length, it is *not* the factor to scale a
         physical coordinate or a spline coefficient by; take the dimensionless
@@ -1054,7 +1057,8 @@ class BsplineSpace1D:
                 raised and its value kept.
 
         Returns:
-            BsplineSpace1D: New space with the inserted knots.
+            BsplineSpace1D: New space with the inserted knots, at this space's
+                :attr:`tolerance`.
 
         Raises:
             ValueError: If ``new_knots`` is empty.
