@@ -168,8 +168,8 @@ def quasi_interpolate_bspline(
     double precision. At low degree the error is far smaller. The rounding of the functionals
     grows with the degree, though not at every step, and a space for which the bound on it
     exceeds that accuracy is refused. The degree where that starts depends on the knots and
-    falls with the number of directions. An error in the values themselves is amplified, by
-    orders of magnitude at high degree, and is not covered: sample in double precision, also
+    falls with the number of directions. An error in the values themselves can be amplified,
+    by orders of magnitude at high degree, and is not covered: sample in double precision, also
     onto a ``float32`` space, whose own splines evaluate in single precision.
 
     Args:
@@ -190,8 +190,9 @@ def quasi_interpolate_bspline(
         ValueError: If ``kind`` is not recognized, ``space`` has no direction, a basis
             function of ``space`` has no knot interval of the domain in its support, the
             degree of ``space`` is too high for the accuracy above (the message names the
-            highest lower degree accepted on the same knots), or ``func`` returns an
-            output with an invalid shape (0-D, more than 2-D, or wrong leading dimension).
+            highest lower degree accepted on the same knots, approximately: near it the
+            verdict depends on rounding), or ``func`` returns an output with an invalid
+            shape (0-D, more than 2-D, or wrong leading dimension).
 
     Note:
         The functionals are solved and applied in ``float64``; the Greville abscissae that

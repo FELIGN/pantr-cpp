@@ -533,8 +533,8 @@ inline void llm_interval_points(double lo, double hi, std::span<double> out) noe
 ///         meets `llm_accuracy`.
 ///
 /// Returns:
-///     int: The degree; every one above it, up to `degree`, is refused. 0, at which a functional is
-///     one sample, needs no test.
+///     int: The degree; `accepts` refused every one between it and `degree`. 0, at which a
+///     functional is one sample, needs no test.
 template <class Accepts>
 [[nodiscard]] int llm_degree_limit(int degree, Accepts&& accepts) {
   int q = degree - 1;
@@ -549,8 +549,10 @@ template <class Accepts>
 /// Args:
 ///     degrees (std::span<const int>): The space's degrees.
 ///     bound (double): Its rounding bound.
-///     limit (int): The highest lower degree accepted (`llm_degree_limit`). The message claims
-///         nothing above the refused degree, where a space can be accepted again.
+///     limit (int): The highest lower degree found accepted (`llm_degree_limit`). The message calls
+///         it approximate: near the accuracy the verdict turns on the rounding of the knots and of
+///         the build, so the caller's own knots at a degree next to it can be judged otherwise, and
+///         a degree above the refused one can be accepted.
 [[nodiscard]] inline value_error llm_refusal(std::span<const int> degrees, double bound,
                                              int limit) {
   std::string what = degrees.size() == 1 ? "degree " : "degrees (";
@@ -561,9 +563,8 @@ template <class Accepts>
   return value_error("The quasi-interpolant cannot reproduce the splines of a space of " + what +
                      ": the rounding bound of a coefficient, " + py_repr(bound) +
                      " times the largest, exceeds its accuracy, " + py_repr(llm_accuracy) +
-                     "; on these breakpoints it cannot do so past degree " + std::to_string(limit) +
-                     " and up to degree " + std::to_string(*std::ranges::max_element(degrees)) +
-                     ".");
+                     "; on these breakpoints that happens past degree " + std::to_string(limit) +
+                     ", approximately: near that degree the verdict depends on rounding.");
 }
 
 }  // namespace pantr::bspline::detail

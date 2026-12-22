@@ -287,7 +287,8 @@ class QuasiInterpolation {
   /// Raises:
   ///     value_error: A function has no interval of the domain in its support; or the rounding
   ///         bound of the coefficients (`reproduction_bound`) exceeds `detail::llm_accuracy`, in a
-  ///         message that names the highest lower degree accepted on the space's breakpoints.
+  ///         message that names, approximately, the highest lower degree accepted on the space's
+  ///         breakpoints.
   explicit QuasiInterpolation(BsplineSpace<T> space)
       : QuasiInterpolation(std::move(space), nullptr) {}
 

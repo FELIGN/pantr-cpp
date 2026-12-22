@@ -139,8 +139,8 @@ class THBQuasiInterpolation {
   ///     state_error: An active function has no leaf cell at its level (a tiling
   ///         `HierarchicalGrid::from_blocks` accepted without validating it).
   ///     value_error: The rounding bound of the coefficients (`reproduction_bound`) exceeds
-  ///         `bspline::detail::llm_accuracy`, in a message that names the highest lower degree
-  ///         accepted on the space's breakpoints and hierarchy.
+  ///         `bspline::detail::llm_accuracy`, in a message that names, approximately, the highest
+  ///         lower degree accepted on the space's breakpoints and hierarchy.
   ///     index_error: A function is not among the functions of its leaf cell's block (the
   ///         precondition `bspline::detail::llm_target` checks).
   explicit THBQuasiInterpolation(THBSplineSpace<T> space)

@@ -26,7 +26,7 @@ Not tested at ``DEGREE``: ``Bspline.plot``, which renders; the MPI-distributed c
 
 The quasi-interpolants, B-spline and THB, refuse ``DEGREE``: the rounding of their local
 functionals grows with the degree, and they refuse a space where its bound passes the accuracy they
-state, naming the highest lower degree accepted. ``TestHighDegree`` in
+state, naming the highest lower degree accepted, approximately. ``TestHighDegree`` in
 ``tests/test_quasi_interpolation.py`` holds the degrees below.
 
 The oracle is the identity map ``f(x) = x``, whose control points in any clamped space are its
