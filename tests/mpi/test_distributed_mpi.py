@@ -206,6 +206,36 @@ def test_a_refusal_on_one_rank_alone_raises_on_every_rank(
     assert all(f"rank {comm.size - 1} could not compute" in o for o in outcomes[:-1]), outcomes
 
 
+@pytest.mark.parametrize("thb", [False, True])
+@pytest.mark.parametrize("bad_shape", [False, True])
+def test_a_function_that_fails_on_one_rank_raises_on_every_rank(thb: bool, bad_shape: bool) -> None:
+    """``func`` raises, or returns a wrong shape, on the last rank only; none waits."""
+    comm = MPI.COMM_WORLD
+    space = create_uniform_space([3], [6])
+    part = Partition(np.arange(space.num_total_intervals, dtype=np.int32) % comm.size, comm.size)
+    ds = DistributedSpace(create_thb_space(space) if thb else space, part, comm)
+
+    def func(points: np.ndarray[Any, np.dtype[np.float64]]) -> Any:
+        if comm.rank < comm.size - 1:
+            return points
+        if bad_shape:
+            return points[:-1]
+        raise RuntimeError("func failed here")
+
+    interpolate = (
+        quasi_interpolate_thb_spline_distributed if thb else quasi_interpolate_bspline_distributed
+    )
+    outcome = "returned"
+    try:
+        interpolate(func, ds)
+    except (RuntimeError, ValueError) as e:
+        outcome = f"{type(e).__name__}: {e}"
+    outcomes = comm.allgather(outcome)
+    assert outcomes[-1].startswith("ValueError" if bad_shape else "RuntimeError: func failed here")
+    other = f"ValueError: rank {comm.size - 1} could not compute"
+    assert all(o.startswith(other) for o in outcomes[:-1]), outcomes
+
+
 def test_create_distributed_function_reproduces_serial_field() -> None:
     comm = MPI.COMM_WORLD
     space = create_uniform_space([2, 2], [6, 6])

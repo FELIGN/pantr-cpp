@@ -1559,14 +1559,16 @@
   degree, so both returned a spline far from a function of the space, without a word, from a
   moderate degree on. A coefficient is now read from as many intervals of the function's support as
   its rounding needs, and each coefficient of a spline of the space, sampled in double precision,
-  comes back to within `2**-17` times the largest. Where no choice tried is that accurate, a
-  `ValueError` names, approximately, the highest lower degree accepted on the same knots (near it
-  the verdict depends on rounding); that is lower in several directions, and next to a refinement
-  of a THB space. At low degree one interval is enough and the sample points stay, so results
-  change by rounding only; from the degree where it is not, lower in several directions than in
-  one, `func` is sampled at other points, and at more of them. The distributed forms refuse the same
-  spaces, on every rank, even where ranks on different CPUs judge a space near the limit
-  differently.
+  comes back to within `2**-17` times the largest. Where no choice tried has a rounding bound within
+  that, a `ValueError` names, approximately, the highest lower degree accepted on the same knots
+  (near it the verdict depends on rounding); that is lower in several directions, and next to a
+  refinement of a THB space, where some spaces of moderate degree that came out accurate are now
+  refused (two directions of degrees 5 and 6, refined all but in one cell). At low degree one
+  interval is enough and the sample points stay, so results change by rounding only; from the degree
+  where it is not, lower in several directions than in one, `func` is sampled at other points, and
+  at more of them. The distributed forms refuse the same spaces, on every rank, even where ranks on
+  different CPUs judge a space near the limit differently; and where `func` raises on one rank, the
+  others now raise too instead of waiting.
 - **`Bspline.remove_knots` with an explicit `tol` removes the first copy of a knot whose removal
   moves the control net by less than `tol`, down to a stated rounding floor** (issue #213). The
   deviation it graded can be the net's rounding amplified by a factor exponential in the degree: in

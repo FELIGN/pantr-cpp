@@ -2803,6 +2803,40 @@ TEST_CASE("mpi quasi_interpolate_distributed raises on every rank where one refu
   CHECK(ranks[2] == other);
 }
 
+TEST_CASE(
+    "mpi quasi_interpolate_distributed raises on every rank where the function throws on one") {
+  // Bug caught: the marker sent for a refused space only, so that the ranks whose function returned
+  // wait in the gather.
+  const gr::Partition part(Owners{0, 0, 0, 1, 1, 1}, 3);  // rank 2 owns nothing
+  const bs::BsplineSpace<double> line = uniform_line(2, 6);
+  const th::THBSplineSpace<double> thb = thb_test::make_thb_space(
+      {std::vector<double>(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end())}, {2},
+      {2}, {std::nullopt}, true);
+  const auto check = [&part](const auto& space) {
+    const std::vector<std::string> ranks =
+        mt::run_ranks<std::string>(3, [&](mt::HubComm comm) -> std::string {
+          const auto ds = mp::distribute(space, part, comm);
+          try {
+            static_cast<void>(mp::quasi_interpolate_distributed(
+                ds, comm, [&comm](pantr::mdview<const double, 2> pts) {
+                  if (comm.rank() == 1) {
+                    throw std::runtime_error("the function failed");
+                  }
+                  return block_values(pts, 2);
+                }));
+          } catch (const std::exception& e) {
+            return e.what();
+          }
+          return "returned";
+        });
+    const std::string other =
+        "rank 1 could not compute its coefficients (its exception is raised there).";
+    CHECK(ranks == std::vector<std::string>{other, "the function failed", other});
+  };
+  check(line);
+  check(thb);
+}
+
 TEST_CASE("mpi quasi_interpolate_distributed returns the coefficients of a spline of the space") {
   // The defining property of a quasi-interpolant, found without the serial operator: the values
   // of a spline of the space (random coefficients in [-1, 1]) are quasi-interpolated back to the

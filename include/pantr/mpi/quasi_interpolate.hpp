@@ -12,9 +12,9 @@
 /// reaches the gather; a function a rank owns has its whole support in the window, and there the
 /// functional of the global space, but for a tie between leaf cells of a THB space
 /// (`thb::THBQuasiInterpolation::of_window`). Ranks that run different builds (another ISA rung)
-/// can round a bound to different sides of the accuracy and then disagree, so a rank that refuses
-/// still enters the gather, with a marker (`announce_failure`), and the others raise there. Design
-/// note: design/mpi.md.
+/// can round a bound to different sides of the accuracy and then disagree, and a function can throw
+/// on one rank only. So a rank that raises still enters the gather, with a marker
+/// (`announce_failure`), and the others raise there. Design note: design/mpi.md.
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"
@@ -229,28 +229,30 @@ template <Communicator C>
 ///     shape `(*num_basis, rank)`.
 ///
 /// Raises:
-///     value_error: The global space is refused (see `bspline::QuasiInterpolation`), by this rank
-///     or, near
-///         the limit and with another build there, by another one, and then after `f` was called;
-///         `f` returned another number of values; see `gather_owned_coefficients`.
+///     value_error: The global space is refused (see `bspline::QuasiInterpolation`);
+///         another rank raised; `f` returned another number of values; see
+///         `gather_owned_coefficients`.
+///     Whatever `f` raises, on the rank where it does.
 template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] bspline::Bspline<T> quasi_interpolate_distributed(
     const DistributedSpace<bspline::BsplineSpace<T>>& ds, const C& comm, F&& f) {
-  const auto whole = detail::build_or_announce(
-      comm, [&ds] { return bspline::QuasiInterpolation<T>(ds.global_space()); });
-  OwnedCoefficients mine{{}, {}, 1, false};
-  if (ds.local()) {
-    const auto& local = *ds.local();
-    const bspline::Bspline<T> b = bspline::quasi_interpolate(
-        bspline::QuasiInterpolation<T>::of_window(local.space, whole), f);
-    const auto cp = b.control_points();
-    const std::size_t n_local = local.local_to_global_dof.size();
-    std::vector<double> c(cp.size());
-    std::transform(cp.begin(), cp.end(), c.begin(), [](T v) { return static_cast<double>(v); });
-    mine = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c,
-                              cp.size() / n_local, false);
-  }
+  const OwnedCoefficients mine = detail::build_or_announce(comm, [&] {
+    const bspline::QuasiInterpolation<T> whole(ds.global_space());
+    OwnedCoefficients out{{}, {}, 1, false};
+    if (ds.local()) {
+      const auto& local = *ds.local();
+      const bspline::Bspline<T> b = bspline::quasi_interpolate(
+          bspline::QuasiInterpolation<T>::of_window(local.space, whole), f);
+      const auto cp = b.control_points();
+      const std::size_t n_local = local.local_to_global_dof.size();
+      std::vector<double> c(cp.size());
+      std::transform(cp.begin(), cp.end(), c.begin(), [](T v) { return static_cast<double>(v); });
+      out = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c,
+                               cp.size() / n_local, false);
+    }
+    return out;
+  });
   const bspline::BsplineSpace<T>& space = ds.global_space();
   std::vector<std::size_t> shape;
   for (const bspline::BsplineSpace1D<T>& s : space.spaces()) {
@@ -279,34 +281,36 @@ template <Communicator C, StorageFloat T, class F>
 ///     thb::THBSpline<T>: The global quasi-interpolant, identical on every rank.
 ///
 /// Raises:
-///     value_error: The global space is refused (see `thb::THBQuasiInterpolation`), by this rank
-///     or, near
-///         the limit and with another build there, by another one, and then after `f` was called;
-///         `f` returned another number of values; see `gather_owned_coefficients`.
+///     value_error: The global space is refused (see `thb::THBQuasiInterpolation`);
+///         another rank raised; `f` returned another number of values; see
+///         `gather_owned_coefficients`.
+///     Whatever `f` raises, on the rank where it does.
 template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] thb::THBSpline<T> quasi_interpolate_distributed(
     const DistributedSpace<thb::THBSplineSpace<T>>& ds, const C& comm, F&& f) {
-  const auto whole = detail::build_or_announce(
-      comm, [&ds] { return thb::THBQuasiInterpolation<T>(ds.global_space()); });
-  OwnedCoefficients mine{{}, {}, 1, true};
-  if (ds.local()) {
-    const auto& local = *ds.local();
-    const auto qi = thb::THBQuasiInterpolation<T>::of_window(local.space, whole);
-    const NdArray<double> pts = qi.points();
-    const NdArray<double> values = f(pts.template view<2>());
-    const std::size_t m = pts.shape()[0];
-    if ((values.rank() != 1 && values.rank() != 2) || values.shape()[0] != m) {
-      throw value_error(
-          "quasi_interpolate: the function returned another number of values "
-          "than the " +
-          std::to_string(m) + " points.");
+  const OwnedCoefficients mine = detail::build_or_announce(comm, [&] {
+    const thb::THBQuasiInterpolation<T> whole(ds.global_space());
+    OwnedCoefficients out{{}, {}, 1, true};
+    if (ds.local()) {
+      const auto& local = *ds.local();
+      const auto qi = thb::THBQuasiInterpolation<T>::of_window(local.space, whole);
+      const NdArray<double> pts = qi.points();
+      const NdArray<double> values = f(pts.template view<2>());
+      const std::size_t m = pts.shape()[0];
+      if ((values.rank() != 1 && values.rank() != 2) || values.shape()[0] != m) {
+        throw value_error(
+            "quasi_interpolate: the function returned another number of values "
+            "than the " +
+            std::to_string(m) + " points.");
+      }
+      const std::size_t rank = values.rank() == 1 ? 1 : values.shape()[1];
+      const NdArray<double> c = qi.coefficients(mdview<const double, 2>(values.data(), m, rank));
+      out = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c.flat(), rank,
+                               values.rank() == 1);
     }
-    const std::size_t rank = values.rank() == 1 ? 1 : values.shape()[1];
-    const NdArray<double> c = qi.coefficients(mdview<const double, 2>(values.data(), m, rank));
-    mine = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c.flat(), rank,
-                              values.rank() == 1);
-  }
+    return out;
+  });
   const GlobalCoefficients g =
       gather_owned_coefficients(comm, ds.global_space().num_total_basis(), mine);
   NdArray<double> cp({static_cast<std::size_t>(ds.global_space().num_total_basis()), g.rank},

@@ -72,10 +72,9 @@ def quasi_interpolate_bspline_distributed(
         TypeError: If ``distributed_space.global_space`` is not a
             :class:`~pantr.bspline.BsplineSpace`.
         ValueError: If ``kind`` is not recognized; if the serial quasi-interpolant refuses the
-            global space for its degree, before ``func`` is called; if another rank refused it
-            and this one did not, which ranks on different CPUs can do near the limit; or if
-            ``func`` returns an output with an invalid shape (0-D, more than 2-D, or wrong
-            leading dimension).
+            global space for its degree, before ``func`` is called; if another rank raised, in
+            ``func`` say, and this one did not; or if ``func`` returns an output with an
+            invalid shape (0-D, more than 2-D, or wrong leading dimension).
 
     Note:
         All internal computation uses ``float64``.  The global control points are cast
@@ -109,30 +108,32 @@ def quasi_interpolate_bspline_distributed(
         valid = ", ".join(repr(v) for v in get_args(QIKind))
         raise ValueError(f"Unknown kind {kind!r}; expected one of {valid}.")
 
-    # Refuses a space of too high a degree. A window cannot tell: its border functions have lost
-    # part of their support. Ranks whose builds round differently can disagree near the limit, so
-    # one that raises still enters the gather below, where the others then raise too.
+    # A rank that raises still enters the gather below, where the others then raise too. It can be
+    # alone in that: ``func`` is the caller's, and ranks whose builds round differently can disagree
+    # on a space near the degree limit.
     try:
+        # Refuses a space of too high a degree. A window cannot tell: its border functions have
+        # lost part of their support.
         whole = _functionals(global_space)
+
+        local = distributed_space.local
+        if local is not None:
+            # local.space is BsplineSpace because global_space is BsplineSpace (checked above).
+            assert isinstance(local.space, BsplineSpace)
+            # Run serial LLM QI on the windowed local space.
+            local_bspline = _interpolate(func, local.space, _functionals(local.space, whole))
+            # Flatten control points to (n_local_dofs, rank_dim); shape is (*num_basis, rank_dim).
+            cp = np.asarray(local_bspline.control_points, dtype=np.float64)
+            cp_flat = np.ascontiguousarray(cp.reshape(local.space.num_total_basis, -1))
+            local_to_global = np.ascontiguousarray(local.local_to_global_dof, dtype=np.int64)
+            owned_mask = np.ascontiguousarray(local.owned_dof_mask, dtype=np.bool_)
+        else:
+            local_to_global = np.empty(0, dtype=np.int64)
+            owned_mask = np.empty(0, dtype=np.bool_)
+            cp_flat = np.empty((0, 0), dtype=np.float64)
     except Exception:
         _cpp.announce_failure(as_communicator(distributed_space.comm))
         raise
-
-    local = distributed_space.local
-    if local is not None:
-        # local.space is BsplineSpace because global_space is BsplineSpace (checked above).
-        assert isinstance(local.space, BsplineSpace)
-        # Run serial LLM QI on the windowed local space.
-        local_bspline = _interpolate(func, local.space, _functionals(local.space, whole))
-        # Flatten control points to (n_local_dofs, rank_dim); shape is (*num_basis, rank_dim).
-        cp = np.asarray(local_bspline.control_points, dtype=np.float64)
-        cp_flat = np.ascontiguousarray(cp.reshape(local.space.num_total_basis, -1))
-        local_to_global = np.ascontiguousarray(local.local_to_global_dof, dtype=np.int64)
-        owned_mask = np.ascontiguousarray(local.owned_dof_mask, dtype=np.bool_)
-    else:
-        local_to_global = np.empty(0, dtype=np.int64)
-        owned_mask = np.empty(0, dtype=np.bool_)
-        cp_flat = np.empty((0, 0), dtype=np.float64)
 
     # One collective: every rank sends its owned (global DOF, coefficient) pairs.
     global_cp_flat, _ = _cpp.gather_owned(

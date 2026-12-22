@@ -78,10 +78,9 @@ def quasi_interpolate_thb_spline_distributed(
         TypeError: If ``distributed_space.global_space`` is not a
             :class:`~pantr.bspline.THBSplineSpace`.
         ValueError: If ``kind`` is not recognized; if the serial quasi-interpolant refuses the
-            global space for its degree, before ``func`` is called; if another rank refused it
-            and this one did not, which ranks on different CPUs can do near the limit; or if
-            ``func`` returns an output with an invalid shape (0-D, more than 2-D, or wrong
-            leading dimension).
+            global space for its degree, before ``func`` is called; if another rank raised, in
+            ``func`` say, and this one did not; or if ``func`` returns an output with an
+            invalid shape (0-D, more than 2-D, or wrong leading dimension).
 
     Note:
         Scalar vs. vector kind is preserved (a scalar ``func`` yields a scalar
@@ -118,31 +117,33 @@ def quasi_interpolate_thb_spline_distributed(
         valid = ", ".join(repr(v) for v in get_args(QIKind))
         raise ValueError(f"Unknown kind {kind!r}; expected one of {valid}.")
 
-    # Refuses a space of too high a degree. A window cannot tell: its border functions have lost
-    # part of their support. Ranks whose builds round differently can disagree near the limit, so
-    # one that raises still enters the gather below, where the others then raise too.
+    # A rank that raises still enters the gather below, where the others then raise too. It can be
+    # alone in that: ``func`` is the caller's, and ranks whose builds round differently can disagree
+    # on a space near the degree limit.
     try:
+        # Refuses a space of too high a degree. A window cannot tell: its border functions have
+        # lost part of their support.
         whole = _functionals(global_space)
+
+        local = distributed_space.local
+        if local is not None:
+            # local.space is THBSplineSpace because global_space is (checked above).
+            assert isinstance(local.space, THBSplineSpace)
+            # Run serial Speleers-Manni QI on the windowed local space.  THBSpline stores
+            # coefficients per active dof already: (num_total_basis,) scalar or
+            # (num_total_basis, rank) vector.  That rank is kept, so scalar funcs stay scalar,
+            # matching the serial quasi-interpolant.
+            local_thb = _interpolate(func, local.space, _functionals(local.space, whole))
+            cp = np.ascontiguousarray(local_thb.control_points, dtype=np.float64)
+            local_to_global = np.ascontiguousarray(local.local_to_global_dof, dtype=np.int64)
+            owned_mask = np.ascontiguousarray(local.owned_dof_mask, dtype=np.bool_)
+        else:
+            local_to_global = np.empty(0, dtype=np.int64)
+            owned_mask = np.empty(0, dtype=np.bool_)
+            cp = np.empty(0, dtype=np.float64)
     except Exception:
         _cpp.announce_failure(as_communicator(distributed_space.comm))
         raise
-
-    local = distributed_space.local
-    if local is not None:
-        # local.space is THBSplineSpace because global_space is (checked above).
-        assert isinstance(local.space, THBSplineSpace)
-        # Run serial Speleers-Manni QI on the windowed local space.  THBSpline stores
-        # coefficients per active dof already: (num_total_basis,) scalar or
-        # (num_total_basis, rank) vector.  That rank is kept, so scalar funcs stay scalar,
-        # matching the serial quasi-interpolant.
-        local_thb = _interpolate(func, local.space, _functionals(local.space, whole))
-        cp = np.ascontiguousarray(local_thb.control_points, dtype=np.float64)
-        local_to_global = np.ascontiguousarray(local.local_to_global_dof, dtype=np.int64)
-        owned_mask = np.ascontiguousarray(local.owned_dof_mask, dtype=np.bool_)
-    else:
-        local_to_global = np.empty(0, dtype=np.int64)
-        owned_mask = np.empty(0, dtype=np.bool_)
-        cp = np.empty(0, dtype=np.float64)
 
     # One collective: every rank sends its owned (global DOF, coefficient) pairs.  THBSpline
     # always stores float64, so the global control points are float64 whatever
