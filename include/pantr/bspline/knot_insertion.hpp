@@ -659,10 +659,11 @@ template <StorageFloat T>
 ///         `check_boundary_multiplicity`; insert into the open form instead); `to_periodic_1d`
 ///         refuses to close the refined net of a periodic direction again, as that function's
 ///         `Raises` lists: a valid spline meets this over distinct knots within the tolerance of
-///         each other, as only an unsnapped space holds, which can also come out of order, over a
-///         ghost knot that rounds into the class of a domain end, and with knots or control points
-///         so small or so large that they, or a product of the two, leave the range of normal
-///         numbers.
+///         each other, as only an unsnapped space holds, over a ghost knot that rounds into the
+///         class of a domain end, and with knots or control points so small or so large that they,
+///         or a product of the two, leave the range of normal numbers; or an insertion into the
+///         space of any direction, periodic or not, that holds such distinct knots leaves the
+///         refined knots out of order.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> insert_knots(const Bspline<T>& b,
                                       std::span<const std::span<const T>> new_knots) {

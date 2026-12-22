@@ -949,7 +949,8 @@ class Bspline:
                 ``snap_knots=False`` keeps, over a ghost knot that rounds into the class
                 of a domain end, and with knots or control points so small or so large
                 that they, or a product of the two, leave the range of normal numbers.
-            ValueError: If such distinct knots come out of order in the closed knot vector.
+            ValueError: If an insertion into the space of any direction, periodic or not,
+                that holds such distinct knots leaves the refined knots out of order.
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.
