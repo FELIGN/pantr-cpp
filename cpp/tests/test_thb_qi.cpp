@@ -518,6 +518,8 @@ TEST_CASE(
     ++checked;
   }
   CHECK(checked == 30);
+  CHECK_THROWS_WITH_AS(static_cast<void>(Qi::of_window(uniform_space(2, p, 2), whole)),
+                       doctest::Contains("differ in degrees"), pantr::value_error);
 }
 
 TEST_CASE("THBQuasiInterpolation: a refused space with a stated regularity names its limit") {
@@ -551,6 +553,8 @@ TEST_CASE("THBQuasiInterpolation: a refused space names the highest lower degree
   const std::string mark = "it cannot do so past degree ";
   const std::size_t at = message.find(mark);
   REQUIRE(at != std::string::npos);
+  // A degree above the refused one can be accepted, so the claim ends there.
+  CHECK(message.ends_with(" and up to degree " + std::to_string(degree) + "."));
   CHECK(message.find("a space of degree 14: ") != std::string::npos);
   const int limit = std::stoi(message.substr(at + mark.size()));
   CHECK(limit > 0);

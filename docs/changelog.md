@@ -1554,12 +1554,11 @@
   moderate degree on. A coefficient is now read from as many intervals of the function's support as
   its rounding needs, and each coefficient of a spline of the space, sampled in double precision,
   comes back to within `2**-17` times the largest. Where no choice tried is that accurate, a
-  `ValueError` names the degree past which the space is refused; the limit is lower in several
-  directions, and next to a refinement of a THB space. A function that needs one interval keeps its
-  sample points, so results at low degree change by rounding only; from the degree where one
-  interval is not enough, lower in several directions than in one, `func` is sampled at other
-  points, and at more of them. The distributed forms take the same points and refuse the same
-  spaces, on every rank, before `func` is called.
+  `ValueError` names the highest lower degree accepted on the same knots; that is lower in several
+  directions, and next to a refinement of a THB space. At low degree one interval is enough and the
+  sample points stay, so results change by rounding only; from the degree where it is not, lower in
+  several directions than in one, `func` is sampled at other points, and at more of them. The
+  distributed forms refuse the same spaces, on every rank, before `func` is called.
 - **`insert_knots`, `elevate_degree`, `reduce_degree`, `remove_knots` and `reverse` keep the
   tolerance of a non-periodic space** (issue #202). Each built its result at the tolerance the
   result's knots give, `8 eps` times their scale, rather than the space's own, which can be smaller:

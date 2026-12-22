@@ -1,9 +1,9 @@
 """Distributed quasi-interpolation onto tensor-product B-spline spaces.
 
 Provides :func:`quasi_interpolate_bspline_distributed`, the MPI-parallel counterpart of
-:func:`~pantr.bspline.quasi_interpolate_bspline`.  Each rank evaluates the function only
-on the points required by its *owned* DOFs (no redundant evaluation of halo-DOF points),
-then a single ``allgather`` collective assembles the full global coefficient field.
+:func:`~pantr.bspline.quasi_interpolate_bspline`.  Each rank evaluates the function on
+the sample points of its window's DOFs (the owned ones and the halo), keeps the owned
+coefficients, then a single ``allgather`` collective assembles the full global coefficient field.
 The result is a :class:`~pantr.mpi.DistributedFunction` whose
 :attr:`~pantr.mpi.DistributedFunction.local` reproduces the serial quasi-interpolant
 exactly over the rank's owned cells.
@@ -41,8 +41,9 @@ def quasi_interpolate_bspline_distributed(
     """Quasi-interpolate a callable onto a distributed tensor-product B-spline space.
 
     The MPI-parallel counterpart of :func:`~pantr.bspline.quasi_interpolate_bspline`.
-    Each rank evaluates ``func`` only on the interior points required by its *owned*
-    basis functions (Lee-Lyche-Mørken functionals); a single ``allgather`` at the end
+    Each rank evaluates ``func`` on the sample points of its window's basis functions
+    (Lee-Lyche-Mørken functionals) and keeps the coefficients of the *owned* ones; a single
+    ``allgather`` at the end
     assembles the global coefficient field.  The returned
     :class:`~pantr.mpi.DistributedFunction` agrees with the serial quasi-interpolant
     pointwise over every owned cell.

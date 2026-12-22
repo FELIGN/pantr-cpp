@@ -115,12 +115,13 @@ def quasi_interpolate_thb_spline(
     ``2**-17`` (``get_default(np.float32)`` of :mod:`pantr.tolerance`) times the spline's
     largest coefficient, when ``func`` returns its values accurate to double precision; the
     coefficients stay in double precision, also on a ``float32`` space. At low degree the error
-    is far smaller. The rounding of the functionals grows with the degree, and faster for a
-    function with few leaf cells of its own level in its support, so past some degree, which
-    depends on the knots, the refinement and the number of directions, the bound on it exceeds
-    that accuracy and the space is refused. An error in the values themselves is amplified, more
-    at higher degree, and is not covered: sample in double precision, also onto a ``float32``
-    space, whose own splines evaluate in single precision.
+    is far smaller. The rounding of the functionals grows with the degree, though not at every
+    step, and faster for a function with few leaf cells of its own level in its support. A space
+    for which the bound on it exceeds that accuracy is refused; the degree where that starts
+    depends on the knots, the refinement and the number of directions. An error in the values
+    themselves is amplified, by orders of magnitude at high degree, and is not covered: sample
+    in double precision, also onto a ``float32`` space, whose own splines evaluate in single
+    precision.
 
     Args:
         func (Callable): Function to quasi-interpolate.  Called once on an
@@ -136,9 +137,9 @@ def quasi_interpolate_thb_spline(
     Raises:
         TypeError: If ``space`` is not a :class:`~pantr.bspline.THBSplineSpace`.
         ValueError: If ``kind`` is not recognized, if the degree of ``space`` is too high for
-            the accuracy above (the message names the degree past which it is), or if ``func``
-            returns an output with an invalid shape (0-D, more than 2-D, or wrong leading
-            dimension).
+            the accuracy above (the message names the highest lower degree accepted on the same
+            knots and grid), or if ``func`` returns an output with an invalid shape (0-D, more
+            than 2-D, or wrong leading dimension).
         RuntimeError: If the grid has been modified since ``space`` was constructed,
             or an active dof has no leaf cell at its level (inconsistent space).
 

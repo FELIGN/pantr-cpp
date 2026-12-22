@@ -139,8 +139,8 @@ class THBQuasiInterpolation {
   ///     state_error: An active function has no leaf cell at its level (a tiling
   ///         `HierarchicalGrid::from_blocks` accepted without validating it).
   ///     value_error: The rounding bound of the coefficients (`reproduction_bound`) exceeds
-  ///         `bspline::detail::llm_accuracy`, in a message that names the degree past which it does
-  ///         on the space's breakpoints and hierarchy.
+  ///         `bspline::detail::llm_accuracy`, in a message that names the highest lower degree
+  ///         accepted on the space's breakpoints and hierarchy.
   ///     index_error: A function is not among the functions of its leaf cell's block (the
   ///         precondition `bspline::detail::llm_target` checks).
   explicit THBQuasiInterpolation(THBSplineSpace<T> space)
@@ -160,16 +160,21 @@ class THBQuasiInterpolation {
   ///
   /// As `bspline::QuasiInterpolation::of_window`: a function whose whole support lies in the window
   /// gets the functional it has in the larger space, and one at the window's border may have no
-  /// accurate one.
+  /// accurate one. The exception is a function with two nearest leaf cells: the smaller id wins,
+  /// and a window can number the two the other way round.
   ///
   /// Args:
   ///     window (THBSplineSpace<T>): The window.
   ///     whole (const THBQuasiInterpolation&): The functionals of the space it is cut from.
   ///
   /// Raises:
+  ///     value_error: The degrees of `window` are not those of `whole`.
   ///     state_error, index_error: As the constructor.
   [[nodiscard]] static THBQuasiInterpolation of_window(THBSplineSpace<T> window,
                                                        const THBQuasiInterpolation& whole) {
+    if (!std::ranges::equal(window.degrees(), whole.space_.degrees())) {
+      throw value_error("The window and the space it is cut from differ in degrees.");
+    }
     return THBQuasiInterpolation(std::move(window), &whole);
   }
 
@@ -181,7 +186,7 @@ class THBQuasiInterpolation {
   ///
   /// At most `bspline::detail::llm_accuracy`; the derivation is in
   /// `bspline/detail/llm_functional.hpp`. For a window, that of the space it is cut from, which
-  /// holds for the functions whose whole support lies in the window.
+  /// holds for the functions that have the functional they have there (`of_window`).
   [[nodiscard]] double reproduction_bound() const noexcept { return bound_; }
 
   /// Get the number of samples per function: `prod(degree + 1)` where every function samples one

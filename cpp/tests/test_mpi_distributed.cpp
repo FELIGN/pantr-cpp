@@ -2955,6 +2955,10 @@ TEST_CASE(
   Owners owner(24, 0);
   std::fill(owner.begin() + 8, owner.begin() + 16, 1);
   std::fill(owner.begin() + 16, owner.end(), 2);
+  const auto first = mp::distribute(space, gr::Partition(owner, 3), preset(0, 3));
+  REQUIRE(first.local());
+  CHECK_THROWS_AS(static_cast<void>(THBQuasiInterpolation<double>(first.local()->space)),
+                  value_error);
   check_against_serial<double>(run_thb_qi<double>(space, gr::Partition(owner, 3), 3, 1),
                                serial.flat(), 1, space.num_total_basis(), tol);
 }

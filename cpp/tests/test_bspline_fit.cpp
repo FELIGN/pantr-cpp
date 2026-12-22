@@ -2806,6 +2806,20 @@ std::string refusal_of(const bs::BsplineSpace<double>& space) {
   return {};
 }
 
+// Whether the shares of `llm_limits` do not give the accuracy, and every direction takes the
+// functionals of smallest norm.
+bool needs_smallest_norms(const bs::BsplineSpace<double>& space) {
+  std::vector<bs::detail::LlmAxis> axes;
+  std::vector<std::vector<double>> greville;
+  std::vector<int> degrees;
+  for (const bs::BsplineSpace1D<double>& s : space.spaces()) {
+    degrees.push_back(s.degree());
+    axes.push_back(bs::detail::llm_axis<double>(s));
+    greville.push_back(s.greville());
+  }
+  return bs::detail::llm_tables(axes, greville, degrees).limits[0].norm == 1.0;
+}
+
 // A spline of the space, sampled exactly and rounded once, comes back within the operator's own
 // bound, which is within the stated accuracy. Returns whether some function needed more than one
 // interval.
@@ -2880,6 +2894,8 @@ TEST_CASE("QuasiInterpolation: a refused space names the highest lower degree th
     const std::string mark = "it cannot do so past degree ";
     const std::size_t at = message.find(mark);
     REQUIRE(at != std::string::npos);
+    // A degree above the refused one can be accepted, so the claim ends there.
+    CHECK(message.ends_with(" and up to degree " + std::to_string(degree) + "."));
     const int limit = std::stoi(message.substr(at + mark.size()));
     CHECK(limit > 0);
     CHECK(limit < degree);
@@ -2912,9 +2928,28 @@ TEST_CASE("QuasiInterpolation: a refused space names the highest lower degree th
     check([](int p) { return space_of<double>({Dir{periodic_knots(32, p), p, true}}); }, 31);
   }
   SUBCASE("2D, one direction making up for the other") {
-    // Refused within the shares of `llm_limits` alone; the THB operator accepts the same space.
-    CHECK(accepted(space_of<double>(
-        {Dir{clamped(24, inner_breaks(5)), 24}, Dir{clamped(5, inner_breaks(5)), 5}})));
+    // Refused within the shares of `llm_limits` alone. Oracle: `x y` has the products of the
+    // Greville abscissae, at most 1, for coefficients, and its samples are rounded once.
+    const bs::BsplineSpace<double> space = space_of<double>(
+        {Dir{clamped(24, inner_breaks(5)), 24}, Dir{clamped(5, inner_breaks(5)), 5}});
+    CHECK(needs_smallest_norms(space));
+    const bs::QuasiInterpolation<double> qi(space);
+    CHECK(qi.reproduction_bound() <= bs::detail::llm_accuracy);
+    const NdArray<double> pts = qi.points();
+    NdArray<double> values({pts.shape()[0], 1});
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      values.data()[i] = pts.data()[2 * i] * pts.data()[2 * i + 1];
+    }
+    const NdArray<double> c = qi.coefficients(values.view<2>());
+    const std::vector<double> gx = space.spaces()[0].greville();
+    const std::vector<double> gy = space.spaces()[1].greville();
+    double worst = 0.0;
+    for (std::size_t i = 0; i < gx.size(); ++i) {
+      for (std::size_t j = 0; j < gy.size(); ++j) {
+        worst = (std::max)(worst, std::abs(c.data()[i * gy.size() + j] - gx[i] * gy[j]));
+      }
+    }
+    CHECK(worst <= qi.reproduction_bound());
   }
   SUBCASE("2D, the other direction's degree kept while it is the lower") {
     check(
@@ -2938,8 +2973,10 @@ TEST_CASE("QuasiInterpolation: the reproduction bound holds every term of its de
   // Oracle: the weights' 1-norm L, from the inverse of each block in exact arithmetic. On one
   // interval K = p + 1, and the derivation (`detail/llm_functional.hpp`) puts the bound at
   // (gamma_{6p+K+2} + gamma_{2p+2}) L or more. Bug caught: a term dropped from the bound, which
-  // accepts spaces it should refuse and which no measured error reaches. The 1e-6 covers the
-  // rounding of the computed L, of relative size kappa p u.
+  // accepts spaces it should refuse and which no measured error reaches. The computed L
+  // is off by at most about 6 (p + 1) u kappa of itself, `6 (p + 1) u` for the tabulated block and
+  // the elimination (which subtracts nothing on a totally positive block), and kappa = L, since the
+  // rows of the block are non-negative and sum to 1.
   for (const int p : {3, 8, 12}) {
     CAPTURE(p);
     const bs::BsplineSpace<double> space = space_of<double>({Dir{clamped(p, {0.5}), p}});
@@ -2968,7 +3005,8 @@ TEST_CASE("QuasiInterpolation: the reproduction bound holds every term of its de
     }
     const double terms =
         bs::detail::llm_gamma(7.0 * p + 3.0) + bs::detail::llm_gamma(2.0 * p + 2.0);
-    CHECK(qi.reproduction_bound() >= (1.0 - 1e-6) * terms * largest);
+    const double slack = 6.0 * static_cast<double>(order) * 0x1p-53 * largest;
+    CHECK(qi.reproduction_bound() >= (1.0 - slack) * terms * largest);
   }
 }
 
@@ -3021,6 +3059,29 @@ TEST_CASE("QuasiInterpolation: a window's functions of whole support sample as i
     ++checked;
   }
   CHECK(checked == 30);
+}
+
+TEST_CASE("QuasiInterpolation: a window takes the limits its space was built to") {
+  // The space whose shares of `llm_limits` do not suffice, as a window of itself. Oracle: the
+  // space's own points. Bug caught: a window that starts from the shares again.
+  const bs::BsplineSpace<double> space = space_of<double>(
+      {Dir{clamped(24, inner_breaks(5)), 24}, Dir{clamped(5, inner_breaks(5)), 5}});
+  REQUIRE(needs_smallest_norms(space));
+  const bs::QuasiInterpolation<double> whole(space);
+  const auto part = bs::QuasiInterpolation<double>::of_window(space, whole);
+  REQUIRE(part.block() == whole.block());
+  const NdArray<double> a = whole.points();
+  const NdArray<double> b = part.points();
+  CHECK(std::equal(a.data(), a.data() + a.size(), b.data(), b.data() + b.size()));
+}
+
+TEST_CASE("QuasiInterpolation: a window of other degrees is refused") {
+  // Bug caught: the larger space's limits read for a direction it does not have.
+  const bs::QuasiInterpolation<double> whole(space_of<double>({Dir{clamped(3, {0.5}), 3}}));
+  const Dir dir{clamped(3, {0.5}), 3};
+  CHECK_THROWS_WITH_AS(static_cast<void>(bs::QuasiInterpolation<double>::of_window(
+                           space_of<double>({dir, dir}), whole)),
+                       doctest::Contains("differ in degrees"), pantr::value_error);
 }
 
 TEST_CASE_TEMPLATE("QuasiInterpolation: periodic spaces are reproduced", T, float, double) {

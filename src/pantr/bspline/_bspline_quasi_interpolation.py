@@ -11,7 +11,8 @@ coefficients and the operator is a projector onto the spline space (``Q B_β = B
 
 The run is one interval where the rounding of that functional is small enough, and wider
 where it is not: from one interval the coefficient is an extrapolation, whose rounding
-grows quickly with the degree (on uniform knots, faster than exponentially).  A space for
+grows quickly with the degree (on uniform knots, faster than exponentially).  Where that
+is not enough for the space as a whole, every run is widened.  A space for
 which no run tried is accurate enough is refused
 (``include/pantr/bspline/detail/llm_functional.hpp`` derives the bound).
 
@@ -161,15 +162,15 @@ def quasi_interpolate_bspline(
     basis function whose weights come from inverting a small collocation block.  The
     operator reproduces the spline space (``Q B_β = B_β``) and is local.
 
-    In floating point, each coefficient of a spline of the space comes back to within
-    ``2**-17`` (``get_default(np.float32)`` of :mod:`pantr.tolerance`) times the spline's
-    largest coefficient, plus the cast to ``space.dtype``, when ``func`` returns its values
-    accurate to double precision.  At low degree the error is far smaller.  The rounding of the
-    functionals grows with the degree, so past some degree, which depends on the knots and falls
-    with the number of directions, the bound on it exceeds that accuracy and the space is
-    refused.  An error in the values themselves is amplified, more at higher degree, and is not
-    covered: sample in double precision, also onto a ``float32`` space, whose own splines
-    evaluate in single precision.
+    In floating point, each coefficient of a spline of the space comes back to within ``2**-17``
+    (``get_default(np.float32)`` of :mod:`pantr.tolerance`) times the spline's largest
+    coefficient, plus the cast to ``space.dtype``, when ``func`` returns its values accurate to
+    double precision. At low degree the error is far smaller. The rounding of the functionals
+    grows with the degree, though not at every step, and a space for which the bound on it
+    exceeds that accuracy is refused. The degree where that starts depends on the knots and
+    falls with the number of directions. An error in the values themselves is amplified, by
+    orders of magnitude at high degree, and is not covered: sample in double precision, also
+    onto a ``float32`` space, whose own splines evaluate in single precision.
 
     Args:
         func (Callable): Function to quasi-interpolate.  Called once on an
@@ -189,12 +190,13 @@ def quasi_interpolate_bspline(
         ValueError: If ``kind`` is not recognized, ``space`` has no direction, a basis
             function of ``space`` has no knot interval of the domain in its support, the
             degree of ``space`` is too high for the accuracy above (the message names the
-            degree past which it is), or ``func`` returns an output with an invalid shape
-            (0-D, more than 2-D, or wrong leading dimension).
+            highest lower degree accepted on the same knots), or ``func`` returns an
+            output with an invalid shape (0-D, more than 2-D, or wrong leading dimension).
 
     Note:
-        All internal computation uses ``float64``.  The returned control points are
-        cast to ``space.dtype`` at the end, so a ``float32`` space incurs a precision
+        The functionals are solved and applied in ``float64``; the Greville abscissae that
+        choose where each is sampled are computed in ``space.dtype``.  The returned control
+        points are cast to ``space.dtype`` at the end, so a ``float32`` space incurs a precision
         loss on the final cast.
 
     Example:

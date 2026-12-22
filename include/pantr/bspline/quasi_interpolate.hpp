@@ -11,8 +11,9 @@
 /// `detail::llm_direction`), sampled at `degree + 1` equispaced points, wherever the rounding of
 /// that functional is within what `detail::llm_accuracy` allows it. It grows with the degree, on
 /// uniform knots faster than exponentially, so past a moderate degree the run is widened
-/// over the support, and a space whose functionals exceed the accuracy even then is refused. The
-/// bound, its derivation and the wider runs are in `detail/llm_functional.hpp`.
+/// over the support. Where the directions together still exceed the accuracy, every run is widened
+/// to the smallest norm found (`detail::llm_tables`), and a space that exceeds it even then is
+/// refused. The bound, its derivation and the wider runs are in `detail/llm_functional.hpp`.
 ///
 /// A periodic function's abscissa is wrapped into the domain, and its position in a block whose
 /// functions wrap past `num_basis` is taken modulo `num_basis`. Points, local systems, weights and
@@ -190,8 +191,9 @@ template <StorageFloat T>
 /// Every direction's data, and the limits it was built to.
 ///
 /// Attributes:
-///     dirs (std::vector<LlmDirection>): Per direction; cut short at one that alone puts the space
-///         past `llm_accuracy`.
+///     dirs (std::vector<LlmDirection>): Per direction; cut short at the one by which the bound
+///     passes
+///         `llm_accuracy`.
 ///     limits (std::vector<LlmLimits>): Per direction.
 ///     bound (double): `llm_reproduction_bound` of the directions' worst.
 struct LlmTables {
@@ -285,7 +287,7 @@ class QuasiInterpolation {
   /// Raises:
   ///     value_error: A function has no interval of the domain in its support; or the rounding
   ///         bound of the coefficients (`reproduction_bound`) exceeds `detail::llm_accuracy`, in a
-  ///         message that names the degree past which it does on the space's breakpoints.
+  ///         message that names the highest lower degree accepted on the space's breakpoints.
   explicit QuasiInterpolation(BsplineSpace<T> space)
       : QuasiInterpolation(std::move(space), nullptr) {}
 
@@ -298,6 +300,10 @@ class QuasiInterpolation {
   /// Args:
   ///     window (BsplineSpace<T>): The window.
   ///     whole (const QuasiInterpolation&): The functionals of the space it is cut from.
+  ///
+  /// Raises:
+  ///     value_error: The degrees of `window` are not those of `whole`; or a function has no
+  ///         interval of the domain in its support.
   [[nodiscard]] static QuasiInterpolation of_window(BsplineSpace<T> window,
                                                     const QuasiInterpolation& whole) {
     return QuasiInterpolation(std::move(window), &whole);
@@ -425,6 +431,9 @@ class QuasiInterpolation {
           detail::llm_greville<T>(s.knots(), s.degree(), s.num_basis(), s.periodic(), s.domain()));
     }
     if (whole != nullptr) {
+      if (degrees_ != whole->degrees_) {
+        throw value_error("The window and the space it is cut from differ in degrees.");
+      }
       limits_ = whole->limits_;
       bound_ = whole->bound_;
       for (std::size_t d = 0; d < axes.size(); ++d) {

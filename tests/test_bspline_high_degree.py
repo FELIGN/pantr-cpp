@@ -26,7 +26,7 @@ Not tested at ``DEGREE``: ``Bspline.plot``, which renders; the MPI-distributed c
 
 The quasi-interpolants, B-spline and THB, refuse ``DEGREE``: the rounding of their local
 functionals grows with the degree, and they refuse a space where its bound passes the accuracy they
-state, naming the degree past which it does. ``TestHighDegree`` in
+state, naming the highest lower degree accepted. ``TestHighDegree`` in
 ``tests/test_quasi_interpolation.py`` holds the degrees below.
 
 The oracle is the identity map ``f(x) = x``, whose control points in any clamped space are its
@@ -502,7 +502,7 @@ class TestApproximation:
         self._solved(fit_bspline(nodes, nodes, _identity().space), "fit_bspline")
 
     def test_quasi_interpolate_refuses_with_its_own_limit(self) -> None:
-        """Quasi-interpolation refuses ``DEGREE``, naming the degree past which it does."""
+        """Quasi-interpolation refuses ``DEGREE``, naming the highest lower degree."""
         with pytest.raises(ValueError, match=QI_LIMIT_MSG):
             quasi_interpolate_bspline(
                 lambda points: np.asarray(points, dtype=np.float64)[:, 0], _identity().space
@@ -526,7 +526,7 @@ class TestHierarchical:
         MultiLevelExtraction(create_thb_space(_identity().space), "bezier")
 
     def test_quasi_interpolate_thb_refuses_with_its_own_limit(self) -> None:
-        """THB quasi-interpolation refuses ``DEGREE``, naming the degree past which it does."""
+        """THB quasi-interpolation refuses ``DEGREE``, naming the highest lower degree."""
         with pytest.raises(ValueError, match=QI_LIMIT_MSG):
             quasi_interpolate_thb_spline(
                 lambda points: np.asarray(points, dtype=np.float64)[:, 0],

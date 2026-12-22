@@ -10,8 +10,10 @@
 /// border functions have lost part of their support. So every rank first builds the functionals of
 /// the global space, which refuses on all of them alike, with no communication, before any rank
 /// reaches the gather; a function a rank owns has its whole support in the window, and there the
-/// functional of the global space.
-/// Design note: design/mpi.md.
+/// functional of the global space, but for a tie between leaf cells of a THB space
+/// (`thb::THBQuasiInterpolation::of_window`). Ranks that run different builds (another ISA rung)
+/// can round a bound to different sides of the accuracy and then disagree: one raises and the
+/// others wait in the gather. Design note: design/mpi.md.
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"

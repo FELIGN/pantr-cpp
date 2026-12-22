@@ -1,6 +1,6 @@
 /// @file llm_functional.hpp
 /// @brief The local functionals of the Lee-Lyche-Mørken quasi-interpolant of one direction, the
-/// bound on their rounding, and the degree past which that bound refuses a space.
+/// bound on their rounding, and the refusal of a space that exceeds the accuracy.
 ///
 /// The functional of `B_j` interpolates on a run of consecutive knot intervals of the function's
 /// support, its box, and reads the coefficient of `B_j`. The splines on a box have
@@ -308,8 +308,8 @@ struct LlmLimits {
 /// most `exp(a / 4) - 1 <= a / 2`, and the norms' limits multiply to `a / (2 gamma)`. Each
 /// direction takes the power `(p_d + 1) / sum_e (p_e + 1)` of that product, since the logarithm of
 /// a norm grows at least in proportion to the degree; the powers are a heuristic that only steers
-/// which box is taken, and any that sum to 1 are valid. The limits depend on the degrees alone, so
-/// a rank's window of a space takes the boxes the whole space does.
+/// which box is taken, and any that sum to 1 are valid. The limits depend on the degrees alone; a
+/// space that they do not suffice for replaces them (`llm_tables`).
 [[nodiscard]] inline std::vector<LlmLimits> llm_limits(std::span<const int> degrees) {
   double orders = 0.0;
   for (const int p : degrees) {
@@ -549,7 +549,8 @@ template <class Accepts>
 /// Args:
 ///     degrees (std::span<const int>): The space's degrees.
 ///     bound (double): Its rounding bound.
-///     limit (int): The highest lower degree accepted (`llm_degree_limit`).
+///     limit (int): The highest lower degree accepted (`llm_degree_limit`). The message claims
+///         nothing above the refused degree, where a space can be accepted again.
 [[nodiscard]] inline value_error llm_refusal(std::span<const int> degrees, double bound,
                                              int limit) {
   std::string what = degrees.size() == 1 ? "degree " : "degrees (";
@@ -561,7 +562,8 @@ template <class Accepts>
                      ": the rounding bound of a coefficient, " + py_repr(bound) +
                      " times the largest, exceeds its accuracy, " + py_repr(llm_accuracy) +
                      "; on these breakpoints it cannot do so past degree " + std::to_string(limit) +
-                     " (the highest lower degree it accepts).");
+                     " and up to degree " + std::to_string(*std::ranges::max_element(degrees)) +
+                     ".");
 }
 
 }  // namespace pantr::bspline::detail
