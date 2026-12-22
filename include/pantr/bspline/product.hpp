@@ -87,6 +87,7 @@
 #include "pantr/bspline/detail/refine_common.hpp"
 #include "pantr/bspline/knot_insertion.hpp"
 #include "pantr/bspline/knots.hpp"
+#include "pantr/bspline/periodic.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"

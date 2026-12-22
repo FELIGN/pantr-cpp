@@ -194,9 +194,10 @@ class BsplineSpace1D:
     Attributes:
         _h (Any): The compiled value (``BsplineSpace1DF64`` or ``BsplineSpace1DF32``).
         _tol (float): Absolute tolerance for parametric comparisons on this space,
-            in the units of its knots. Derived once at construction as
+            in the units of its knots. Derived at construction as
             ``8 * eps(dtype) * max(span, |knots[0]|, |knots[-1]|)``, so it tracks
-            the knot vector's own magnitude instead of being a per-dtype constant.
+            the knot vector's own magnitude instead of being a per-dtype constant, or
+            carried from the space it came from (see :attr:`tolerance`).
         _knots (npt.NDArray[np.float32 | np.float64]): Knot vector defining the
             B-spline, a read-only view of ``_h``.
         _degree (int): Polynomial degree of the B-spline.
