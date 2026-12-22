@@ -1495,8 +1495,8 @@ def _with_one_point(f: Bspline, value: float) -> Bspline:
 
 
 _COORDINATE_SCALES = (1.0, -2.0, 3.0)
-"""The factors of ``_three_coordinate_operand``'s coordinates: distinct, so a coordinate written
-back to another's column is seen."""
+"""The factors of ``_three_coordinate_operand``'s coordinates: distinct, so a finite coordinate
+written back to another's column fails its own oracle."""
 
 
 def _three_coordinate_operand(kind: str, degree: int) -> tuple[Bspline, Bspline]:
@@ -1533,12 +1533,14 @@ class TestNonFiniteControlPoints:
         """One coordinate holds a non-finite point: it is NaN throughout, the others are ``f f``.
 
         The non-finite coordinate is the first or the middle of three, so the finite ones are
-        written back to columns other than their place among the solved ones.
+        written back to columns other than their place among the solved ones. The ``open`` case
+        sees a misplaced write: its product passes one least-squares step. A periodic or unclamped
+        product passes two, and with two finite columns the same swap in both would cancel.
 
         Degree 3 over 4 intervals: the open product is projected (its minimal multiplicity 4 is
         below the Bézier form's 7), and the periodic and unclamped ones are converted, so every
-        least-squares step runs. The oracle of the finite coordinate is the operand evaluated and
-        squared, at the suite's ``multiply`` tolerance.
+        least-squares step runs. The oracle of a finite coordinate is the scalar operand evaluated
+        and squared, times its coordinate's scale squared, at the suite's ``multiply`` tolerance.
         """
         scalar, f = _three_coordinate_operand(kind, 3)
         ctrl = f.control_points.copy()
