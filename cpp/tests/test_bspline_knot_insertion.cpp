@@ -1083,7 +1083,9 @@ TEST_CASE("periodic_knot_allowance: a defect no difference of rounded doubles sh
         knots.push_back(start + cycle[shifted % n] +
                         (static_cast<double>(shifted / n) - 1.0) * length);
       }
-      hidden += (rounds_to_no_defect(knots, n, p) && exact_defect(knots, degree) > 0) ? 1 : 0;
+      if (rounds_to_no_defect(knots, n, p) && exact_defect(knots, degree) > 0) {
+        ++hidden;
+      }
       check_allowance(knots, degree);
     }
     CHECK(hidden > 0);  // the sweep reaches the case it is for
