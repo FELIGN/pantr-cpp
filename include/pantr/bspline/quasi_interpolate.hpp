@@ -192,8 +192,7 @@ template <StorageFloat T>
 ///
 /// Attributes:
 ///     dirs (std::vector<LlmDirection>): Per direction; cut short at the one by which the bound
-///     passes
-///         `llm_accuracy`.
+///         passes `llm_accuracy`.
 ///     limits (std::vector<LlmLimits>): Per direction.
 ///     bound (double): `llm_reproduction_bound` of the directions' worst.
 struct LlmTables {

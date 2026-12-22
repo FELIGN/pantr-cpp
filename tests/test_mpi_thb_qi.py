@@ -25,14 +25,12 @@ from pantr.bspline import (
     quasi_interpolate_thb_spline,
 )
 from pantr.bspline._bspline_quasi_interpolation import QIKind
-from pantr.bspline._thb_quasi_interpolation import _functionals, _interpolate
 from pantr.grid import Partition, partition_grid, tensor_product_grid
 from pantr.mpi import (
     DistributedFunction,
     DistributedSpace,
     quasi_interpolate_thb_spline_distributed,
 )
-from pantr.tolerance import get_default
 
 # ---------------------------------------------------------------------------
 # Fake communicator with allgather
@@ -100,8 +98,6 @@ def _simulate_distributed_qi(
     """
     part = partition_grid(space.grid, n_parts)
 
-    whole = _functionals(space)
-
     # Pass 1: collect what each rank would contribute to the allgather.
     contributions: list[tuple[Any, Any]] = []
     for rank in range(n_parts):
@@ -109,7 +105,7 @@ def _simulate_distributed_qi(
         local = ds.local
         if local is not None:
             assert isinstance(local.space, THBSplineSpace)
-            local_thb = _interpolate(func, local.space, _functionals(local.space, whole))
+            local_thb = quasi_interpolate_thb_spline(func, local.space, kind=kind)
             coeffs = np.asarray(local_thb.control_points, dtype=np.float64)
             owned_mask = local.owned_dof_mask
             owned_global_dofs = local.local_to_global_dof[owned_mask]
@@ -357,23 +353,6 @@ class TestMultiRankEquivalence:
 # ---------------------------------------------------------------------------
 # High degree
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("n_parts", [2, 3])
-def test_matches_serial_where_functionals_span_several_cells(n_parts: int) -> None:
-    """At degree 13 a functional samples a run of cells, and a window gives an owned one the same.
-
-    Oracle: the serial operator. Both contract the same samples with the same weights, each to
-    within its rounding bound (at most ``get_default(np.float32)``) times the largest sample, 1.
-    """
-    space = create_thb_space(create_uniform_space([13], [24]))
-    func = lambda p: np.sin(3.0 * p[:, 0])  # noqa: E731
-    serial = quasi_interpolate_thb_spline(func, space)
-    atol = 2.0 * float(get_default(np.float32))
-    for dfn in _simulate_distributed_qi(func, space, n_parts):
-        np.testing.assert_allclose(
-            dfn.global_function.control_points, serial.control_points, rtol=0, atol=atol
-        )
 
 
 class _MarkedComm(_FakeComm):

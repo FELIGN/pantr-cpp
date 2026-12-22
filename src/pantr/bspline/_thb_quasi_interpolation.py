@@ -123,6 +123,9 @@ def quasi_interpolate_thb_spline(
     in double precision, also onto a ``float32`` space, whose own splines evaluate in single
     precision.
 
+    The accuracy holds barring overflow and underflow: coefficients near the ends of the double
+    range can come back less accurate, infinite or NaN.
+
     Args:
         func (Callable): Function to quasi-interpolate.  Called once on an
             ``(M, dim)`` point array and must return ``(M,)`` (scalar) or

@@ -2891,17 +2891,17 @@ TEST_CASE("QuasiInterpolation: a refused space names the highest lower degree th
   const auto check = [](const auto& space_at, int degree) {
     const std::string message = refusal_of(space_at(degree));
     INFO(message);
-    const std::string mark = "it cannot do so past degree ";
+    const std::string mark = "that happens past degree ";
     const std::size_t at = message.find(mark);
     REQUIRE(at != std::string::npos);
-    // A degree above the refused one can be accepted, so the claim ends there.
-    CHECK(message.ends_with(" and up to degree " + std::to_string(degree) + "."));
+    // On the caller's own knots the verdict next to the limit can differ, and the message says so.
+    CHECK(message.ends_with(", approximately: near that degree the verdict depends on rounding."));
     const int limit = std::stoi(message.substr(at + mark.size()));
     CHECK(limit > 0);
     CHECK(limit < degree);
     CHECK(accepted(space_at(limit)));
     // The first refused degree: the search for the limit starts one below it.
-    CHECK(refusal_of(space_at(limit + 1)).find(mark + std::to_string(limit) + " ") !=
+    CHECK(refusal_of(space_at(limit + 1)).find(mark + std::to_string(limit) + ",") !=
           std::string::npos);
     for (int q = limit + 1; q < degree; ++q) {
       INFO("degree " << q);
