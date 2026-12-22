@@ -662,8 +662,9 @@ template <StorageFloat T>
 /// the result of one sequence of at most `p` of them, applied to exact copies); the weighted sum
 /// and the division by `p + 1` add `p + 2` roundings per term; a later degree step passes earlier
 /// errors through unamplified, so the steps' exponents add.
-/// `tests/test_degree_elevation_accuracy.py` carries the argument in full and holds the kernel to
-/// the bound against an exact elevation.
+/// `design/degree_elevation_error_bound.md` carries the argument in full, and
+/// `tests/test_degree_elevation_accuracy.py` holds the kernel to the bound against an exact
+/// elevation.
 ///
 /// Hypotheses: finite data, a finite span of knots, and no overflow, which holds wherever
 /// `(1 + gamma_K) M` is finite (each step's weighted sum scales its values by `2^-k`, `k` the least
