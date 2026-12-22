@@ -787,6 +787,36 @@ class TestPeriodicProduct:
         assert not h.space.spaces[0].periodic
         assert h.space.spaces[0].has_open_knots()
 
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize(
+        ("knots", "degree"),
+        [
+            ([-0.5, 0.0, 0.5, 1.0, 1.5], 1),
+            ([-1.0, -1.0, -0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.5], 3),
+        ],
+        ids=["linear-two-intervals", "cubic-triple-seam"],
+    )
+    def test_a_conversion_row_reaching_both_wrapped_columns(
+        self, knots: list[float], degree: int, dtype: type
+    ) -> None:
+        """A periodic square whose product has at most its degree in interior knots is correct.
+
+        With that few interior knots an open B-spline of the product spans the whole period, so a
+        row of the conversion's system reaches both ghost column ``j`` and ``j + n_per``, which
+        wrap onto one periodic column: its dense entry sums two terms. Every other periodic product
+        here has more interior knots, so none sums two. Oracle: the operand evaluated and squared,
+        at the file's tolerance for the dtype.
+        """
+        s1 = BsplineSpace1D(np.array(knots, dtype=dtype), degree, periodic=True)
+        c: npt.NDArray[np.float64 | np.float32] = (
+            np.random.default_rng(0).standard_normal((s1.num_basis, 1)).astype(dtype)
+        )
+        f = Bspline(BsplineSpace([s1]), c)
+        h = f.multiply(f)
+        x: npt.NDArray[np.float64 | np.float32] = np.linspace(0.0, 1.0, 401).astype(dtype)
+        atol = 1e-11 if dtype == np.float64 else 1e-5
+        np.testing.assert_allclose(h.evaluate(x), f.evaluate(x) ** 2, rtol=0, atol=atol)
+
     @pytest.mark.parametrize("rational", [False, True])
     def test_degree_0_repeat_keeps_the_live_coefficient(self, rational: bool) -> None:
         """Issue #82: a periodic degree-0 repeat does not halve the product after it.
@@ -1494,18 +1524,25 @@ def _with_one_point(f: Bspline, value: float) -> Bspline:
     return Bspline(f.space, ctrl)
 
 
-def _three_coordinate_operand(kind: str, degree: int) -> Bspline:
-    """Return an operand of ``kind`` ``open``, ``periodic`` or ``unclamped``, three coordinates.
+_COORDINATE_SCALES = (1.0, -2.0, 3.0)
+"""The factors of ``_three_coordinate_operand``'s coordinates: distinct, so a coordinate written
+back to another's column is seen."""
 
-    Each coordinate is the scalar operand of that kind, so a non-finite value put in one leaves
-    the others' product to compare against.
+
+def _three_coordinate_operand(kind: str, degree: int) -> tuple[Bspline, Bspline]:
+    """Return the scalar operand of ``kind`` and a copy of it with three coordinates.
+
+    ``kind`` is ``open``, ``periodic`` or ``unclamped``; coordinate ``c`` of the copy is the scalar
+    operand times ``_COORDINATE_SCALES[c]``. A non-finite value put in one coordinate leaves the
+    others' product to compare against ``_COORDINATE_SCALES[c] ** 2`` times the scalar operand
+    squared.
     """
     f = (
         _uniform_open_bspline(degree)
         if kind == "open"
         else _uniform_converted_bspline(degree, periodic=kind == "periodic")
     )
-    return Bspline(f.space, np.repeat(f.control_points, 3, axis=-1))
+    return f, Bspline(f.space, f.control_points * np.asarray(_COORDINATE_SCALES))
 
 
 class TestNonFiniteControlPoints:
@@ -1533,18 +1570,21 @@ class TestNonFiniteControlPoints:
         least-squares step runs. The oracle of the finite coordinate is the operand evaluated and
         squared, at the suite's ``multiply`` tolerance.
         """
-        f = _three_coordinate_operand(kind, 3)
+        scalar, f = _three_coordinate_operand(kind, 3)
         ctrl = f.control_points.copy()
         ctrl[3, bad] = value
         g = Bspline(f.space, ctrl)
         h = g.multiply(g)
         assert np.isnan(h.control_points[:, bad]).all(), h.control_points[:, bad]
         pts = np.linspace(0.0, 1.0, 101)
-        want = f.evaluate(pts)[:, 0] ** 2
+        square = scalar.evaluate(pts).reshape(-1) ** 2
         for c in sorted({0, 1, 2} - {bad}):
             finite = Bspline(h.space, np.ascontiguousarray(h.control_points[:, c : c + 1]))
             np.testing.assert_allclose(
-                finite.evaluate(pts).reshape(-1), want, rtol=1e-11, atol=1e-11
+                finite.evaluate(pts).reshape(-1),
+                _COORDINATE_SCALES[c] ** 2 * square,
+                rtol=1e-11,
+                atol=1e-11,
             )
 
     @pytest.mark.slow
