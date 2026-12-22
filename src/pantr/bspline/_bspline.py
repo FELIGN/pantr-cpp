@@ -774,14 +774,14 @@ class Bspline:
             ValueError: If a knot of a direction to be elevated repeats more than
                 ``degree + 1`` times (a space of degree 0 accepts one; its elevated
                 form would repeat it more than the new degree allows).
-            ValueError: If a periodic direction to be elevated has stored knots that are
-                periodic only to rounding (``knots[i + n] - knots[i]`` off the period by
-                up to about one unit in its last place), next to knot intervals at the
-                seam narrow enough to amplify that defect: its result, closed again,
-                does not match at the seam ("Function values do not match at the domain
-                endpoints"). The allowance for such knots computes the defect as a
-                difference of rounded doubles, which can read it as zero. Seen in
-                ``float64`` only.
+            ValueError: As :meth:`to_periodic`, for a periodic direction to be elevated,
+                whose elevated form is closed again. A valid spline meets this over
+                distinct knots within the tolerance of each other, as only
+                ``snap_knots=False`` keeps, over a ghost knot that rounds into the class
+                of a domain end, and with knots or control points so small or so large
+                that they, or a product of the two, leave the range of normal numbers.
+            ValueError: If such distinct knots, grouped as one, repeat too often for the
+                elevated degree.
         """
         if isinstance(degree_increments, int):
             increments = (degree_increments,) * self.dim
@@ -862,14 +862,14 @@ class Bspline:
                 and each interior breakpoint of multiplicity ``m`` count
                 ``max(1, m - decrement)`` each. The call refuses before building the
                 space, naming the count; reduce :meth:`to_open_bspline` instead.
-            ValueError: If a periodic direction to be reduced has stored knots that are
-                periodic only to rounding (``knots[i + n] - knots[i]`` off the period by
-                up to about one unit in its last place), next to knot intervals at the
-                seam narrow enough to amplify that defect: its result, closed again,
-                does not match at the seam ("Function values do not match at the domain
-                endpoints"). The allowance for such knots computes the defect as a
-                difference of rounded doubles, which can read it as zero. Seen in
-                ``float64`` only.
+            ValueError: As :meth:`to_periodic`, for a periodic direction to be reduced,
+                whose reduced form is closed again. A valid spline meets this over a
+                ghost knot that rounds into the class of a domain end, and with knots or
+                control points so small or so large that they, or a product of the two,
+                leave the range of normal numbers.
+            ValueError: If distinct knots within the tolerance of each other, as only
+                ``snap_knots=False`` keeps, grouped as one, repeat too often for the
+                reduced degree.
         """
         if isinstance(degree_decrements, int):
             decrements = (degree_decrements,) * self.dim
@@ -943,14 +943,14 @@ class Bspline:
                 where a periodic knot vector has no ghost knots, so the refined
                 direction cannot be closed again; insert into
                 :meth:`to_open_bspline` instead.
-            ValueError: If a periodic direction to be refined has stored knots that are
-                periodic only to rounding (``knots[i + n] - knots[i]`` off the period by
-                up to about one unit in its last place), next to knot intervals at the
-                seam narrow enough to amplify that defect: its result, closed again,
-                does not match at the seam ("Function values do not match at the domain
-                endpoints"). The allowance for such knots computes the defect as a
-                difference of rounded doubles, which can read it as zero. Seen in
-                ``float64`` only.
+            ValueError: As :meth:`to_periodic`, for a periodic direction to be refined,
+                whose refined form is closed again. A valid spline meets this over
+                distinct knots within the tolerance of each other, as only
+                ``snap_knots=False`` keeps, over a ghost knot that rounds into the class
+                of a domain end, and with knots or control points so small or so large
+                that they, or a product of the two, leave the range of normal numbers.
+            ValueError: If an insertion into the space of any direction, periodic or not,
+                that holds such distinct knots leaves the refined knots out of order.
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.

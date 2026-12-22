@@ -965,6 +965,171 @@ TEST_CASE(
   CHECK(allowance_far > 0.0);
 }
 
+namespace {
+
+/// The largest exact periodicity defect of stored knots, `max |knots[i + n] - knots[i] - L|`.
+Rational exact_defect(const std::vector<double>& knots, int degree) {
+  const auto p = static_cast<std::size_t>(degree);
+  const std::size_t n = knots.size() - 2 * p - 1;
+  const Rational length = oracle::exact(knots[n + p]) - oracle::exact(knots[p]);
+  Rational defect = 0;
+  for (std::size_t i = 0; i + n < knots.size(); ++i) {
+    const Rational shift = oracle::exact(knots[i + n]) - oracle::exact(knots[i]);
+    defect = (std::max)(defect, abs_rational(shift - length));
+  }
+  return defect;
+}
+
+/// Check the allowance of a net of magnitude 1 against `32 degree E / h`, `E` and `h` exact.
+///
+/// The allowance rounds at most eight times, each to a relative `2^-53`: the defect at most four
+/// times (`periodic_knot_allowance`, *The defect*), the gap `h`, the two products and the quotient.
+/// The defect it takes also exceeds `E` by up to `1.5 eps |r|` (`eps |r|` added, `r` rounded once),
+/// `r` the difference of two rounding errors of differences near the domain length `L`, each at
+/// most `eps L / 2`: under `2 eps^2 L`.
+void check_allowance(const std::vector<double>& knots, int degree) {
+  const bs::BsplineSpace1D<double> space(sp(knots), degree, true, false);
+  REQUIRE(std::vector<double>(space.knots().begin(), space.knots().end()) == knots);
+  std::vector<double> net(static_cast<std::size_t>(space.num_basis()), 0.0);
+  net[0] = 1.0;
+  const auto [lo, hi] = space.domain();
+  std::optional<Rational> h;
+  for (std::size_t i = 0; i + 1 < knots.size(); ++i) {
+    const Rational gap = oracle::exact(knots[i + 1]) - oracle::exact(knots[i]);
+    if (gap > oracle::exact(space.tolerance()) && (!h.has_value() || gap < *h)) {
+      h = gap;
+    }
+  }
+  REQUIRE(h.has_value());
+  const Rational eps = oracle::exact(std::numeric_limits<double>::epsilon());
+  const Rational defect = exact_defect(knots, degree);
+  const Rational bound = 32 * degree * defect / *h;
+  const Rational excess =
+      32 * degree * 2 * eps * eps * (oracle::exact(hi) - oracle::exact(lo)) / *h;
+  const double allowance = bs::periodic_knot_allowance<double>(space, sp(net));
+  const Rational got = oracle::exact(allowance);
+  CHECK(got >= bound * (1 - 4 * eps));
+  CHECK(got <= (bound + excess) * (1 + 4 * eps));
+  // Zero exactly where the knots are exactly periodic.
+  CHECK((allowance == 0.0) == (defect == 0));
+  // And what it is for: the exact gap between the end values over the stored knots.
+  const ExactNet input = exact_net(knots, degree, net, 1);
+  const Rational gap = abs_rational(exact_curve(input, oracle::exact(lo), net.size())[0] -
+                                    exact_curve(input, oracle::exact(hi), net.size())[0]);
+  CHECK(gap <= got);
+}
+
+/// The narrow-seam knots of degree 2 whose ghost past the seam is off the period by 8.3e-18.
+std::vector<double> narrow_seam_knots() {
+  return {-0.5, 0.9999999999 - 1.0, 0.0, 1e-10, 0.5, 0.9999999999, 1.0, 1.0 + 1e-10, 1.5};
+}
+
+}  // namespace
+
+TEST_CASE("periodic_knot_allowance: a defect no difference of rounded doubles shows") {
+  // Oracle: the defect, the gaps and the end values in exact rational arithmetic.
+  const auto rounds_to_no_defect = [](const std::vector<double>& t, std::size_t n, std::size_t p) {
+    for (std::size_t i = 0; i + n < t.size(); ++i) {
+      if ((t[i + n] - t[i]) - (t[n + p] - t[p]) != 0.0) {
+        return false;
+      }
+    }
+    return true;
+  };
+  SUBCASE("below half an ulp of the period, next to a seam interval of 1e-10") {
+    const std::vector<double> knots = narrow_seam_knots();
+    REQUIRE(rounds_to_no_defect(knots, 4, 2));
+    REQUIRE(exact_defect(knots, 2) > 0);
+    check_allowance(knots, 2);
+  }
+  SUBCASE("exactly periodic with a length no double holds: zero") {
+    const double t = std::ldexp(1.0, -60);
+    const double w = std::ldexp(1.0, -10);
+    const std::vector<double> knots = {-w - t, -t, w - t, 1.0 - w, 1.0, 1.0 + w};
+    REQUIRE(oracle::exact(1.0 + t) != 1 + oracle::exact(t));
+    REQUIRE(exact_defect(knots, 1) == 0);
+    check_allowance(knots, 1);
+  }
+  SUBCASE("two shifts either side of a midpoint, which round a whole ulp apart") {
+    // `L = 1 + 2^-53 - 2^-70` rounds to 1 and the last shift `1 + 2^-53 + 2^-70` to `1 + 2^-52`.
+    const double half = std::ldexp(1.0, -53);
+    const double t = std::ldexp(1.0, -70);
+    const double w = std::ldexp(1.0, -20);
+    const std::vector<double> knots = {-w - (half - t), -(half - t), w - (half + t),
+                                       1.0 - w,         1.0,         1.0 + w};
+    REQUIRE((knots[5] - knots[2]) - (knots[4] - knots[1]) == 2.0 * half);
+    REQUIRE(exact_defect(knots, 1) == oracle::exact(std::ldexp(1.0, -69)));
+    check_allowance(knots, 1);
+  }
+  SUBCASE("over random cycles near and far from the origin") {
+    // `values` draws multiples of 1/64: divided by 3 and scaled, the knots carry rounding.
+    std::size_t hidden = 0;
+    for (unsigned seed = 0; seed < 60; ++seed) {
+      CAPTURE(seed);
+      const int degree = 1 + static_cast<int>(seed % 4);
+      const auto p = static_cast<std::size_t>(degree);
+      const std::size_t n = p + 2;
+      const std::vector<double> draws = values(n + 1, seed);
+      const double start = (seed % 3 == 0) ? 0.0 : draws[n] * ((seed % 3 == 1) ? 1.0 : 1e4) / 3.0;
+      const double length = 1.0 + std::abs(draws[0]) / 3.0;
+      std::vector<double> cycle = {0.0, 1e-9 / 3.0};
+      for (std::size_t i = 2; i < n; ++i) {
+        cycle.push_back((static_cast<double>(i) + 0.5 * draws[i]) / static_cast<double>(n + 1) *
+                        length);
+      }
+      std::vector<double> knots;
+      for (std::size_t i = 0; i < n + 2 * p + 1; ++i) {
+        const std::size_t shifted = i + n - p;  // one period up, so that it is not negative
+        knots.push_back(start + cycle[shifted % n] +
+                        (static_cast<double>(shifted / n) - 1.0) * length);
+      }
+      if (rounds_to_no_defect(knots, n, p) && exact_defect(knots, degree) > 0) {
+        ++hidden;
+      }
+      check_allowance(knots, degree);
+    }
+    CHECK(hidden > 0);  // the sweep reaches the case it is for
+  }
+}
+
+TEST_CASE("exact_difference, distance_bound: the bound holds where every rounded sum cancels") {
+  // `x = 1 + 2^-53` and `y = 1 + 2^-53 + 2^-106` round to 1 and `1 + 2^-52`; the difference of
+  // their errors rounds to `2^-52` exactly, so the rounded sum is 0 and only the `eps |r|` term
+  // is left of the distance `2^-106`. Oracle: exact rational arithmetic.
+  const double half = std::ldexp(1.0, -53);
+  const double tiny = std::ldexp(1.0, -106);
+  const auto check_exact = [](double a, double b, const bs::detail::ExactDifference& d) {
+    CHECK(oracle::exact(d.value) + oracle::exact(d.error) == oracle::exact(a) - oracle::exact(b));
+  };
+  const bs::detail::ExactDifference x = bs::detail::exact_difference(1.0, -half);
+  const bs::detail::ExactDifference y = bs::detail::exact_difference(1.0 + 2.0 * half, half - tiny);
+  check_exact(1.0, -half, x);
+  check_exact(1.0 + 2.0 * half, half - tiny, y);
+  REQUIRE((x.value - y.value) + (x.error - y.error) == 0.0);
+  CHECK(bs::detail::distance_bound(x, y) >= tiny);
+  CHECK(bs::detail::distance_bound(y, x) >= tiny);
+  CHECK(bs::detail::distance_bound(y, y) == 0.0);
+}
+
+TEST_CASE("to_periodic: a narrow-seam net opened by 1e-3 is refused with its knot allowance") {
+  const std::vector<double> knots = narrow_seam_knots();
+  const std::vector<double> net = {1.0, 0.0, 0.0, 0.0};
+  const bs::BsplineSpace1D<double> space(sp(knots), 2, true, false);
+  const double tol = space.tolerance();
+  bs::KnotsAndCtrl<double> open = bs::to_open_1d<double>(
+      sp(knots), 2, mdview<const double, 2>(net.data(), net.size(), 1), true, tol);
+  const auto convert = [&] {
+    return bs::to_periodic_1d<double>(sp(open.knots), 2, open.ctrl.template view<2>(), 1, tol,
+                                      std::nullopt,
+                                      bs::periodic_knot_allowance<double>(space, sp(net)));
+  };
+  CHECK_NOTHROW(static_cast<void>(convert()));
+  open.ctrl.data()[open.ctrl.flat().size() - 1] += 1e-3;
+  CHECK_THROWS_WITH_AS(static_cast<void>(convert()),
+                       doctest::Contains("Function values do not match at the domain endpoints"),
+                       pantr::value_error);
+}
+
 TEST_CASE("to_periodic: a seam open by 1e-6 max|ctrl| is refused with the knot allowance") {
   const std::vector<double> net = {-2.645487450979539,  -1.8692509416647929, 0.6080829130314829,
                                    1.4067418536557301,  0.81913899529762,    0.8817397837044753,

@@ -5,22 +5,13 @@ work on it and convert it back with ``to_periodic_1d``, which refuses a net whos
 points differ by more than a round-off floor plus an allowance for stored knots that are periodic
 only to rounding ("Function values do not match at the domain endpoints"). For a periodic spline
 the space accepted, those two points are the spline's end values over its stored knots, so the
-question is whether any accepted spline has end values further apart than that budget.
+question is whether any accepted spline has end values further apart than that budget. None should.
 
-One does. The space accepts knots that are periodic to its tolerance, and the allowance measures
-their periodicity defect ``knots[i + n] - knots[i] - L`` as a difference of rounded doubles, which
-can read a defect of up to about one unit in the last place of the period as zero (seen up to
-0.75 of one, not bounded). Narrow intervals next to the seam amplify such a defect by the
-reciprocal of their width, so the stored spline's seam is open far beyond the floor while the
-allowance is zero. Every such refusal the fuzz has met is in ``float64``; none in ``float32``,
-whose knots differ exactly in double in the cases tried (not shown in general).
-``test_narrow_seam_intervals_with_a_sub_ulp_defect_close_again`` pins a minimal such input, in
-``xfail(strict=True)`` as the known-bug regressions are: when the allowance sees the defect, the
-three operations return and the marker goes. The fuzz should then meet no seam refusal at all,
-and `_explained`, its tests, the per-operation pin of the seam message and the slow sweep's
-assertion that it meets the defect should go with the bug: kept, `_explained` would class a
-regression of the fix as explained. The counts print with their seed: run with ``-rP`` to see
-them on a pass.
+The hard case is a periodicity defect ``knots[i + n] - knots[i] - L`` of the stored knots below one
+unit in the last place of the period, which a difference of rounded doubles can read as zero. Narrow
+intervals next to the seam amplify it by the reciprocal of their width, so the stored spline's seam
+is open far beyond the floor, and an allowance that misses the defect refuses the spline.
+``test_narrow_seam_intervals_with_a_sub_ulp_defect_close_again`` pins a minimal such input.
 
 The fuzz draws periodic spaces over random cycles of breakpoints (degrees 1 to 6, ``float32`` and
 ``float64``, ``snap_knots`` either way, domains at the origin or offset by up to ``1e6``, seam
@@ -31,15 +22,10 @@ the dtype's smallest normal to that of its largest (about ``1e-150`` to ``1e150`
 included, rational or not, and runs the three operations on each. It counts each operation's
 outcome by its error message, numbers removed, and reports the counts with the seed.
 
-A seam refusal is accepted only where the input explains it (`_explained`): its exact seam gap,
-from the oracle, exceeds the budget the check refused it against and accounts for the deviation
-the check measured, and lies within the allowance's own bound ``32 degree E M / h`` with the
-defect ``E`` taken exactly. Any other seam refusal fails the test. That is a refusal the known
-bug does not account for.
+Any seam refusal fails the test. The other refusals are counted, not judged.
 
-Oracle: :mod:`tests.oracles.bspline_exact`, the Cox-de Boor recursion over the stored knots in
-exact rational arithmetic, for the two end values of the input; the defect ``E`` in
-:class:`fractions.Fraction`. Neither shares code with the library's conversion.
+Oracle for the pinned input: :mod:`tests.oracles.bspline_exact`, the Cox-de Boor recursion over the
+stored knots in exact rational arithmetic, which shares no code with the library's conversion.
 
 Re-run with another seed or more trials through ``_fuzz``; the default suite runs one seed briefly
 and the ``slow`` sweep four seeds at length.
@@ -50,8 +36,6 @@ from __future__ import annotations
 import collections
 import re
 import sys
-from dataclasses import dataclass
-from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -70,31 +54,6 @@ _SLOW_SEEDS = (1, 2, 3, 4)
 _SLOW_TRIALS = 10000
 
 _FloatType = type[np.float32] | type[np.float64]
-
-
-@dataclass(frozen=True)
-class _Refusal:
-    """A seam refusal the fuzz met, with what reproduces it.
-
-    Attributes:
-        trial (int): The trial's index under its seed.
-        operation (str): ``elevate``, ``reduce`` or ``insert``.
-        knots (npt.NDArray[Any]): The periodic space's stored knots.
-        degree (int): Its degree.
-        tolerance (float): Its tolerance.
-        control_points (npt.NDArray[Any]): The net, homogeneous where rational.
-        rational (bool): Whether the spline is rational.
-        message (str): The error.
-    """
-
-    trial: int
-    operation: str
-    knots: npt.NDArray[Any]
-    degree: int
-    tolerance: float
-    control_points: npt.NDArray[Any]
-    rational: bool
-    message: str
 
 
 def _nudge(x: np.floating, steps: int, up: bool) -> np.floating:
@@ -250,7 +209,7 @@ def _apply(f: Bspline, operation: str, increment: int, new_knots: npt.NDArray[An
     raise ValueError(f"unknown operation {operation!r}")
 
 
-def _fuzz(seed: int, trials: int) -> tuple[collections.Counter[str], list[_Refusal]]:
+def _fuzz(seed: int, trials: int) -> tuple[collections.Counter[str], list[str]]:
     """Run the three operations on ``trials`` random periodic splines drawn from ``seed``.
 
     Args:
@@ -259,13 +218,13 @@ def _fuzz(seed: int, trials: int) -> tuple[collections.Counter[str], list[_Refus
             skipped.
 
     Returns:
-        tuple[collections.Counter[str], list[_Refusal]]: The outcome counts, keyed
+        tuple[collections.Counter[str], list[str]]: The outcome counts, keyed
         ``"valid"``, ``"valid:<dtype>:<kind>"``, ``"space refused"``, and
-        ``"<operation>: <outcome>"``; and every seam refusal.
+        ``"<operation>: <outcome>"``; and a description of every seam refusal.
     """
     rng = np.random.default_rng(seed)
     tally: collections.Counter[str] = collections.Counter()
-    refusals: list[_Refusal] = []
+    refusals: list[str] = []
     for trial in range(trials):
         dtype: _FloatType = np.float32 if rng.random() < 0.5 else np.float64
         degree = int(rng.integers(1, 7))
@@ -304,16 +263,9 @@ def _fuzz(seed: int, trials: int) -> tuple[collections.Counter[str], list[_Refus
                 outcome = _outcome(str(error))
                 if outcome == "seam":
                     refusals.append(
-                        _Refusal(
-                            trial,
-                            name,
-                            space.knots,
-                            degree,
-                            space.tolerance,
-                            ctrl,
-                            rational,
-                            str(error),
-                        )
+                        f"trial {trial} {name} {dtype.__name__} degree {degree} "
+                        f"tolerance {space.tolerance} rational {rational} "
+                        f"knots {space.knots.tolist()}: {error}"
                     )
                     outcome = f"seam {dtype.__name__}"
             else:
@@ -322,66 +274,12 @@ def _fuzz(seed: int, trials: int) -> tuple[collections.Counter[str], list[_Refus
     return tally, refusals
 
 
-def _explained(refusal: _Refusal) -> bool:
-    """Whether the known defect accounts for a seam refusal.
-
-    The allowance (``periodic_knot_allowance``) bounds the gap the stored knots open at the seam
-    by ``32 degree E M / h``: ``E`` the periodicity defect ``max |knots[i + n] - knots[i] - L|``,
-    ``M`` the control-point magnitude and ``h`` the smallest gap between knots further apart
-    than the space's tolerance. It computes ``E`` in rounded doubles. A refusal is the known
-    defect's where, with ``E`` and the seam gap exact:
-
-    - the exact gap alone exceeds the tolerance the check refused against, so the stored knots
-      crossed the budget whatever the conversion did;
-    - it is at least half the deviation measured, so the conversion's own error is not most of
-      what was refused (the half a margin admitted as one);
-    - the gap exceeds the bound with the allowance's rounded ``E``, so the allowance as computed
-      cannot cover it (a refusal it would cover, were it applied, is another fault);
-    - and the gap is within the bound with the exact ``E``, so an allowance reading it exactly
-      would have admitted the refusal.
-
-    The deviation and the tolerance are read from the message, at its three significant digits.
-
-    Args:
-        refusal (_Refusal): A seam refusal.
-
-    Returns:
-        bool: Whether the known defect accounts for it.
-    """
-    knots, degree = refusal.knots, refusal.degree
-    n = len(knots) - 2 * degree - 1
-    lo, hi = float(knots[degree]), float(knots[-degree - 1])
-    exact = [Fraction(float(k)) for k in knots]
-    length = Fraction(hi) - Fraction(lo)
-    defect = max(abs(exact[i + n] - exact[i] - length) for i in range(len(knots) - n))
-    rounded = max(
-        abs((float(knots[i + n]) - float(knots[i])) - (hi - lo)) for i in range(len(knots) - n)
-    )
-    gaps = [exact[i + 1] - exact[i] for i in range(len(knots) - 1)]
-    h = min(g for g in gaps if g > Fraction(refusal.tolerance))
-    magnitude = Fraction(float(np.max(np.abs(refusal.control_points))))
-    at_lo, at_hi = (
-        bspline_exact.homogeneous([knots], [degree], refusal.control_points, [x], [0])
-        for x in (lo, hi)
-    )
-    gap = max(abs(u - v) for u, v in zip(at_lo, at_hi, strict=True))
-    found = re.search(r"max deviation ([0-9.e+-]+), tolerance ([0-9.e+-]+)\)", refusal.message)
-    assert found is not None, refusal.message
-    deviation, budget = (Fraction(float(v)) for v in found.groups())
-    bound = 32 * degree * defect * magnitude / h
-    as_read = 32 * degree * Fraction(rounded) * magnitude / h
-    return gap > budget and deviation <= 2 * gap and as_read < gap <= bound
-
-
-def _check(seed: int, trials: int) -> list[_Refusal]:
-    """Run the fuzz and fail on a seam refusal the known defect does not explain.
+def _check(seed: int, trials: int) -> None:
+    """Run the fuzz and fail on any seam refusal.
 
     Args:
         seed (int): The seed.
         trials (int): The number of draws.
-
-    Returns:
-        list[_Refusal]: The seam refusals met, all explained.
     """
     tally, refusals = _fuzz(seed, trials)
     report = f"seed {seed}, {trials} trials: " + ", ".join(
@@ -389,47 +287,41 @@ def _check(seed: int, trials: int) -> list[_Refusal]:
     )
     print(report)  # the counts are the experiment's result, kept with their seed
     assert tally["valid"] > 0, report
-    unexplained = [r for r in refusals if not _explained(r)]
-    assert not unexplained, (
-        f"{report}\nseam refusals the knot defect does not explain: "
-        + "; ".join(
-            f"trial {r.trial} {r.operation} {r.knots.dtype} degree {r.degree} "
-            f"tolerance {r.tolerance} rational {r.rational} knots {r.knots.tolist()}: {r.message}"
-            for r in unexplained
-        )
-    )
-    return refusals
+    assert not refusals, f"{report}\nseam refusals of valid splines: " + "; ".join(refusals)
 
 
-def test_seam_refusals_are_explained_by_the_knot_defect() -> None:
-    """A short run of the fuzz meets no seam refusal its input's knots do not explain."""
+def test_no_valid_periodic_spline_is_refused_at_the_seam() -> None:
+    """A short run of the fuzz meets no seam refusal."""
     _check(_QUICK_SEED, _QUICK_TRIALS)
-
-
-def test_an_unexplained_refusal_fails_the_fuzz(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The fuzz fails, naming its seed, on a refusal `_explained` rejects.
-
-    The quick run meets seam refusals while the known defect stands, so rejecting each one must
-    fail it.
-    """
-    monkeypatch.setattr(sys.modules[__name__], "_explained", lambda _refusal: False)
-    with pytest.raises(AssertionError, match=f"(?s)seed {_QUICK_SEED}.*does not explain"):
-        _check(_QUICK_SEED, _QUICK_TRIALS)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("seed", _SLOW_SEEDS)
-def test_seam_refusals_are_explained_by_the_knot_defect_at_length(seed: int) -> None:
-    """The long run of the fuzz meets the known defect, and no seam refusal it does not explain.
+def test_no_valid_periodic_spline_is_refused_at_the_seam_at_length(seed: int) -> None:
+    """The long run of the fuzz meets no seam refusal."""
+    _check(seed, _SLOW_TRIALS)
 
-    That it meets the defect shows the generator reaches it; remove that assertion with
-    `_explained` once the allowance reads the defect.
+
+def test_the_fuzz_fails_on_a_seam_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fuzz reports a refusal of the seam check, which it knows by its message.
+
+    Every operation is replaced by closing an open spline whose end values are 0 and 1, so the
+    refusal comes from the library and a change of its wording fails here, instead of filing the
+    fuzz's refusals under another outcome.
     """
-    assert _check(seed, _SLOW_TRIALS), f"seed {seed}: the known defect was not reached"
+    space = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]), 2)
+    opened = Bspline(BsplineSpace([space]), np.array([[0.0], [0.0], [0.0], [1.0]]))
+
+    def refuse(*_args: object) -> Bspline:
+        return opened.to_periodic()
+
+    monkeypatch.setattr(sys.modules[__name__], "_apply", refuse)
+    with pytest.raises(AssertionError, match="seam refusals of valid splines"):
+        _check(_QUICK_SEED, 20)
 
 
 def _narrow_seam_spline() -> Bspline:
-    """Build a minimal accepted periodic spline the seam check refuses.
+    """Build a minimal periodic spline whose narrow seam amplifies a sub-ulp knot defect.
 
     Degree 2 over ``[0, 1]`` with breakpoints ``0``, ``1e-10``, ``0.5`` and ``1 - 1e-10``. The
     ghost knot ``1 + 1e-10`` rounds to ``1 + 1.0000000827e-10``, so the interval after the seam
@@ -447,18 +339,50 @@ def _narrow_seam_spline() -> Bspline:
     return Bspline(BsplineSpace([space]), np.array([[1.0], [0.0], [0.0], [0.0]]))
 
 
-def test_the_narrow_seam_spline_is_open_by_its_knots() -> None:
-    """The reproduction's seam gap is the stored knots' own, and the open form reproduces it.
+def _exact_values(f: Bspline, pts: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Evaluate a scalar non-rational spline over its stored knots, exactly, rounded once.
 
-    So the refusal below is the budget's, not an error of the conversion to open form.
+    Args:
+        f (Bspline): A 1D scalar B-spline.
+        pts (npt.NDArray[np.float64]): Points of its domain.
+
+    Returns:
+        npt.NDArray[np.float64]: The values, ``(len(pts),)``.
+    """
+    space = f.space.spaces[0]
+    return np.array(
+        [
+            float(
+                bspline_exact.homogeneous(
+                    [space.knots], [space.degree], f.control_points, [float(x)], [0]
+                )[0]
+            )
+            for x in pts
+        ]
+    )
+
+
+def _seam_gap(f: Bspline) -> float:
+    """Get ``f(a) - f(b)`` over the stored knots, ``[a, b]`` the domain of ``f``.
+
+    Args:
+        f (Bspline): A 1D scalar periodic B-spline.
+
+    Returns:
+        float: The gap, from `_exact_values`.
+    """
+    at_lo, at_hi = _exact_values(f, np.array(f.space.spaces[0].domain, dtype=np.float64))
+    return float(at_lo - at_hi)
+
+
+def test_the_narrow_seam_spline_is_open_by_its_knots() -> None:
+    """The pinned spline's seam gap is the stored knots' own, and the open form reproduces it.
+
+    So what the seam check has to allow is the knots' gap, not an error of the conversion to open
+    form.
     """
     f = _narrow_seam_spline()
-    space = f.space.spaces[0]
-    at_lo, at_hi = (
-        bspline_exact.homogeneous([space.knots], [2], f.control_points, [x], [0])[0]
-        for x in (0.0, 1.0)
-    )
-    gap = float(at_lo - at_hi)
+    gap = _seam_gap(f)
     assert 1e-8 < abs(gap) < 1e-7
     opened = f.to_open_bspline().control_points
     # The premise is that the conversion's error is negligible beside the gap: each open end point
@@ -469,109 +393,76 @@ def test_the_narrow_seam_spline_is_open_by_its_knots() -> None:
 _INSERTED = np.array([0.25])
 """The knot inserted into the narrow-seam spline."""
 
-
-def _narrow_seam_refusal(message: str) -> _Refusal:
-    """Build a refusal of the narrow-seam spline carrying ``message``.
-
-    Args:
-        message (str): The refusal's message.
-
-    Returns:
-        _Refusal: The refusal, its space's stored knots and tolerance included.
-    """
-    f = _narrow_seam_spline()
-    space = f.space.spaces[0]
-    return _Refusal(0, "elevate", space.knots, 2, space.tolerance, f.control_points, False, message)
+_POINTS = np.linspace(0.0, 1.0, 101)
+"""Where a result over the narrow-seam spline's domain is compared with it, both ends included."""
 
 
-def test_a_refusal_the_knots_do_not_open_is_unexplained() -> None:
-    """A refusal over exactly periodic knots is not put down to the knot defect.
-
-    Dyadic breakpoints make the stored knots exactly periodic, so the spline's seam is closed and
-    a refusal of it would be the conversion's error: ``_explained`` must reject it.
-    """
-    knots = np.array([-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5])
-    refusal = _Refusal(
-        trial=0,
-        operation="elevate",
-        knots=knots,
-        degree=2,
-        tolerance=3.6e-15,
-        control_points=np.array([[1.0], [0.0], [0.0], [0.0]]),
-        rational=False,
-        message=f"{_SEAM_MESSAGE} (max deviation 1.00e-08, tolerance 9.09e-13).",
-    )
-    assert not _explained(refusal)
-
-
-@pytest.mark.parametrize(
-    ("deviation", "budget", "explained"),
-    [
-        ("4.10e-08", "1.00e-12", True),
-        ("4.30e-08", "1.00e-12", False),
-        ("1.00e-06", "1.00e-12", False),
-        ("3.00e-08", "1.00e-07", False),
-    ],
-)
-def test_each_clause_of_explained_decides_alone(
-    deviation: str, budget: str, explained: bool
-) -> None:
-    """Each message clause of `_explained` rejects on its own, at its stated boundary.
-
-    The narrow-seam spline's exact gap is ``2.0685e-8``: a deviation up to twice it is accepted
-    (``4.10e-08``) and one past it is not (``4.30e-08``, and ``1e-6``); a refused tolerance above
-    the gap (``1e-7``) means the conversion, not the knots, crossed it.
-    """
-    message = f"{_SEAM_MESSAGE} (max deviation {deviation}, tolerance {budget})."
-    assert _explained(_narrow_seam_refusal(message)) is explained
-
-
-def test_a_defect_the_allowance_reads_is_unexplained() -> None:
-    """A refusal over knots whose defect the allowance's rounded arithmetic sees is not the bug's.
-
-    The ghost knot after the seam end sits two units in the last place above ``1 + 1e-10``, a
-    defect the rounded difference reads (``4.44e-16`` of ``4.52e-16``), so the allowance as
-    computed covers the seam gap: a refusal there is another fault. The message passes the other
-    clauses.
-    """
-    ghost = np.nextafter(np.nextafter(1.0 + 1e-10, 2.0), 2.0)
-    knots = np.array([1e-10 - 1.0, -0.5, 0.0, 1e-10, 0.5, 1.0, ghost, 1.5])
-    rounded = max(abs((knots[i + 3] - knots[i]) - 1.0) for i in range(len(knots) - 3))
-    assert rounded > 0
-    space = BsplineSpace1D(knots, 2, periodic=True, snap_knots=False)
-    refusal = _Refusal(
-        0,
-        "elevate",
-        space.knots,
-        2,
-        space.tolerance,
-        np.array([[1.0], [0.0], [0.0]]),
-        False,
-        f"{_SEAM_MESSAGE} (max deviation 1.00e-30, tolerance 1.00e-31).",
-    )
-    assert not _explained(refusal)
-
-
-@pytest.mark.parametrize("operation", _OPERATIONS)
-def test_the_narrow_seam_refusal_is_explained(operation: str) -> None:
-    """Each operation refuses the reproduction at the seam, and the refusal is its knots'.
-
-    This pins the error the strict ``xfail`` below expects, which accepts any ``ValueError``.
-    """
-    f = _narrow_seam_spline()
-    with pytest.raises(ValueError, match=_SEAM_MESSAGE) as caught:
-        _apply(f, operation, 1, _INSERTED)
-    assert _explained(_narrow_seam_refusal(str(caught.value)))
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="periodic_knot_allowance reads a sub-ulp periodicity defect as zero",
-)
 @pytest.mark.parametrize("operation", _OPERATIONS)
 def test_narrow_seam_intervals_with_a_sub_ulp_defect_close_again(operation: str) -> None:
     """Elevating, reducing or refining the narrow-seam spline returns a periodic spline."""
     f = _narrow_seam_spline()
     g = _apply(f, operation, 1, _INSERTED)
     assert g.space.spaces[0].periodic
+
+
+@pytest.mark.parametrize("operation", ["elevate", "insert"])
+def test_the_closed_narrow_seam_spline_keeps_its_values(operation: str) -> None:
+    """Elevation and insertion give the input's function, up to its own seam gap at the ends.
+
+    Tolerance: the ``atol=1e-12`` of the periodic refinement and elevation tests, plus, at the two
+    ends, the exact seam gap of the input, which a result closed at the seam need not reproduce.
+    Closing the seam moves the function only over the intervals of width ``1e-10`` beside it, which
+    hold none of the other points.
+    """
+    f = _narrow_seam_spline()
+    g = _apply(f, operation, 1, _INSERTED)
+    error = np.abs(
+        np.asarray(g.evaluate(_POINTS), dtype=np.float64).reshape(-1) - _exact_values(f, _POINTS)
+    )
+    assert float(np.max(error[1:-1])) <= 1e-12
+    assert float(np.max(error[[0, -1]])) <= 1e-12 + abs(_seam_gap(f))
+
+
+def test_the_derivative_of_a_rational_narrow_seam_spline_closes_again() -> None:
+    """A rational spline over the narrow-seam knots has a periodic derivative.
+
+    The quotient rule's net is closed through the same seam check with the same allowance, so the
+    knots' sub-ulp defect must not refuse it either.
+    """
+    scalar = _narrow_seam_spline()
+    weights = np.array([[1.0], [1.5], [0.75], [1.25]])
+    net = np.hstack([scalar.control_points * weights, weights])
+    f = Bspline(scalar.space, net, is_rational=True)
+    assert f.derivative(0).space.spaces[0].periodic
+
+
+def test_reducing_the_narrow_seam_spline_stays_near_it() -> None:
+    """The reduction to degree 1 is an approximation within the bar the suite holds it to.
+
+    Half the spline's magnitude, as ``test_maximally_smooth_periodic_spline_reduces``
+    (``tests/test_degree_reduction.py``) asserts for the same degrees: an observed envelope, not a
+    derived bound. The round trip below is the sharp statement.
+    """
+    f = _narrow_seam_spline()
+    want = _exact_values(f, _POINTS)
+    got = np.asarray(f.reduce_degree(1).evaluate(_POINTS), dtype=np.float64).reshape(-1)
+    assert float(np.max(np.abs(got - want))) < 0.5 * float(np.max(np.abs(want)))
+
+
+def test_reducing_the_elevated_narrow_seam_spline_recovers_it() -> None:
+    """Elevating and then reducing gives the narrow-seam spline back.
+
+    Tolerance: the ``atol=1e-11`` of ``TestBsplineReduceDegreePeriodic``'s round trips, plus the
+    input's exact seam gap as above: closing the seam moves the control points next to it by a part
+    of that gap, which the splines of those tests do not have.
+    """
+    f = _narrow_seam_spline()
+    g = f.elevate_degree(1).reduce_degree(1)
+    assert g.degree == f.degree
+    assert g.space.spaces[0].periodic
+    np.testing.assert_allclose(
+        np.asarray(g.evaluate(_POINTS), dtype=np.float64).reshape(-1),
+        _exact_values(f, _POINTS),
+        rtol=0.0,
+        atol=1e-11 + abs(_seam_gap(f)),
+    )
