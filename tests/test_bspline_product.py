@@ -1448,13 +1448,13 @@ def _interleaved_fastest_seconds(operands: list[Bspline], rounds: int) -> list[f
     return times
 
 
-_CONVERSION_GROWTH_BAR = 15.0
-"""The largest cost ratio of the periodic products of degree 56 and 32 (issue #187).
+_CONVERSION_GROWTH_BAR = 40.0
+"""The largest cost ratio of the periodic products of degree 72 and 32 (issue #187).
 
 The product of a uniform periodic degree-``p`` operand over ``p + 1`` intervals has degree
 ``r = 2p`` and about ``p^2`` coefficients ``n``. Work that follows the band costs about
-``n r^2``, so ``(56 / 32)^4``, about 9.4; the dense product of two ``n`` by ``n`` Oslo matrices
-cost ``n^3``, ``(56 / 32)^6``, about 29. The bar between them is a heuristic margin of about 1.6
+``n r^2``, so ``(72 / 32)^4``, about 26; the dense product of two ``n`` by ``n`` Oslo matrices
+cost ``n^3``, ``(72 / 32)^6``, about 130. The bar between them is a heuristic margin of about 1.6
 over the banded model, for timer noise and the terms the model leaves out.
 """
 
@@ -1472,17 +1472,17 @@ class TestConvertedProductCostFollowsTheBand:
 
     @pytest.mark.slow
     def test_cost_grows_as_the_band_not_as_a_dense_product(self) -> None:
-        """Periodic degree 56 over 57 intervals costs within 15x of degree 32 over 33.
+        """Periodic degree 72 over 73 intervals costs within 40x of degree 32 over 33.
 
         The conversion formed its system by a dense product of two Oslo matrices, cubic in the
         number of coefficients, which broke the bar; see ``_CONVERSION_GROWTH_BAR`` for the
         models. The ratio is measured, never a time.
         """
-        operands = [_uniform_converted_bspline(p, periodic=True) for p in (32, 56)]
+        operands = [_uniform_converted_bspline(p, periodic=True) for p in (32, 72)]
         t_low, t_high = _interleaved_fastest_seconds(operands, 3)
         ratio = t_high / t_low
         assert ratio <= _CONVERSION_GROWTH_BAR, (
-            f"degree 56 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s "
+            f"degree 72 took {t_high:.3g} s, {ratio:.1f}x degree 32's {t_low:.3g} s "
             f"(bar {_CONVERSION_GROWTH_BAR}x)"
         )
 
