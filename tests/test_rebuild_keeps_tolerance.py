@@ -154,7 +154,7 @@ def test_reverse_keeps_the_tolerance_and_the_values() -> None:
 
 
 def test_insert_knots_into_a_product_keeps_its_tolerance() -> None:
-    """The issue's public route: an unclamped product carries a tolerance below its knots' default.
+    """The public route of #199: an unclamped product carries a tolerance below its knots' default.
 
     The product's converted direction holds ``0.3`` and ``0.3 + 10 eps`` as two knots at its
     stored ``8 eps``, one class at the ``14.4 eps`` its ghost knots give; inserting ``0.35`` keeps
@@ -163,6 +163,8 @@ def test_insert_knots_into_a_product_keeps_its_tolerance() -> None:
     sf = BsplineSpace1D(np.array([-0.05, 0.0, 0.3, 0.3 + 10 * _EPS, 1.0, 1.05]), 1)
     sg = BsplineSpace1D(np.array([-0.05, 0.0, 0.5, 1.0, 1.05]), 1)
     h = _spline(sf).multiply(_spline(sg))
+    with pytest.raises(ValueError, match="repeats 4 times"):
+        BsplineSpace1D(h.space.spaces[0].knots, 2)
     refined = h.insert_knots(np.array([0.35]))
     assert refined.space.spaces[0].tolerance == h.space.spaces[0].tolerance
     assert _max_change(h, refined) <= 1e-11
