@@ -487,13 +487,19 @@ struct ExactDifference {
 /// ratio moves it by at most `d * 2 M`, and the `degree` levels add. `f(b)` moves by at most
 /// `degree * 8 E / h * 2 M`. The reference could as well agree with the stored knots around `b`,
 /// so `f(a)` is as likely to be the one that moves; the allowance takes twice that move, a margin
-/// admitted as one, and is `32 degree E M / h`. It is an upper bound, loose by a constant, not a
-/// fit, while neither `32 degree E M` nor its quotient by `h` leaves the range of normal
-/// `double`s: a value rounded to zero there allows nothing, and an infinite one checks nothing.
+/// admitted as one, and is `32 degree E M / h`. It is a loose upper bound, not a fit, for a space
+/// `to_open_1d` opens, which every caller here has done first, and while neither `32 degree E M`
+/// nor its quotient by `h` leaves the range of normal `double`s: a value rounded to zero there
+/// allows nothing, and an infinite one checks nothing.
 /// The measurement belongs to the test that exercises it, which shows a seam open by `1e-6 M` still
-/// refused beside it. Intervals within the space's tolerance are left out of `h` because no ratio
-/// above divides by one: each denominator spans the knot interval of the domain next to the seam,
-/// which `to_open_1d` refuses if it is that narrow.
+/// refused beside it.
+///
+/// Intervals within the space's tolerance are left out of `h`. Over `double` knots no ratio above
+/// that depends on the knots around the ends divides by one alone: its denominator spans a knot
+/// interval of the domain next to the seam, and `to_open_1d` refuses a space where that interval
+/// is within the tolerance. Over `float` knots `to_open_1d` subtracts in `float` and this function
+/// in `double`, so an interval at the tolerance itself can be accepted there and left out here; no
+/// such space was seen to break the bound, which is observed, not proved.
 ///
 /// **The defect.** The stored knots can be off the period by less than the spacing of doubles near
 /// `L`. A difference of rounded doubles can read such a defect as zero, while a narrow interval at
@@ -502,7 +508,8 @@ struct ExactDifference {
 /// `detail::distance_bound` of the two: at least `1 - 4 u` times the exact defect, `u` the unit
 /// roundoff, and zero exactly where the knots are exactly periodic. The margin of two above covers
 /// that factor and the few roundings of the expression. No length overflows, since a space refuses
-/// knots whose domain length does.
+/// knots whose domain length does; with knots near the largest `double` an intermediate of
+/// `detail::exact_difference` can, and a defect that comes out NaN for it is passed over.
 ///
 /// Norm and error: the sup norm of the control points, and the **forward** error of the spline's
 /// value at the two ends, which for a conversion that moves the ends not at all (the first and
