@@ -1,10 +1,12 @@
 """Tests for B-spline knot removal."""
 
+from fractions import Fraction
+
 import numpy as np
 import numpy.typing as npt
 import pytest
 
-from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D
+from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D, get_greville_abscissae
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1008,3 +1010,203 @@ class TestRationalRemovalRejectsDegenerateWeights:
 
         with pytest.raises(ValueError, match="strictly positive weights"):
             degenerate.remove_knots(0.4, tol=1.0e-6)
+
+
+def _identity_curve(degree: int, dtype: type[np.float32] | type[np.float64]) -> Bspline:
+    """Build ``x`` on the clamped knots with one interior knot at 0.5, stored in ``dtype``."""
+    knots = np.concatenate([np.zeros(degree + 1), [0.5], np.ones(degree + 1)]).astype(dtype)
+    space = BsplineSpace1D(knots, degree)
+    ctrl = np.asarray(get_greville_abscissae(space), dtype=dtype).reshape(-1, 1)
+    return Bspline(BsplineSpace([space]), ctrl)
+
+
+def _insertion_weights(knots: npt.NDArray[np.floating], degree: int, r: int) -> list[Fraction]:
+    """Get the exact weights that insert ``knots[r]`` into ``knots`` without it.
+
+    Row ``k`` of the net over ``knots`` is ``a[k] Q[k] + (1 - a[k]) Q[k - 1]``, ``Q`` the net over
+    the shorter vector: Boehm's insertion, in rationals, from the stored knots.
+    """
+    u = [Fraction(float(k)) for k in knots]
+    weights = []
+    for k in range(len(u) - degree - 1):
+        if k < r - degree:
+            weights.append(Fraction(1))
+        elif k >= r:
+            weights.append(Fraction(0))
+        else:
+            weights.append((u[r] - u[k]) / (u[k + degree + 1] - u[k]))
+    return weights
+
+
+def _exact_net_change(fine: Bspline, coarse: Bspline, r: int) -> float:
+    """Get the largest control-point change of a removal of ``knots[r]`` from a scalar curve.
+
+    The coarse net is inserted back in rationals, so the number has no rounding of its own; the
+    basis is non-negative and sums to one, so the curve moves by at most it.
+    """
+    a = _insertion_weights(np.asarray(fine.space.spaces[0].knots), fine.degree[0], r)
+    before = [Fraction(float(x)) for x in np.asarray(fine.control_points).ravel()]
+    after = [Fraction(float(x)) for x in np.asarray(coarse.control_points).ravel()]
+    after = [*after, Fraction(0)]  # row n of the coarse net does not exist: its weight is 0
+    changes = [abs(x - a[k] * after[k] - (1 - a[k]) * after[k - 1]) for k, x in enumerate(before)]
+    return float(max(changes))
+
+
+def _smallest_one_row_change(fine: Bspline, r: int) -> tuple[float, float]:
+    """Get the least change any removal of the simple knot ``knots[r]`` makes at one control row.
+
+    The rows the removal rewrites give one equation more than unknowns, so the equations hold only
+    if one linear combination of the rows, with coefficients ``c``, vanishes. A net that satisfies
+    all the equations but row ``m``'s misses that one by ``|sum| / |c[m]|``.
+
+    Returns:
+        tuple[float, float]: That change at its smallest over ``m``, and the largest value in the
+        coarse net attaining it.
+    """
+    degree = fine.degree[0]
+    a = _insertion_weights(np.asarray(fine.space.spaces[0].knots), degree, r)
+    x = [Fraction(float(v)) for v in np.asarray(fine.control_points).ravel()]
+    first, last = r - degree, r - 1
+    c = {first: Fraction(1)}
+    for i in range(first, last):
+        c[i + 1] = -c[i] * a[i] / (1 - a[i + 1])
+    total = sum((c[i] * x[i] for i in c), Fraction(0))
+    total -= c[first] * (1 - a[first]) * x[first - 1] + c[last] * a[last] * x[last + 1]
+    m = max(c, key=lambda i: abs(c[i]))
+    left, right = [x[first - 1]], [x[last + 1]]
+    for i in range(first, m):
+        left.append((x[i] - (1 - a[i]) * left[-1]) / a[i])
+    for j in range(last, m, -1):
+        right.append((x[j] - a[j] * right[-1]) / (1 - a[j]))
+    return float(abs(total / c[m])), float(max(abs(v) for v in left + right))
+
+
+class TestExplicitToleranceIsHonoredDownToItsFloor:
+    """An explicit ``tol`` removes a first copy whose removal moves the net by less than it.
+
+    Regression for issue #213: the deviation A5.8 measures is the net's rounding amplified by its
+    reconstruction, by about ``3**(degree / 2)`` for a knot at 1/4 of a clamped domain, so in
+    float32 at degree 70 an exactly removable copy stayed for every ``tol`` up to 1000.
+    """
+
+    @pytest.mark.parametrize("tol", [1.0e-2, 1.0, 1000.0])
+    def test_float32_at_degree_70_removes_an_inserted_knot(self, tol: float) -> None:
+        """The issue's reproduction. Oracle: the knots before the insertion, and the identity."""
+        original = _identity_curve(70, np.float32)
+        removed = original.insert_knots([0.25]).remove_knots(0.25, tol=tol)
+
+        np.testing.assert_array_equal(removed.space.spaces[0].knots, original.space.spaces[0].knots)
+        t = np.linspace(0.0, 1.0, 101, dtype=np.float32)
+        values = np.asarray(removed.evaluate(t)).ravel()
+        assert float(np.max(np.abs(values.astype(np.float64) - t))) <= tol
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize("degree", [1, 2, 5, 10, 30, 50, 60, 70])
+    def test_an_inserted_knot_comes_out_just_above_the_floor(
+        self, degree: int, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """At ``tol`` just above ``8 (degree + 1) eps scale`` every inserted copy comes out.
+
+        Oracle: the knots before the insertion; the copy is redundant by construction, to the
+        rounding of the insertion, which the floor's derivation counts. The scale is the larger of
+        those of the nets with and without the copy, as the docstring states it.
+        """
+        from pantr._testing import roundoff_deviation_floor  # noqa: PLC0415
+
+        knots = np.concatenate([np.zeros(degree + 1), [0.5], np.ones(degree + 1)]).astype(dtype)
+        space = BsplineSpace([BsplineSpace1D(knots, degree)])
+        for seed in range(8):
+            ctrl = np.random.default_rng(seed).uniform(-1.0, 1.0, (degree + 2, 2)).astype(dtype)
+            original = Bspline(space, ctrl)
+            for knot in (1.0 / 1024.0, 0.1, 0.25, 0.4375, 0.75, 1023.0 / 1024.0):
+                inserted = original.insert_knots([knot])
+                floor = max(
+                    roundoff_deviation_floor(np.asarray(b.control_points), degree, 1)
+                    for b in (original, inserted)
+                )
+                removed = inserted.remove_knots(knot, tol=1.001 * floor)
+                np.testing.assert_array_equal(
+                    removed.space.spaces[0].knots, knots, err_msg=f"seed {seed}, knot {knot}"
+                )
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize("knot", [1.0 / 64.0, 0.25, 0.75])
+    @pytest.mark.parametrize("degree", [3, 4, 9, 20])
+    def test_the_verdict_turns_at_the_change_the_removal_makes(
+        self, degree: int, knot: float, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """A copy the curve needs goes above the change its removal makes, and stays below it.
+
+        Oracle: that change in rational arithmetic, the least one over the control rows a removal
+        can leave unsatisfied. The verdict is asked 5% on either side of it, and the premise that
+        5% exceeds the rounding floor is checked. The accepted removal's own change, from the
+        result as stored, must be within the ``tol`` that accepted it.
+        """
+        from pantr._testing import roundoff_deviation_floor  # noqa: PLC0415
+
+        knots = np.concatenate([np.zeros(degree + 1), [0.5], np.ones(degree + 1)]).astype(dtype)
+        space = BsplineSpace([BsplineSpace1D(knots, degree)])
+        rng = np.random.default_rng(degree)
+        ctrl = rng.uniform(-1.0, 1.0, (degree + 2, 1)).astype(dtype)
+        inserted = Bspline(space, ctrl).insert_knots([knot])
+        bent = np.array(inserted.control_points)
+        bent += rng.uniform(-0.1, 0.1, bent.shape).astype(dtype)
+        fine = Bspline(inserted.space, bent)
+        r = int(np.searchsorted(np.asarray(fine.space.spaces[0].knots), knot, side="right")) - 1
+
+        change, coarse_size = _smallest_one_row_change(fine, r)
+        floor = roundoff_deviation_floor(bent, degree, 1) * max(1.0, coarse_size)
+        assert floor <= 0.05 * change, "the premise: the margin is above rounding"
+
+        above = fine.remove_knots(knot, tol=1.05 * change)
+        below = fine.remove_knots(knot, tol=0.95 * change)
+        assert above.space.spaces[0].knots.size == knots.size
+        assert below.space.spaces[0].knots.size == knots.size + 1
+        assert _exact_net_change(fine, above, r) <= 1.05 * change
+
+    @pytest.mark.parametrize("copies", [1, 2])
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_an_accepted_removal_never_exceeds_its_tolerance(
+        self, dtype: type[np.float32] | type[np.float64], copies: int
+    ) -> None:
+        """Whatever ``tol`` accepts one copy, the net moves by at most ``tol``.
+
+        Oracle: the result, as stored, inserted back in rational arithmetic. The tolerances span
+        the rounding floor (where the rounding of the stored result is most of the change) to
+        where every copy goes; the net is off the coarse space by about ``1e-4``.
+        """
+        degree = 40
+        original = _identity_curve(degree, dtype)
+        inserted = original.insert_knots([0.25] * copies)
+        rng = np.random.default_rng(213)
+        bent = np.array(inserted.control_points)
+        bent += rng.uniform(-1.0e-4, 1.0e-4, bent.shape).astype(dtype)
+        accepted = 0
+        for ctrl in (np.asarray(inserted.control_points), bent):
+            fine = Bspline(inserted.space, ctrl)
+            r = degree + copies
+            for tol in np.logspace(-18, 0, 73):
+                result = fine.remove_knots(0.25, num=1, tol=float(tol))
+                if result.space.spaces[0].knots.size < fine.space.spaces[0].knots.size:
+                    accepted += 1
+                    assert _exact_net_change(fine, result, r) <= tol, f"tol {tol}"
+        assert accepted > 0
+
+    def test_near_equal_copies_are_graded_at_the_stored_knot(self) -> None:
+        """Two stored knots within the space's tolerance: the removal still keeps to ``tol``.
+
+        Oracle: the exact re-insertion of the stored knot removed. The other knot of the class
+        then has a small non-zero weight in it, which a formula for exact copies leaves out.
+        """
+        degree = 30
+        near = 0.25 + 2.0**-51
+        knots = np.concatenate([np.zeros(degree + 1), [0.25, near, 0.5], np.ones(degree + 1)])
+        space = BsplineSpace1D(knots, degree, snap_knots=False)
+        np.testing.assert_array_equal(space.knots, knots)
+        ctrl = np.asarray(get_greville_abscissae(space)).reshape(-1, 1)
+        fine = Bspline(BsplineSpace([space]), ctrl)
+
+        result = fine.remove_knots(0.25, num=1, tol=1.0e-12)
+
+        assert result.space.spaces[0].knots.size == knots.size - 1
+        assert _exact_net_change(fine, result, degree + 2) <= 1.0e-12

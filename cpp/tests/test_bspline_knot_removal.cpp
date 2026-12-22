@@ -1091,3 +1091,43 @@ TEST_CASE_TEMPLATE("knot removal: a sweep's change bound is the whole net's next
   // The premise: the oracle removes most of these copies.
   CHECK(removed >= 20);
 }
+
+TEST_CASE_TEMPLATE("knot removal: an explicit tolerance at the floor removes at high degree", T,
+                   double, float) {
+  // Oracles. The knot vector before the insertion: every inserted copy is redundant, so an explicit
+  // tolerance just above the round-off floor, at the larger of the scales of the nets with and
+  // without the copies, removes each. The deviation of A5.8 there is that rounding amplified by
+  // a factor exponential in the degree, far above the tolerance, so the recomputed change decides
+  // (issue #213). And `remove_knot_1d` on the whole net for the sweep, as above: the change is read
+  // off the rows near the knot, so the window gives the same verdicts and, to the strict tier, the
+  // same net.
+  for (const int p : {30, 41, 70}) {
+    CAPTURE(p);
+    std::vector<double> interior;
+    for (int i = 1; i <= 4 * p; ++i) {
+      interior.push_back(static_cast<double>(i) / (4 * p + 1));
+    }
+    for (const bool long_net : {false, true}) {
+      CAPTURE(long_net);
+      const std::vector<Dir> dirs = {
+          Dir{clamped(p, long_net ? interior : std::vector<double>{0.4}), p}};
+      const bs::Bspline<T> original =
+          bspline_test::scaled<T>(make_spline<T>(dirs, 2, false, 213U), 1.0 / 3.0);
+      const std::vector<double> added = {1.0 / 64.0, 0.25, 0.5, 63.0 / 64.0};
+      const bs::Bspline<T> inserted = insert_in<T>(original, 0, added);
+      const double tol =
+          1.001 * (std::max)(bs::roundoff_deviation_floor<T>(original.control_points(), 2, p, 1),
+                             bs::roundoff_deviation_floor<T>(inserted.control_points(), 2, p, 1));
+      const OneAtATime<T> expected =
+          one_at_a_time<T>(inserted, added, std::nullopt, tol, bs::RemovalBudget::fixed);
+      const OneAtATime<T> actual =
+          swept<T>(inserted, added, std::nullopt, tol, bs::RemovalBudget::fixed);
+      CHECK(expected.removals == std::vector<int>{1, 1, 1, 1});
+      CHECK(expected.knots == knots_of<T>(original, 0));
+      CHECK(actual.removals == expected.removals);
+      CHECK(actual.knots == expected.knots);
+      REQUIRE(actual.ctrl.size() == expected.ctrl.size());
+      CHECK(max_difference<T>(sp(actual.ctrl), sp(expected.ctrl)) <= tol);
+    }
+  }
+}
