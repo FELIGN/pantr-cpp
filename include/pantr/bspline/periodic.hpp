@@ -439,8 +439,11 @@ struct ExactDifference {
 /// - Elsewhere the values differ by at least half the larger, so `|r|` is at most about `3 u` times
 ///   that difference, and every rounding is relative to `|a - b|`.
 ///
-/// It is zero exactly where `a` and `b` are the same number: equal numbers have equal values and
-/// equal errors, and unequal ones differ in one of them.
+/// It is zero exactly where `a` and `b` are the same number. Equal numbers have equal values and
+/// equal errors, so both terms vanish. Conversely, let the result be zero. The second term is zero
+/// only where `|r| <= 2^-1023`, and a sum that small is exact, so `r` is the difference of the
+/// errors. The first is zero only where the rounded difference of the values is `-r`, hence exact
+/// for the same reason, and then `a - b = -r + r = 0`.
 ///
 /// Args:
 ///     a (const ExactDifference&): A nonnegative difference, from `exact_difference`.
@@ -484,11 +487,13 @@ struct ExactDifference {
 /// ratio moves it by at most `d * 2 M`, and the `degree` levels add. `f(b)` moves by at most
 /// `degree * 8 E / h * 2 M`. The reference could as well agree with the stored knots around `b`,
 /// so `f(a)` is as likely to be the one that moves; the allowance takes twice that move, a margin
-/// admitted as one, and is `32 degree E M / h`. It is an upper bound for every input, loose by a
-/// constant, not a fit: the measurement belongs to the test that exercises it, which shows a
-/// seam open by `1e-6 M` still refused beside it. Intervals within the space's tolerance are left
-/// out of `h` because no ratio above divides by one: each denominator spans the knot interval of
-/// the domain next to the seam, which `to_open_1d` refuses if it is that narrow.
+/// admitted as one, and is `32 degree E M / h`. It is an upper bound, loose by a constant, not a
+/// fit, wherever `32 degree E M` neither underflows nor overflows: knots and control points small
+/// enough to take that product below the smallest `double` get no allowance, and large enough ones
+/// an infinite allowance, which checks nothing. The measurement belongs to the test that exercises
+/// it, which shows a seam open by `1e-6 M` still refused beside it. Intervals within the space's
+/// tolerance are left out of `h` because no ratio above divides by one: each denominator spans the
+/// knot interval of the domain next to the seam, which `to_open_1d` refuses if it is that narrow.
 ///
 /// **The defect.** The stored knots can be off the period by less than the spacing of doubles near
 /// `L`. A difference of rounded doubles can read such a defect as zero, while a narrow interval at

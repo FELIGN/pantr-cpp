@@ -774,10 +774,18 @@ class Bspline:
             ValueError: If a knot of a direction to be elevated repeats more than
                 ``degree + 1`` times (a space of degree 0 accepts one; its elevated
                 form would repeat it more than the new degree allows).
-            ValueError: If closing the elevated net of a periodic direction again leaves a
-                residual above the round-off budget ("Residual ... exceeds tolerance
-                ..."). Seen on valid splines, mostly over spaces that hold distinct knots
-                within the tolerance of each other, as only ``snap_knots=False`` keeps.
+            ValueError: If the space of a periodic direction to be elevated holds distinct
+                knots within the tolerance of each other, as only ``snap_knots=False``
+                keeps, and the elevated form cannot hold them: grouped as one knot they
+                repeat too often or span more than the tolerance, or closing the net again
+                leaves a residual above the round-off budget ("Residual ... exceeds
+                tolerance ...").
+            ValueError: If a ghost knot of the closed knot vector of a periodic direction,
+                rounded, falls within the tolerance of a domain end.
+            ValueError: If a periodic direction to be elevated has stored knots periodic only
+                to rounding, and the product of knots and control points is so small that
+                the allowance for such knots underflows ("Function values do not match at
+                the domain endpoints").
         """
         if isinstance(degree_increments, int):
             increments = (degree_increments,) * self.dim
@@ -858,6 +866,15 @@ class Bspline:
                 and each interior breakpoint of multiplicity ``m`` count
                 ``max(1, m - decrement)`` each. The call refuses before building the
                 space, naming the count; reduce :meth:`to_open_bspline` instead.
+            ValueError: If the space of a periodic direction to be reduced holds distinct
+                knots within the tolerance of each other, as only ``snap_knots=False``
+                keeps, which grouped as one knot repeat too often for the reduced degree.
+            ValueError: If a ghost knot of the closed knot vector of a periodic direction,
+                rounded, falls within the tolerance of a domain end.
+            ValueError: If a periodic direction to be reduced has stored knots periodic only
+                to rounding, and the product of knots and control points is so small that
+                the allowance for such knots underflows ("Function values do not match at
+                the domain endpoints").
         """
         if isinstance(degree_decrements, int):
             decrements = (degree_decrements,) * self.dim
@@ -931,10 +948,18 @@ class Bspline:
                 where a periodic knot vector has no ghost knots, so the refined
                 direction cannot be closed again; insert into
                 :meth:`to_open_bspline` instead.
-            ValueError: If closing the refined net of a periodic direction again leaves a
-                residual above the round-off budget ("Residual ... exceeds tolerance
-                ..."). Seen on valid splines, mostly over spaces that hold distinct knots
-                within the tolerance of each other, as only ``snap_knots=False`` keeps.
+            ValueError: If the space of a periodic direction to be refined holds distinct
+                knots within the tolerance of each other, as only ``snap_knots=False``
+                keeps, and the refined form cannot hold them: grouped as one knot they
+                span more than the tolerance or come out of order, or closing the net again
+                leaves a residual above the round-off budget ("Residual ... exceeds
+                tolerance ...").
+            ValueError: If a ghost knot of the closed knot vector of a periodic direction,
+                rounded, falls within the tolerance of a domain end.
+            ValueError: If a periodic direction to be refined has stored knots periodic only
+                to rounding, and the product of knots and control points is so small that
+                the allowance for such knots underflows ("Function values do not match at
+                the domain endpoints").
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.
