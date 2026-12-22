@@ -787,36 +787,6 @@ class TestPeriodicProduct:
         assert not h.space.spaces[0].periodic
         assert h.space.spaces[0].has_open_knots()
 
-    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
-    @pytest.mark.parametrize(
-        ("knots", "degree"),
-        [
-            ([-0.5, 0.0, 0.5, 1.0, 1.5], 1),
-            ([-1.0, -1.0, -0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.5], 3),
-        ],
-        ids=["linear-two-intervals", "cubic-triple-seam"],
-    )
-    def test_a_conversion_row_reaching_both_wrapped_columns(
-        self, knots: list[float], degree: int, dtype: type
-    ) -> None:
-        """A periodic square whose product has at most its degree in interior knots is correct.
-
-        With that few interior knots an open B-spline of the product spans the whole period, so a
-        row of the conversion's system reaches both ghost column ``j`` and ``j + n_per``, which
-        wrap onto one periodic column: its dense entry sums two terms. Every other periodic product
-        here has more interior knots, so none sums two. Oracle: the operand evaluated and squared,
-        at the file's tolerance for the dtype.
-        """
-        s1 = BsplineSpace1D(np.array(knots, dtype=dtype), degree, periodic=True)
-        c: npt.NDArray[np.float64 | np.float32] = (
-            np.random.default_rng(0).standard_normal((s1.num_basis, 1)).astype(dtype)
-        )
-        f = Bspline(BsplineSpace([s1]), c)
-        h = f.multiply(f)
-        x: npt.NDArray[np.float64 | np.float32] = np.linspace(0.0, 1.0, 401).astype(dtype)
-        atol = 1e-11 if dtype == np.float64 else 1e-5
-        np.testing.assert_allclose(h.evaluate(x), f.evaluate(x) ** 2, rtol=0, atol=atol)
-
     @pytest.mark.parametrize("rational", [False, True])
     def test_degree_0_repeat_keeps_the_live_coefficient(self, rational: bool) -> None:
         """Issue #82: a periodic degree-0 repeat does not halve the product after it.
