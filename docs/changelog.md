@@ -1683,11 +1683,12 @@
   derivative of a rational spline the expression is a heuristic, with the derivative's own degree
   and control-point magnitude, not a derived bound.
 - **`insert_knots`, `elevate_degree` and `reduce_degree` of a periodic direction with very narrow
-  knot intervals at its seam** (issue #204) return the result. Stored knots can be off the period by
-  less than a difference of rounded doubles shows. The allowance of issue #129 read such a defect as
-  zero, while seam intervals near `1e-10` turned it into a gap between the two end values, so a
-  valid spline raised `ValueError` ("The B-spline is not periodic"). The defect is now computed with
-  the rounding errors of its differences.
+  knot intervals at its seam** (issue #204) no longer refuse the spline as "not periodic" for the
+  rounding of its knots. Stored knots can be off the period by less than a difference of rounded
+  doubles shows. The allowance of issue #129 read such a defect as zero, while seam intervals near
+  `1e-10` turned it into a gap between the two end values, so a valid spline raised `ValueError`
+  ("The B-spline is not periodic"). The defect is now computed with the rounding errors of its
+  differences.
 - **`Bspline.reverse` of a periodic direction whose seam knot is repeated** (issue #128) returns the
   reversed spline. Such a space may start its domain on any copy of the seam knot and ends it on the
   first copy, and reflecting the knots reversed the order of the copies, so the reflected domain

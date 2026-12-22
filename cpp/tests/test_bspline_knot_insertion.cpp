@@ -984,8 +984,9 @@ Rational exact_defect(const std::vector<double>& knots, int degree) {
 ///
 /// The allowance rounds at most eight times, each to a relative `2^-53`: the defect at most four
 /// times (`periodic_knot_allowance`, *The defect*), the gap `h`, the two products and the quotient.
-/// The defect it takes also exceeds `E` by up to `eps |r|`, `|r| <= ulp(L)` the difference of two
-/// rounding errors of differences near the domain length `L`, hence at most `eps * 2 eps L`.
+/// The defect it takes also exceeds `E` by up to `1.5 eps |r|` (`eps |r|` added, `r` rounded once),
+/// `r` the difference of two rounding errors of differences near the domain length `L`, each at
+/// most `eps L / 2`: under `2 eps^2 L`.
 void check_allowance(const std::vector<double>& knots, int degree) {
   const bs::BsplineSpace1D<double> space(sp(knots), degree, true, false);
   REQUIRE(std::vector<double>(space.knots().begin(), space.knots().end()) == knots);
@@ -1087,6 +1088,25 @@ TEST_CASE("periodic_knot_allowance: a defect no difference of rounded doubles sh
     }
     CHECK(hidden > 0);  // the sweep reaches the case it is for
   }
+}
+
+TEST_CASE("exact_difference, distance_bound: the bound holds where every rounded sum cancels") {
+  // `x = 1 + 2^-53` and `y = 1 + 2^-53 + 2^-106` round to 1 and `1 + 2^-52`; the difference of
+  // their errors rounds to `2^-52` exactly, so the rounded sum is 0 and only the `eps |r|` term
+  // is left of the distance `2^-106`. Oracle: exact rational arithmetic.
+  const double half = std::ldexp(1.0, -53);
+  const double tiny = std::ldexp(1.0, -106);
+  const auto check_exact = [](double a, double b, const bs::detail::ExactDifference& d) {
+    CHECK(oracle::exact(d.value) + oracle::exact(d.error) == oracle::exact(a) - oracle::exact(b));
+  };
+  const bs::detail::ExactDifference x = bs::detail::exact_difference(1.0, -half);
+  const bs::detail::ExactDifference y = bs::detail::exact_difference(1.0 + 2.0 * half, half - tiny);
+  check_exact(1.0, -half, x);
+  check_exact(1.0 + 2.0 * half, half - tiny, y);
+  REQUIRE((x.value - y.value) + (x.error - y.error) == 0.0);
+  CHECK(bs::detail::distance_bound(x, y) >= tiny);
+  CHECK(bs::detail::distance_bound(y, x) >= tiny);
+  CHECK(bs::detail::distance_bound(y, y) == 0.0);
 }
 
 TEST_CASE("to_periodic: a narrow-seam net opened by 1e-3 is refused with its knot allowance") {

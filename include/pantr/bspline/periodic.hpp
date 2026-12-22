@@ -430,6 +430,32 @@ struct ExactDifference {
   return {.value = value, .error = a_error + b_error};
 }
 
+/// Get an upper bound on `|a - b|`, `a` and `b` two exact differences, to within `1 - 4 u`, `u` the
+/// unit roundoff: `|(a.value - b.value) + r| + eps |r|`, `r` the rounded `a.error - b.error`.
+///
+/// - Where the two values are within a factor two of each other their difference is exact
+///   (Sterbenz's lemma), the rounding of `r`, at most `u |r|` to first order, is what `eps |r|`
+///   covers, and the sums round relative to their results.
+/// - Elsewhere the values differ by at least half the larger, so `|r|` is at most about `3 u` times
+///   that difference, and every rounding is relative to `|a - b|`.
+///
+/// It is zero exactly where `a` and `b` are the same number: equal numbers have equal values and
+/// equal errors, and unequal ones differ in one of them.
+///
+/// Args:
+///     a (const ExactDifference&): A nonnegative difference, from `exact_difference`.
+///     b (const ExactDifference&): Another.
+///
+/// Returns:
+///     double: The bound.
+///
+/// Note:
+///     Inputs are assumed to be correct (no validation performed).
+[[nodiscard]] inline double distance_bound(const ExactDifference& a, const ExactDifference& b) {
+  const double r = a.error - b.error;
+  return std::abs((a.value - b.value) + r) + std::numeric_limits<double>::epsilon() * std::abs(r);
+}
+
 }  // namespace detail
 
 /// Get how far the two end values of a periodic spline may sit apart because its stored knots are
@@ -465,22 +491,13 @@ struct ExactDifference {
 /// the domain next to the seam, which `to_open_1d` refuses if it is that narrow.
 ///
 /// **The defect.** The stored knots can be off the period by less than the spacing of doubles near
-/// `L`. A difference of rounded doubles reads such a defect as zero, while a narrow interval at the
-/// seam still opens the spline by `E / h`. So each length is taken with its rounding error,
-/// `knots[i + n] - knots[i] = g + e` and `L = l + e_L` exactly (`detail::exact_difference`), and
-/// the defect of the pair is computed as `|(g - l) + r| + eps |r|`, `r` the rounded `e - e_L`. This
-/// is at least `1 - 4 u` times the exact `|(g - l) + (e - e_L)|`, `u = eps / 2`:
-///
-/// - where `g` and `l` are within a factor two of each other, `g - l` is exact (Sterbenz's lemma),
-///   the rounding of `r`, at most `u |r|` to first order, is what `eps |r|` covers, and the sums
-///   round relative to their results;
-/// - elsewhere `|g - l|` is at least half the larger of the two, so `|r|` is at most about
-///   `3 u |g - l|`, and every rounding is relative to the defect.
-///
-/// The margin of two above covers that factor and the few roundings of the expression. The computed
-/// `E` is zero exactly where the knots are exactly periodic: equal lengths have equal `g` and equal
-/// `e`, and unequal ones differ in one of them. No length overflows, since a space refuses knots
-/// whose domain length does.
+/// `L`. A difference of rounded doubles can read such a defect as zero, while a narrow interval at
+/// the seam still opens the spline by `E / h`. So `L` and each `knots[i + n] - knots[i]` are taken
+/// with their rounding errors (`detail::exact_difference`), and `E` is the largest
+/// `detail::distance_bound` of the two: at least `1 - 4 u` times the exact defect, `u` the unit
+/// roundoff, and zero exactly where the knots are exactly periodic. The margin of two above covers
+/// that factor and the few roundings of the expression. No length overflows, since a space refuses
+/// knots whose domain length does.
 ///
 /// Norm and error: the sup norm of the control points, and the **forward** error of the spline's
 /// value at the two ends, which for a conversion that moves the ends not at all (the first and
@@ -514,10 +531,7 @@ template <StorageFloat T>
   for (std::size_t i = 0; i + period < knots.size(); ++i) {
     const detail::ExactDifference shift = detail::exact_difference(
         static_cast<double>(knots[i + period]), static_cast<double>(knots[i]));
-    const double errors = shift.error - length.error;
-    const double off = std::abs((shift.value - length.value) + errors) +
-                       std::numeric_limits<double>::epsilon() * std::abs(errors);
-    defect = (std::max)(defect, off);
+    defect = (std::max)(defect, detail::distance_bound(shift, length));
   }
   const double tol = space.tolerance();
   double h_min = std::numeric_limits<double>::infinity();

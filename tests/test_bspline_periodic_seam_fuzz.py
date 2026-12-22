@@ -8,7 +8,7 @@ the space accepted, those two points are the spline's end values over its stored
 question is whether any accepted spline has end values further apart than that budget. None should.
 
 The hard case is a periodicity defect ``knots[i + n] - knots[i] - L`` of the stored knots below one
-unit in the last place of the period, which a difference of rounded doubles reads as zero. Narrow
+unit in the last place of the period, which a difference of rounded doubles can read as zero. Narrow
 intervals next to the seam amplify it by the reciprocal of their width, so the stored spline's seam
 is open far beyond the floor, and an allowance that misses the defect refuses the spline.
 ``test_narrow_seam_intervals_with_a_sub_ulp_defect_close_again`` pins a minimal such input.
@@ -434,12 +434,3 @@ def test_reducing_the_elevated_narrow_seam_spline_recovers_it() -> None:
         rtol=0.0,
         atol=1e-11 + abs(_seam_gap(f)),
     )
-
-
-def test_a_narrow_seam_spline_opened_by_its_net_is_refused() -> None:
-    """With one end control point of its open form moved by ``1e-3``, the spline is not periodic."""
-    opened = _narrow_seam_spline().to_open_bspline()
-    ctrl = opened.control_points.copy()
-    ctrl[-1, 0] += 1e-3
-    with pytest.raises(ValueError, match=_SEAM_MESSAGE):
-        Bspline(opened.space, ctrl).to_periodic()
