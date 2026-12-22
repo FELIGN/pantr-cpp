@@ -627,9 +627,15 @@ TEST_CASE(
   // 4 enters pass 0 alone, with coefficient 1; row 0 enters pass 2 alone, with coefficient -495/16.
   // Bumping one coordinate of one of those rows sets that pass's deviation to the bump times the
   // coefficient (plus round-off), and leaves the other passes at round-off.
+  //
+  // An explicit tolerance also removes a copy whose removal changes the net by less than it.
+  // Without the first two copies the third is removed over knots 0 (six times), 1/16, 1/4, 3/4:
+  // every row's weight is at most 1/4, so the reconstructions meet at row 1, of weight (1/16) /
+  // (1/4), and a bump of row 0 changes the net by 1 - 1/4 of it.
   constexpr int degree = 5;
   constexpr double knot = 0.0625;
   constexpr double row0_coefficient = 495.0 / 16.0;
+  constexpr double row0_change = 0.75;
   constexpr double growth_2 =
       (70204.0 / 225.0) / (338.0 / 45.0);  // kappa_2 / kappa_0, under the cap
   for (unsigned seed = 0; seed < 8; ++seed) {
@@ -652,15 +658,16 @@ TEST_CASE(
     CHECK(removed(4, 3.0 * floor_0, std::nullopt) == 0);
     CHECK(removed(4, 0.5 * floor_0, std::nullopt) == 3);
     // The third copy is graded at the grown floor, on both sides of it and within 20% of it, so a
-    // kernel reading the second copy's factor (about half the third's) is caught; the first-copy
-    // floor alone refuses the inside case.
+    // kernel reading the second copy's factor (about half the third's) is caught. The deviation of
+    // the inside case is above the first-copy floor, its change far below it.
     const double grown_2 = growth_2 * floor_0;
     CHECK(removed(0, 0.8 * grown_2 / row0_coefficient, std::nullopt) == 3);
-    CHECK(removed(0, 0.8 * grown_2 / row0_coefficient, floor_0) == 2);
+    CHECK(removed(0, 0.8 * grown_2 / row0_coefficient, floor_0) == 3);
     CHECK(removed(0, 1.2 * grown_2 / row0_coefficient, std::nullopt) == 2);
-    // An explicit tolerance grades every copy at itself.
+    // An explicit tolerance grades every copy at itself, on the deviation or on the change.
     const double tau = 1000.0 * floor_0;
-    CHECK(removed(0, 1.5 * tau / row0_coefficient, tau) == 2);
+    CHECK(removed(0, 1.2 * tau / row0_change, tau) == 2);
+    CHECK(removed(0, 0.8 * tau / row0_change, tau) == 3);
     CHECK(removed(0, 0.5 * tau / row0_coefficient, tau) == 3);
   }
 }
@@ -1130,6 +1137,18 @@ TEST_CASE_TEMPLATE("knot removal: an explicit tolerance at the floor removes at 
       CHECK(max_difference<T>(sp(actual.ctrl), sp(expected.ctrl)) <= tol);
     }
   }
+}
+
+TEST_CASE("knot removal: a knot span that overflows keeps the knot") {
+  // Oracle: the net needs the knot. Over the spans the weights are 1/2, and the second difference
+  // of the net is not zero, so removing the copy moves it by a number of order one. A
+  // `BsplineSpace1D` refuses these knots; `remove_knot_1d` takes them.
+  const double big = 0.75 * (std::numeric_limits<double>::max)();
+  const std::vector<double> knots = {-big, -big, -big, 0.0, big, big, big};
+  const std::vector<double> net = {0.0, 0.0, 1.0, 3.0};
+  const auto result = bs::remove_knot_1d<double>(
+      sp(knots), 2, pantr::mdview<const double, 2>(net.data(), net.size(), 1), 0.0, 1, 1e-9, 1e-12);
+  CHECK(result.removals == 0);
 }
 
 TEST_CASE_TEMPLATE("knot removal: repeated copies graded on their change leave in one call", T,

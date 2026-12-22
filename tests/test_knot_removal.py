@@ -1202,7 +1202,7 @@ class TestExplicitToleranceIsHonoredDownToItsFloor:
 
         Oracle: the knots and the values before the insertion. Each of the three removals moves the
         spline by at most ``tol``, and the insertion and the evaluation round by far less than a
-        fourth ``tol``.
+        fourth ``tol``. The factor 100 in ``tol``, above the floor's 8, is a heuristic margin.
         """
         eps = float(np.finfo(dtype).eps)
         curve = _identity_curve(degree, dtype)
@@ -1264,6 +1264,45 @@ class TestExplicitToleranceIsHonoredDownToItsFloor:
             counts.add(size - before.space.spaces[0].knots.size)
         assert counts == {0, 1, 2, 3}, "the premise: the call stops after every count"
 
+    @pytest.mark.parametrize("degree", [3, 5, 9])
+    def test_a_larger_tolerance_never_removes_fewer_copies(self, degree: int) -> None:
+        """The number of copies one call removes does not fall as ``tol`` grows.
+
+        Oracle: the metamorphic relation itself. Between the tolerances where the change removes
+        both copies and the one where their deviations do, the deviation accepts the first copy
+        and refuses the second, and must not settle the call alone.
+        """
+        knots = np.concatenate([np.zeros(degree + 1), [0.5], np.ones(degree + 1)])
+        space = BsplineSpace([BsplineSpace1D(knots.astype(np.float32), degree)])
+        seen: set[int] = set()
+        for seed in range(4):
+            ctrl = np.random.default_rng(seed).uniform(-1.0, 1.0, (degree + 2, 2))
+            fine = Bspline(space, ctrl.astype(np.float32)).insert_knots([0.25, 0.25])
+            size = fine.space.spaces[0].knots.size
+            counts = [
+                size - fine.remove_knots(0.25, tol=float(tol)).space.spaces[0].knots.size
+                for tol in np.logspace(-8, 0, 65)
+            ]
+            assert counts == sorted(counts), f"seed {seed}: {counts}"
+            seen.update(counts)
+        assert seen == {0, 1, 2}, "the premise: the sweeps meet every count"
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_an_infinite_tolerance_does_not_accept_an_overflowing_change(
+        self, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """Control points at the dtype's maximum stay finite under ``tol=inf``.
+
+        The deviation overflows to NaN, which refuses the copy, and the bound on the change to
+        infinity, which an infinite ``tol`` would accept with an infinite control point.
+        """
+        big = np.finfo(dtype).max
+        knots = np.array([0.0, 0.0, 0.0, 0.25, 1.0, 1.0, 1.0], dtype=dtype)
+        ctrl = (np.array([0.25, -0.25, -1.0, -0.5]) * float(big)).astype(dtype).reshape(-1, 1)
+        fine = Bspline(BsplineSpace([BsplineSpace1D(knots, 2)]), ctrl)
+        kept = fine.remove_knots(0.25, tol=np.inf)
+        np.testing.assert_array_equal(kept.control_points, ctrl)
+
     def test_a_change_whose_square_underflows_is_not_accepted(self) -> None:
         """A copy a tiny net needs stays at a ``tol`` a millionth of the change.
 
@@ -1286,8 +1325,8 @@ class TestExplicitToleranceIsHonoredDownToItsFloor:
         weight in the re-insertion; the row it moves is past those the removal solves for. The net
         jumps there, so that row carries the largest change, twice its weight. Oracle: that weight,
         and the exact change of an accepted removal. The tolerances are below the documented
-        floor, a worst case; the other rows' changes are the rounding of the stored net, about a
-        fiftieth of that row's here.
+        floor, a worst case; the other rows' changes are the rounding of the stored net, far
+        below that row's.
         """
         degree = 70
         near = 0.25 + 2.0**-21
