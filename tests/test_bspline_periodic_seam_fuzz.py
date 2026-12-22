@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import collections
 import re
+import sys
 from typing import Any
 
 import numpy as np
@@ -301,6 +302,24 @@ def test_no_valid_periodic_spline_is_refused_at_the_seam_at_length(seed: int) ->
     _check(seed, _SLOW_TRIALS)
 
 
+def test_the_fuzz_fails_on_a_seam_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fuzz reports a refusal of the seam check, which it knows by its message.
+
+    Every operation is replaced by closing an open spline whose end values are 0 and 1, so the
+    refusal comes from the library and a change of its wording fails here, instead of filing the
+    fuzz's refusals under another outcome.
+    """
+    space = BsplineSpace1D(np.array([0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]), 2)
+    opened = Bspline(BsplineSpace([space]), np.array([[0.0], [0.0], [0.0], [1.0]]))
+
+    def refuse(*_args: object) -> Bspline:
+        return opened.to_periodic()
+
+    monkeypatch.setattr(sys.modules[__name__], "_apply", refuse)
+    with pytest.raises(AssertionError, match="seam refusals of valid splines"):
+        _check(_QUICK_SEED, 20)
+
+
 def _narrow_seam_spline() -> Bspline:
     """Build a minimal periodic spline whose narrow seam amplifies a sub-ulp knot defect.
 
@@ -388,20 +407,33 @@ def test_narrow_seam_intervals_with_a_sub_ulp_defect_close_again(operation: str)
 
 @pytest.mark.parametrize("operation", ["elevate", "insert"])
 def test_the_closed_narrow_seam_spline_keeps_its_values(operation: str) -> None:
-    """Elevation and insertion give the input's function, up to the input's own seam gap.
+    """Elevation and insertion give the input's function, up to its own seam gap at the ends.
 
-    Tolerance: that of ``tests/test_bspline_periodic_offset.py`` for the same operations on knots
-    periodic only to rounding, the ``atol=1e-12`` of the periodic refinement and elevation tests
-    plus the exact seam gap of the input, which a result closed at the seam need not reproduce.
+    Tolerance: the ``atol=1e-12`` of the periodic refinement and elevation tests, plus, at the two
+    ends, the exact seam gap of the input, which a result closed at the seam need not reproduce.
+    Closing the seam moves the function only over the intervals of width ``1e-10`` beside it, which
+    hold none of the other points.
     """
     f = _narrow_seam_spline()
     g = _apply(f, operation, 1, _INSERTED)
-    np.testing.assert_allclose(
-        np.asarray(g.evaluate(_POINTS), dtype=np.float64).reshape(-1),
-        _exact_values(f, _POINTS),
-        rtol=0.0,
-        atol=1e-12 + abs(_seam_gap(f)),
+    error = np.abs(
+        np.asarray(g.evaluate(_POINTS), dtype=np.float64).reshape(-1) - _exact_values(f, _POINTS)
     )
+    assert float(np.max(error[1:-1])) <= 1e-12
+    assert float(np.max(error[[0, -1]])) <= 1e-12 + abs(_seam_gap(f))
+
+
+def test_the_derivative_of_a_rational_narrow_seam_spline_closes_again() -> None:
+    """A rational spline over the narrow-seam knots has a periodic derivative.
+
+    The quotient rule's net is closed through the same seam check with the same allowance, so the
+    knots' sub-ulp defect must not refuse it either.
+    """
+    scalar = _narrow_seam_spline()
+    weights = np.array([[1.0], [1.5], [0.75], [1.25]])
+    net = np.hstack([scalar.control_points * weights, weights])
+    f = Bspline(scalar.space, net, is_rational=True)
+    assert f.derivative(0).space.spaces[0].periodic
 
 
 def test_reducing_the_narrow_seam_spline_stays_near_it() -> None:

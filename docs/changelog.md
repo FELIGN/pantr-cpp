@@ -1689,7 +1689,7 @@
   derivative of a rational spline the expression is a heuristic, with the derivative's own degree
   and control-point magnitude, not a derived bound.
 - **`insert_knots`, `elevate_degree` and `reduce_degree` of a periodic direction with very narrow
-  knot intervals at its seam** (issue #204) no longer refuse the spline as "not periodic" for the
+  knot intervals at its seam, and the derivative of a rational one** (issue #204) no longer refuse the spline as "not periodic" for the
   rounding of its knots. Stored knots can be off the period by less than a difference of rounded
   doubles shows. The allowance of issue #129 read such a defect as zero, while seam intervals near
   `1e-10` turned it into a gap between the two end values, so a valid spline raised `ValueError`

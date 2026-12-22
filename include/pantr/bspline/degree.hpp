@@ -1330,7 +1330,7 @@ inline void check_periodic_reduction_size(int new_degree, int dec, std::int64_t 
 ///         this over a ghost knot that rounds into the class of a domain end, and with knots or
 ///         control points so small or so large that they, or a product of the two, leave the range
 ///         of normal numbers; distinct knots within the tolerance of each other, as only an
-///         unsnapped space holds, grouped as one repeat too often for the reduced degree; or a
+///         unsnapped space holds, grouped as one, repeat too often for the reduced degree; or a
 ///         rational result has a control weight that is not strictly positive.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> reduce_degree(const Bspline<T>& b, std::span<const long long> decrements) {
