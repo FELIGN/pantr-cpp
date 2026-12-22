@@ -1051,23 +1051,28 @@ class Bspline:
                 removal step, as a distance in the B-spline's own physical units
                 (projected coordinates, for a rational B-spline). The first copy of a
                 knot removed in a call moves the control net, once the knot is inserted
-                back, and so the B-spline, by no more than ``tol``, up to round-off (in a
-                space built with ``snap_knots=False``, only where the copies of the knot
-                are stored equal).
-                Rounding also sets the smallest ``tol`` that can be honored: a first copy
-                is removed whenever its removal, which leaves one control point unmatched,
-                moves the net by at most ``tol`` (the root sum of squares over the ``n``
-                control points tested at once) less the floor ``8 * (degree + 1) * eps *
-                scale * sqrt(n)`` (and less the relative rounding of that distance).
-                ``eps`` is the machine epsilon of the B-spline's dtype, ``n`` is as below,
-                and ``scale`` is as below but the larger of its values on the nets with
-                and without the knot. A smaller ``tol`` may remove the copy or keep it.
-                For a rational B-spline the distances are homogeneous, and ``tol`` counts
-                there as ``tol * min w_i / (1 + max ||P_i||)``, ``P_i`` the projected
-                points. A later copy removed in the same call can be graded on a deviation
-                that is not that move: it can stay although its removal moves the net by
-                less than ``tol``, or go although it moves it by more. Removing one copy
-                per call (``num=1``) holds each to the above. ``None`` (default)
+                back, and so the B-spline, by no more than ``tol``, up to round-off (in
+                a space built with ``snap_knots=False``, only where the copies of the
+                knot are stored equal). Rounding also sets the smallest ``tol`` that can
+                be honored: a first copy is removed whenever its removal, which leaves
+                one control point unmatched, moves the net by at most ``tol`` (the root
+                sum of squares over the ``n`` control points tested at once) less the
+                floor ``8 * (degree + 1) * eps * scale * sqrt(n)`` (and less the
+                relative rounding of that distance). ``eps`` is the machine epsilon of
+                the B-spline's dtype, ``n`` is as below, and ``scale`` is as below but
+                the larger of its values on the nets with and without the knot. A
+                smaller ``tol`` may remove the copy or keep it. Both statements hold
+                away from the limits of the dtype, where neither ``n * scale**2`` comes
+                close to overflowing nor ``(eps * scale)**2`` to underflowing. For a
+                rational B-spline they are about its homogeneous form, where ``tol``
+                counts as ``tol * min w_i / (1 + max ||P_i||)``, ``P_i`` the projected
+                points, both taken on the net a direction's removals start from; the
+                projected B-spline can move by more than ``tol`` where the removals make
+                a weight small. A later copy removed in the same call can be graded on a
+                deviation that is not that move: it can stay although its removal moves
+                the net by less than ``tol``, or go although it moves it by more.
+                Removing one copy per call (``num=1``) holds each to the above. ``None``
+                (default)
                 derives the round-off floor ``8 * (degree + 1) * eps * scale *
                 sqrt(n)``, with ``scale = max(control-net bounding-box diagonal, largest
                 ||P_i||)`` taken on the control net the removal runs on (the homogeneous
