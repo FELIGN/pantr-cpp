@@ -3,6 +3,13 @@
 # package, and the header rules (no mpi.h in the core, no fast-math).
 include("${pantr_doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
 
+# Every test is stopped after this many seconds, so a hang fails its test rather than running on
+# to the CI job's limit, ctest setting no timeout of its own here. A heuristic, not a derived
+# bound: several times the longest test of a CI run on the slowest legs (the sanitizers and MSVC),
+# and well below the jobs' limit. A doctest case takes it whole, so a slower machine raises it here;
+# an add_test that needs longer sets its own TIMEOUT, which the loop at the end of this file keeps.
+set(PANTR_TEST_TIMEOUT 600 CACHE STRING "Seconds after which ctest stops a C++ test")
+
 set(_pantr_test_sources
     test_main.cpp
     test_config.cpp
@@ -44,6 +51,8 @@ set(_pantr_test_sources
     test_bspline_periodic_projection.cpp
     test_bspline_knot_removal.cpp
     test_bspline_degree.cpp
+    test_bspline_degree_reduction.cpp
+    test_bspline_degree_random.cpp
     test_bspline_derivative.cpp
     test_bspline_slice.cpp
     test_bspline_reparametrize.cpp
@@ -80,21 +89,22 @@ target_link_libraries(pantr_tests PRIVATE pantr::pantr pantr_native_arch pantr_d
 if(MSVC)
   target_compile_options(pantr_tests PRIVATE /bigobj)
 endif()
-doctest_discover_tests(pantr_tests)
+doctest_discover_tests(pantr_tests PROPERTIES TIMEOUT ${PANTR_TEST_TIMEOUT})
 
 # The scalar SIMD fallback, as the forced-scalar build sees it.
 add_executable(pantr_tests_scalar test_main.cpp test_simd.cpp)
 target_link_libraries(pantr_tests_scalar PRIVATE pantr::pantr pantr_native_arch pantr_doctest
                                                  pantr_cxx_warnings)
 target_compile_definitions(pantr_tests_scalar PRIVATE PANTR_SIMD_FORCE_SCALAR PANTR_TEST_EXPECT_SCALAR)
-doctest_discover_tests(pantr_tests_scalar TEST_PREFIX "scalar: ")
+doctest_discover_tests(pantr_tests_scalar TEST_PREFIX "scalar: "
+                       PROPERTIES TIMEOUT ${PANTR_TEST_TIMEOUT})
 
 # Routing through another module's parallel state: a binary of its own, since an attached table
 # cannot be detached.
 add_executable(pantr_tests_shared test_main.cpp test_shared.cpp)
 target_link_libraries(pantr_tests_shared PRIVATE pantr::pantr pantr_native_arch pantr_doctest
                                                  pantr_cxx_warnings)
-doctest_discover_tests(pantr_tests_shared)
+doctest_discover_tests(pantr_tests_shared PROPERTIES TIMEOUT ${PANTR_TEST_TIMEOUT})
 
 # PANTR_NUM_THREADS wiring: one process per setting, since max_threads() reads it once.
 add_executable(pantr_tests_env test_main.cpp test_env.cpp)
@@ -116,7 +126,7 @@ if(TARGET pantr_metis)
                                    "${PROJECT_SOURCE_DIR}/providers/metis/tests/test_metis.cpp")
   target_link_libraries(pantr_tests_metis PRIVATE pantr::metis pantr_native_arch pantr_doctest
                                                   pantr_cxx_warnings)
-  doctest_discover_tests(pantr_tests_metis)
+  doctest_discover_tests(pantr_tests_metis PROPERTIES TIMEOUT ${PANTR_TEST_TIMEOUT})
 endif()
 
 # --- MPI ------------------------------------------------------------------------------------------
@@ -262,3 +272,14 @@ set_tests_properties(install.native_flag_not_exported PROPERTIES TIMEOUT 600)
 # once would regenerate it concurrently.
 set_tests_properties(header_rules.poison_mpi_control ${_pantr_fast_math_tests} install.consumer
                      PROPERTIES RESOURCE_LOCK pantr_build_tree)
+
+# The tests registered here by add_test take the default timeout unless they set their own (the
+# doctest cases take it as they are discovered, above). Keep this last: a test added below it gets
+# no timeout.
+get_property(_pantr_registered_tests DIRECTORY PROPERTY TESTS)
+foreach(_test IN LISTS _pantr_registered_tests)
+  get_test_property(${_test} TIMEOUT _timeout)
+  if(NOT _timeout)
+    set_tests_properties(${_test} PROPERTIES TIMEOUT ${PANTR_TEST_TIMEOUT})
+  endif()
+endforeach()

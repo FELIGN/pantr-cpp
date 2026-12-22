@@ -116,16 +116,6 @@ so it is legal, and it builds a degenerate space with an empty domain. So is
 ``over_clamped_left``, which merely exceeds the usual boundary multiplicity.
 """
 
-_BINCOEFF_SAFE_DEGREE: Final = 61
-"""Highest combined degree the exact-integer binomial kernel serves (``bincoeff_max_n``).
-
-Above it ``Bezier.elevate_degree`` and ``Bezier.compose`` refuse through the envelope check
-of ``include/pantr/core/binomial.hpp``, and ``Bspline.elevate_degree`` refuses at the same
-degree as a policy limit (it uses no binomial coefficients), so the
-degree-elevation probes stay at or below this bound: their job is to find something
-*else*, and a case that only rediscovered the known refusal would drown it.
-"""
-
 
 class _Fixture(NamedTuple):
     """One 1D B-spline space plus the axis values that produced it.
@@ -1520,16 +1510,15 @@ def _one_curve_cases(fixture: _Fixture, kind: str, profile: Profile) -> Iterator
                 must_succeed=legal,
             )
 
-    if degree + 1 <= _BINCOEFF_SAFE_DEGREE:
-        yield Case(
-            GROUP,
-            f"elevate_degree_{tag}",
-            Bspline.elevate_degree,
-            lambda curve=curve: curve.elevate_degree(1),
-            {**fixture.params, "cp": kind, "increment": 1},
-            invariants=(custom("elevation-is-exact", _reproduces(curve, pts, tol)),),
-            must_succeed=legal,
-        )
+    yield Case(
+        GROUP,
+        f"elevate_degree_{tag}",
+        Bspline.elevate_degree,
+        lambda curve=curve: curve.elevate_degree(1),
+        {**fixture.params, "cp": kind, "increment": 1},
+        invariants=(custom("elevation-is-exact", _reproduces(curve, pts, tol)),),
+        must_succeed=legal,
+    )
 
     yield Case(
         GROUP,

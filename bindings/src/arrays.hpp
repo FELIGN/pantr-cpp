@@ -243,52 +243,107 @@ double refinement_ops(const B& b, std::size_t d, double inserted) {
   return rest * ((static_cast<double>(n) + inserted) * (p + 1.0) - p * (p + 1.0));
 }
 
-/// Blends (Boehm combinations, `bspline::detail::PieceWindow`) the elevation kernel forms to raise
-/// a clamped knot vector of degree `degree` by `increment`, a lower bound, from the multiplicities
-/// `interior` of its distinct values strictly inside the domain, in order (each end run is
-/// `degree + 1` knots).
+/// The rows the elevation kernel writes to raise a clamped knot vector of degree `degree` by
+/// `increment`, summed over the steps, from the multiplicities `interior` of its distinct values
+/// strictly inside the domain, in order (each end run is `degree + 1` knots).
+///
+/// Step `k`, at degree `q = degree + k`, writes one row per new control point
+/// (`bspline::detail::elevate_once`), copied or averaged: `L - q - 2` of them for the raised
+/// vector `e` of `L = 2 (q + 2) + S + J (1 + k)` knots, `S` the sum of `interior` and `J` its
+/// size. The sum over the `t = increment` steps,
+/// `t (degree + 2 + S + J) + (J + 1) t (t - 1) / 2`, is also the number of positions the walk of
+/// `elevation_walk` visits.
+inline double elevation_rows(const std::vector<std::size_t>& interior, std::size_t degree,
+                             std::size_t increment) {
+  double knots = 0.0;
+  for (const std::size_t multiplicity : interior) {
+    knots += static_cast<double>(multiplicity);
+  }
+  const auto runs = static_cast<double>(interior.size());
+  const auto steps = static_cast<double>(increment);
+  return steps * (static_cast<double>(degree) + 2.0 + knots + runs) +
+         (runs + 1.0) * steps * (steps - 1.0) / 2.0;
+}
+
+/// The work of the elevation kernel's averaged control points that `elevation_walk` counts, each
+/// field a count of the kernel's own (`bspline::detail::ElevationCounts`).
+///
+/// Attributes:
+///     blends (double): The Boehm combinations (`bspline::detail::PieceWindow`) formed.
+///     window_rows (double): The control points copied into windows, `q + 1` per window at the
+///         step of degree `q`.
+struct ElevationWalk {
+  double blends{};
+  double window_rows{};
+};
+
+/// The blends of the shared refinements of one new control point
+/// (`bspline::detail::SharedRefinements`) that serve the left-out indices `[first, past)`.
+///
+/// A node `[a, b)` of the recursion splits at `mid = a + (b - a) / 2` and inserts each of its
+/// values once: `[mid, b)` into the copy, each with the `mid - a` values of `[a, mid)` still
+/// missing below it, then `[a, mid)` into itself, with none missing below. The insertion of inner
+/// value `j` blends one control point per window knot above it, `B_j` plus the values below it
+/// still missing (`elevation_walk`), so the node costs
+/// `sum_{a <= j < b} B_j + (b - mid) (mid - a)`.
+///
+/// Args:
+///     prefix (std::span<const double>): `prefix[j] = B_0 + ... + B_{j - 1}`.
+///     first (std::size_t): The first index served.
+///     past (std::size_t): One past the last, above `first`.
+///
+/// Returns:
+///     double: The blends.
+inline double shared_refinement_blends(std::span<const double> prefix, std::size_t first,
+                                       std::size_t past) {
+  if (past - first < 2) {
+    return 0.0;
+  }
+  const std::size_t mid = first + (past - first) / 2;
+  return prefix[past] - prefix[first] + static_cast<double>((past - mid) * (mid - first)) +
+         shared_refinement_blends(prefix, first, mid) + shared_refinement_blends(prefix, mid, past);
+}
+
+/// The blends and the window rows the elevation kernel spends on its averaged control points to
+/// raise a clamped knot vector of degree `degree` by `increment`, from the multiplicities
+/// `interior` as `elevation_rows` takes them: the kernel's own counts, walked one new control point
+/// at a time.
 ///
 /// A step at degree `q` raises every multiplicity by one, the ends to `q + 2`, and forms new
 /// control point `i` from the knots `R = e[i + 1 .. i + q + 1]` of the raised vector `e`
-/// (`bspline::detail::elevate_once`). Let `lo` be the smallest value of `R`, `v_1 < ... < v_r` the
-/// others, with `c_j` copies in `R`. Each `v_j`, `j < r`, has all its `m_j + 1` copies in `R` and
-/// `m_j` in the piece's window, so the refinement without a value left out inserts it once, and
-/// that insertion blends `q` control points less the window's knots in `(lo, v_j]`, which leaves at
-/// least the copies in `R` of `lo` and of `v_{j+1} .. v_r`: at least `1 + r - j`. That refinement
-/// takes at least `sum_{j < r} (1 + r - j) = (r - 1) (r + 2) / 2` blends, and each of the `r - 1`
-/// refinements leaving out a copy of one `v_k`, `k < r`, at least as many less `1 + r - k`, the
-/// insertion it skips (the others blend no fewer). So a new control point takes at least
-/// `(r - 1)^2 (r + 2) / 2` blends, none where `r <= 1`; the insertions of `v_r` and of `lo` are
-/// left out. `r` is the run index of `R`'s last knot less that of its first, walked once per step.
+/// (`bspline::detail::elevate_once`). Let `lo` and `hi` be the smallest and the largest value of
+/// `R`, with `c_lo` and `c_hi` copies in it, and `v_0 < ... < v_{D - 1}` the values strictly
+/// between, each with `m_j` copies in the knot vector and `m_j + 1` in `R`, so that
+/// `q + 1 = c_lo + c_hi + sum_j (m_j + 1)`. Where `lo == hi` the point is copied and costs
+/// nothing here. Otherwise the kernel resets the window of the piece left of `lo`'s last copy,
+/// whose upper half holds the `q` knots above `lo`, and an insertion of `x` blends one control
+/// point per window knot above `x` (`PieceWindow::insert_above`):
 ///
-/// Nothing is counted, at any step, where `min(interior) + 2 > degree`, and the count returns zero
-/// without walking. An `R` of `q + 1` knots with `r >= 2` spans three runs of `e`, so it holds the
-/// whole run between the outer two, of at most `q - 1` knots; and a run of at most `q - 1` knots
-/// has, with one knot of each neighbour, at most `q + 1` of them, which some `R` takes (the end
-/// runs have `q + 2` knots and one neighbour at most, so neither is such a run). At the step
-/// `q = degree + k` an interior run of `e` has `interior[j] + 1 + k` knots, so it has at most
-/// `q - 1` where `interior[j] + 2 <= degree`, whatever `k`: the multiplicities and the degree both
-/// grow by one per step, and the input alone settles whether any step counts a blend.
+///  - the missing copy of `lo`, where `c_lo` is the whole run of `lo` in `e`: `q` blends;
+///  - the copies of `hi` the upper half lacks, `mu = c_hi - h` with `h = min(m_hi, q - sum_j m_j)`
+///    present: the `k`-th blends `A - k`, `A = q - sum_j m_j - h` the window knots above `hi`;
+///  - the inner values, each missing once, through the shared refinements: the insertion of `v_j`
+///    finds above it the upper half's `q` knots less those in `(lo, v_j]`, which leaves
+///    `B_j = c_lo + c_hi + sum_{k > j} (m_k + 1)` plus one for each inner value below `v_j` not yet
+///    inserted (`shared_refinement_blends`); and the last insertion, of `v_{D - 1}` into the
+///    window holding all the others, `B_{D - 1}` blends.
 ///
-/// Where some run qualifies the walk visits `W = t (degree + 2 + S + J) + (J + 1) t (t - 1) / 2`
-/// positions, one per new control point of each step (`elevation_averaged_rows`), for `t` the
-/// increment, `S` the sum of `interior` and `J` its size, and costs `O(W + J t)`. It stops early
-/// only through the saturation below: a shape with few qualifying runs among many that do not
-/// counts blends too slowly to saturate, and walks in full, so a caller that must keep the walk
-/// short bounds `W` first, as `elevation_ops` does.
+/// The window rows are `q + 1` for the reset and as many for each of the `D - 1` copies the shared
+/// refinements make.
 ///
-/// Saturated: the walk stops as soon as the running total reaches `gil_release_min_ops` and returns
-/// it, a partial sum of the count above and so still a lower bound on it; below the threshold it is
-/// the whole count. Every caller adds the value into an estimate `ReleaseIfLong` compares with
-/// that threshold, weighted by at least `rest + 2 >= 3`, so a total at the threshold settles the
-/// comparison.
-inline double elevation_blends(const std::vector<std::size_t>& interior, std::size_t degree,
-                               std::size_t increment) {
-  if (interior.empty() || *std::min_element(interior.begin(), interior.end()) + 2 > degree) {
-    return 0.0;
-  }
-  double blends = 0.0;
+/// The walk visits `elevation_rows` positions, plus `O(D)` per averaged point, `D` being below
+/// the point's blends; a caller that must keep it short bounds `elevation_rows` first, as
+/// `elevation_ops` does.
+///
+/// Saturated: the walk stops as soon as either count reaches `gil_release_min_ops` and returns
+/// both, partial sums of the counts above and so still lower bounds on them; below the threshold
+/// they are the whole counts. Every caller adds them into an estimate `ReleaseIfLong` compares with
+/// that threshold, weighted by at least 1, so a count at the threshold settles the comparison.
+inline ElevationWalk elevation_walk(const std::vector<std::size_t>& interior, std::size_t degree,
+                                    std::size_t increment) {
+  ElevationWalk walk;
   std::vector<std::size_t> runs(interior.size() + 2);
+  std::vector<double> prefix;
   for (std::size_t q = degree; q < degree + increment; ++q) {
     runs.front() = q + 2;
     runs.back() = q + 2;
@@ -312,16 +367,46 @@ inline double elevation_blends(const std::vector<std::size_t>& interior, std::si
         ++run_last;
         past_last += runs[run_last];
       }
-      const auto r = static_cast<double>(run_last - run_first);
-      if (r > 1.0) {
-        blends += (r - 1.0) * (r - 1.0) * (r + 2.0) / 2.0;
-        if (blends >= gil_release_min_ops) {
-          return blends;
+      if (run_last == run_first) {
+        continue;
+      }
+      const std::size_t inner = run_last - run_first - 1;
+      const std::size_t c_lo = past_first - first;
+      const std::size_t c_hi = first + q + 1 - (past_last - runs[run_last]);
+      std::size_t inner_knots = 0;
+      for (std::size_t j = run_first + 1; j < run_last; ++j) {
+        inner_knots += runs[j] - 1;
+      }
+      walk.window_rows += static_cast<double>((q + 1) * (inner > 1 ? inner : 1));
+      if (c_lo == runs[run_first]) {
+        walk.blends += static_cast<double>(q);
+      }
+      const std::size_t present = (std::min)(runs[run_last] - 1, q - inner_knots);
+      if (c_hi > present) {
+        const auto mu = static_cast<double>(c_hi - present);
+        const auto above = static_cast<double>(q - inner_knots - present);
+        walk.blends += mu * above - mu * (mu - 1.0) / 2.0;
+      }
+      if (inner > 0) {
+        // `B_j` into `prefix[j + 1]`, from the last inner value down, then summed in place.
+        prefix.assign(inner + 1, 0.0);
+        double above_j = static_cast<double>(c_lo + c_hi);
+        for (std::size_t j = inner; j-- > 0;) {
+          prefix[j + 1] = above_j;
+          above_j += static_cast<double>(runs[run_first + 1 + j]);
         }
+        for (std::size_t j = 1; j <= inner; ++j) {
+          prefix[j] += prefix[j - 1];
+        }
+        walk.blends += shared_refinement_blends(std::span<const double>(prefix), 0, inner) +
+                       static_cast<double>(c_lo + c_hi);
+      }
+      if (walk.blends >= gil_release_min_ops || walk.window_rows >= gil_release_min_ops) {
+        return walk;
       }
     }
   }
-  return blends;
+  return walk;
 }
 
 /// The multiplicities of the distinct values of direction `d` of `b` strictly inside its domain,
@@ -355,23 +440,14 @@ std::vector<std::size_t> interior_runs(const B& b, std::size_t d) {
 
 /// The new control points `bspline::detail::elevate_once` forms by averaging blossom values rather
 /// than copying one, summed over the `increment` steps, from the multiplicities `interior` as
-/// `elevation_blends` takes them. Step `k`, at degree `q = degree + k`, makes `L - q - 2` new
+/// `elevation_rows` takes them. Step `k`, at degree `q = degree + k`, makes `L - q - 2` new
 /// control points from the raised vector `e` of `L = 2 (q + 2) + sum_j (interior[j] + 1 + k)`
-/// knots, one for each `R` (as in `elevation_blends`). One whose `R` holds a single value is
+/// knots, one for each `R` (as in `elevation_walk`). One whose `R` holds a single value is
 /// copied. Those `R` lie inside one run of `e`: `n - q` of them in a run of `n >= q + 1` knots, so
 /// `max(0, interior[j] + 1 - degree)` in an interior run, and one in each end run, of `q + 2`
 /// knots, since the first and last knot of `e` belong to no `R`. The others, `q + sum_j interior[j]
 /// + J (1 + k) - sum_j max(0, interior[j] + 1 - degree)` of them, `J` the number of interior runs,
 /// are averaged, and their sum over the steps is returned.
-///
-/// The walk of `elevation_blends` visits one position per new control point, `n_k` at step `k`, and
-/// it runs only at `degree >= 3`. With `c = sum_j max(0, interior[j] + 1 - degree)` and
-/// `averaged_k` the step's term of the sum above, `n_k = averaged_k + c + 2`. A run of
-/// `m <= degree + 2` knots (a space's are at most `degree + 1`; the hodograph of
-/// `derivative_keep_degree_ops`, of degree `p - 1`, has them up to `p + 1`) that has a copied
-/// point, `m + 1 - degree` of them, has at most half of its `m + 1 + k` knots of step `k`. So
-/// `2 c <= S + J (1 + k)`, `averaged_k >= q + c` and `n_k <= 2 averaged_k - q + 2`: the walk visits
-/// at most twice the value returned, `S` and `J` as in `elevation_blends`.
 inline double elevation_averaged_rows(const std::vector<std::size_t>& interior, std::size_t degree,
                                       std::size_t increment) {
   double knots = 0.0;
@@ -392,38 +468,40 @@ inline double elevation_averaged_rows(const std::vector<std::size_t>& interior, 
 /// on the kernel's for the `rest = b.size() / shape[d]` values the other extents and the
 /// coordinates hold:
 ///
-///  - the elevated direction stores `shape[d] + increment * S` rows of `rest` values, `S` the
-///    distinct knot values less one (`bspline::detail::degree_elevate_kernel` adds `increment`
-///    copies of each), at least the space's `num_intervals`, since the kernel tells knot values
-///    apart by bits and the space groups them into classes;
-///  - each blend (`elevation_blends`) is two divisions and a multiply-add per value, `rest + 2`
-///    operations;
+///  - each step writes one row of `rest` values per new control point, copied or averaged
+///    (`elevation_rows`, for the knots the kernel receives: the direction's, or the open form's of
+///    a periodic one, which keeps the knots inside the domain and has at least the stored rows);
 ///  - each new control point that is averaged (`elevation_averaged_rows`) is a weighted sum, per
-///    value, of the `upper.size() + 1` blossom values of `elevate_once`, at least two, since
-///    `upper` holds a value above the smallest of `R` where `R` is not a single value: two
-///    operations, one per term, with the weights' products and the division left out.
+///    value, of the blossom values of `elevate_once`, at least two: two operations, one per term,
+///    with the weights' products and the division left out;
+///  - each blend (`elevation_walk`) is two divisions and a multiply-add per value, `rest + 2`
+///    operations;
+///  - each window row copied (`elevation_walk`) is `rest` values, the window's knots left out.
 ///
-/// The first and third terms come first: where they alone reach `gil_release_min_ops`, that sum is
-/// returned without the walk of the blends, which it bounds (`elevation_averaged_rows`: the walk
-/// visits at most `2 * averaged` positions, under `2^22` once `2 * rest * averaged` is under the
-/// threshold). So the estimate is cheap, and a lower bound that settles the comparison either way.
+/// The rows, the averaging and the window resets, `degree + 1` rows at least for each averaged
+/// point, come first: where they alone reach `gil_release_min_ops`, that sum is returned without
+/// the walk, which it bounds (the walk visits `elevation_rows` positions, under `2^22` once
+/// `rest * rows` is under the threshold, and `O(D)` more per averaged point, `D` below the point's
+/// blends, which saturate at the threshold). So the estimate is cheap, and a lower bound that
+/// settles the comparison either way.
 template <class B>
 double elevation_ops(const B& b, std::size_t d, double increment) {
   const std::size_t n = b.shape()[d];
   const auto rest = static_cast<double>(b.size() / n);
   const auto whole = b.space();
   const auto& space = whole.spaces()[d];
-  const auto intervals = static_cast<double>(space.num_intervals());
   const std::vector<std::size_t> interior = interior_runs(b, d);
   const auto degree = static_cast<std::size_t>(space.degree());
   const auto steps = static_cast<std::size_t>(increment);
+  const double rows = elevation_rows(interior, degree, steps);
   const double averaged = elevation_averaged_rows(interior, degree, steps);
-  const double stored_and_averaged =
-      rest * (static_cast<double>(n) + increment * intervals) + 2.0 * rest * averaged;
-  if (stored_and_averaged >= gil_release_min_ops) {
-    return stored_and_averaged;
+  const double written = rest * (rows + 2.0 * averaged);
+  const double resets = rest * static_cast<double>(degree + 1) * averaged;
+  if (written + resets >= gil_release_min_ops) {
+    return written + resets;
   }
-  return stored_and_averaged + (rest + 2.0) * elevation_blends(interior, degree, steps);
+  const ElevationWalk walk = elevation_walk(interior, degree, steps);
+  return written + (rest + 2.0) * walk.blends + rest * walk.window_rows;
 }
 
 }  // namespace pantr::bindings

@@ -38,6 +38,7 @@ namespace oracle = bspline_oracle;
 using bspline_test::cast_all;
 using bspline_test::clamped;
 using bspline_test::Dir;
+using bspline_test::elevation_error_bound;
 using bspline_test::exact_difference;
 using bspline_test::knots_of;
 using bspline_test::make_spline;
@@ -360,15 +361,15 @@ TEST_CASE("derivative: refusals and their messages") {
   CHECK(message_of([&] { static_cast<void>(bs::derivative_nonrational<double>(rational, 0)); }) ==
         "derivative_nonrational is for non-rational B-splines.");
 
-  // The degree-keeping derivative of a degree past the degree limit of elevation.
+  // The degree-keeping derivative of a degree past 61, the binomial envelope, is the
+  // hodograph re-elevated: the same mapping, within the rounding bound of one elevation step.
   const std::vector<Dir> high = {{clamped(62, {}), 62}};
   const bs::Bspline<double> degree62 = make_spline<double>(high, 1, false, 1U);
-  CHECK_NOTHROW(static_cast<void>(bs::derivative_nonrational<double>(degree62, 0)));
-  CHECK(message_of([&] {
-          static_cast<void>(bs::derivative_keep_degree_nonrational<double>(degree62, 0));
-        }) ==
-        "Degree-preserving derivative of a degree-62 B-spline exceeds the largest degree that "
-        "B-spline elevation accepts, 61, a limit fixed by policy.");
+  const bs::Bspline<double> hodograph = bs::derivative_nonrational<double>(degree62, 0);
+  const bs::Bspline<double> kept = bs::derivative_keep_degree_nonrational<double>(degree62, 0);
+  REQUIRE(kept.degrees()[0] == std::size_t{62});
+  CHECK(exact_difference<double>(hodograph, kept) <=
+        elevation_error_bound<double>(61, 1, oracle::max_abs_control_point<double>(hodograph)));
 
   // Re-elevating the hodograph needs it clamped; a C^-1 knot makes it over-multiple.
   const std::vector<Dir> unclamped = {{{0, 1, 2, 3, 4, 5, 6, 7, 8}, 2}};

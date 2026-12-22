@@ -277,8 +277,7 @@ template <StorageFloat T>
 ///     Bspline<T>: The derivative, of the degree of `b`.
 ///
 /// Raises:
-///     value_error: `direction` is out of range; the degree there is 0; `b` is rational; the
-///         degree exceeds the degree limit of elevation (`elevation_max_degree`); or the
+///     value_error: `direction` is out of range; the degree there is 0; `b` is rational; or the
 ///         hodograph's own knot vector, `knots[1:-1]` at degree `p - 1`, is not clamped or repeats
 ///         a knot more than `p` times, since re-elevating it needs a clamped vector and cannot
 ///         raise such a run above its new degree. A direction clamped at both ends yields a clamped
@@ -294,13 +293,9 @@ template <StorageFloat T>
                                                             long long direction) {
   detail::check_derivative_request(b, direction, "derivative_keep_degree_nonrational");
   const auto dir = static_cast<std::size_t>(direction);
-  // The degree limit of elevation (`elevation_max_degree`, a policy limit), applied to the
-  // re-elevation from `p - 1` back to `p`. This is the only degree-elevating path a caller can
-  // reach without asking for elevation: every derivative of a *rational* B-spline routes here,
-  // `keep_degree` or not.
-  const int p0 = b.space().spaces()[dir].degree();
-  detail::check_elevation_degree_limit(
-      p0, "Degree-preserving derivative of a degree-" + std::to_string(p0) + " B-spline");
+  // No degree limit: the re-elevation from `p - 1` back to `p` has `K = 6 p - 4` in the rounding
+  // bound of `elevate_degree_1d`, and `K u < 1` for every `int` degree, so it needs none of
+  // `elevation_max_degree`, which bounds `K` over every starting degree.
   return detail::map_directions<T>(
       b, [&](std::size_t d) { return d == dir; },
       [&](std::size_t d, const BsplineSpace1D<T>& space,

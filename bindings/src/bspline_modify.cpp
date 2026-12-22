@@ -30,6 +30,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
 #include <algorithm>
@@ -39,6 +40,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -207,12 +209,11 @@ double derivative_ops(const bspline::Bspline<T>& b, long long direction) {
 
 /// Work of `derivative_keep_degree`, for the GIL decision only: `derivative_ops`, plus the
 /// hodograph's elevation by one, as `elevation_ops`: `shape[d] - 1 + S` rows stored,
-/// `S >= num_intervals`, the blends of raising the hodograph, of degree `p - 1` and the
-/// direction's interior multiplicities, to degree `p` (`elevation_blends`), and its averaged
-/// control points (`elevation_averaged_rows`). The walk of the blends is one step, linear in the
-/// knots, the order of the rows it follows, so it is not bounded first as in `elevation_ops`. Zero
-/// where `derivative_ops` is, and for a degree above `bspline::elevation_max_degree`, which the
-/// call refuses before any work.
+/// `S >= num_intervals`, the blends and window rows of raising the hodograph, of degree `p - 1`
+/// and the direction's interior multiplicities, to degree `p` (`elevation_walk`), and its averaged
+/// control points (`elevation_averaged_rows`). The walk is one step, linear in the knots, the
+/// order of the rows it follows, so it is not bounded first as in `elevation_ops`. Zero where
+/// `derivative_ops` is.
 template <class T>
 double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direction) {
   const double hodograph = derivative_ops(b, direction);
@@ -221,17 +222,15 @@ double derivative_keep_degree_ops(const bspline::Bspline<T>& b, long long direct
   }
   const auto d = static_cast<std::size_t>(direction);
   const bspline::BsplineSpace1D<T> space = b.space().spaces()[d];
-  if (space.degree() > bspline::elevation_max_degree) {
-    return 0.0;
-  }
   const std::size_t n = b.shape()[d];
   const auto rest = static_cast<double>(b.size() / n);
   const auto rows = static_cast<double>(n - 1) + static_cast<double>(space.num_intervals());
   const std::vector<std::size_t> interior = interior_runs(b, d);
   const auto degree = static_cast<std::size_t>(space.degree()) - 1;
-  const double blends = elevation_blends(interior, degree, 1);
+  const ElevationWalk walk = elevation_walk(interior, degree, 1);
   const double averaged = elevation_averaged_rows(interior, degree, 1);
-  return hodograph + rest * rows + (rest + 2.0) * blends + 2.0 * rest * averaged;
+  return hodograph + rest * rows + (rest + 2.0) * walk.blends + rest * walk.window_rows +
+         2.0 * rest * averaged;
 }
 
 /// The knots of the in-domain classes of direction `d` of `b`.
@@ -390,6 +389,11 @@ void def_testing(nb::module_& m, const std::string& suffix) {
       nb::arg("degree"), nb::arg("ctrl").noconvert(), nb::arg("knots").noconvert(),
       nb::arg("decrement"),
       "Degree reduce a 1D B-spline to Bezier form: (points (n, rank), knots) -> (points, knots).");
+  m.def(("elevate_degree_ops" + suffix).c_str(), &elevate_ops<T>, nb::arg("b"),
+        nb::arg("increments"), "The work estimate `elevate_degree` releases the GIL on.");
+  m.def(("derivative_keep_degree_ops" + suffix).c_str(), &derivative_keep_degree_ops<T>,
+        nb::arg("b"), nb::arg("direction"),
+        "The work estimate `derivative_keep_degree` releases the GIL on.");
 }
 
 }  // namespace
@@ -423,6 +427,41 @@ void register_bspline_modify_testing(nb::module_& m) {
       nb::arg("shape"), nb::arg("axis"),
       "The control points the removal kernel's one distance spans: the product of the extents "
       "other than `axis` (the last extent, the coordinates, excluded).");
+  m.attr("gil_release_min_ops") = gil_release_min_ops;
+  m.def(
+      "elevation_work_estimate",
+      [](const std::vector<std::size_t>& interior, std::size_t degree, std::size_t increment) {
+        const ElevationWalk walk = elevation_walk(interior, degree, increment);
+        return std::make_tuple(elevation_rows(interior, degree, increment),
+                               elevation_averaged_rows(interior, degree, increment), walk.blends,
+                               walk.window_rows);
+      },
+      nb::arg("interior"), nb::arg("degree"), nb::arg("increment"),
+      "The elevation estimates (rows, averaged rows, blends, window rows) from the interior "
+      "multiplicities of a clamped knot vector.");
+  m.def(
+      "elevation_kernel_counts",
+      [](const In1D<double>& knots, long long degree, long long increment) {
+        const std::span<const double> k = as_span(knots);
+        const int p = saturate_degree(degree);
+        const int t = saturate_degree(increment);
+        if (p < 0 || k.size() < static_cast<std::size_t>(p) + 1) {
+          throw value_error("degree must be >= 0 and below the number of knots");
+        }
+        // The counts do not depend on the values: a zero net of rank 1. The public elevation runs
+        // first for its validation, which the kernel does not do.
+        const std::size_t n = k.size() - static_cast<std::size_t>(p) - 1;
+        const std::vector<double> net(n, 0.0);
+        const mdview<const double, 2> view(net.data(), n, 1);
+        static_cast<void>(bspline::elevate_degree_1d<double>(p, view, k, t));
+        bspline::detail::ElevationCounts counts;
+        static_cast<void>(bspline::detail::degree_elevate_kernel<double>(p, view, k, t, &counts));
+        return std::make_tuple(counts.rows, counts.averaged_rows, counts.blends,
+                               counts.window_rows);
+      },
+      nb::arg("knots").noconvert(), nb::arg("degree"), nb::arg("increment"),
+      "The elevation kernel's own counts (rows, averaged rows, blends, window rows) on a clamped "
+      "knot vector.");
   def_testing<double>(m, "");
   def_testing<float>(m, "_f32");
 }
