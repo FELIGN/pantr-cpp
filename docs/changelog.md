@@ -374,10 +374,10 @@
   degree above 54794158, the largest at which its documented rounding bound (`K u < 1`,
   `K = 6 p t + 3 t^2 - t`) holds from any starting degree, and the non-rational degree-preserving
   derivative, whose one-step elevation keeps that bound at every degree, refuses none. The limit is
-  nominal: the bound `gamma_K M` grows quadratically with the degree, and the cost stays cubic in
-  the degree per new control point and degree step, so no call comes near it. The derivative of a
-  rational B-spline multiplies two operands of its degree, and so stops where `multiply` does, at a
-  product degree of 1029 (an `OverflowError`).
+  nominal: the bound `gamma_K M` grows quadratically with the degree, and the cost, `O(p^2 log p)`
+  per new control point and degree step (issue #178), keeps every call far from it. The derivative
+  of a rational B-spline multiplies two operands of its degree, and so stops where `multiply` does,
+  at a product degree of 1029 (an `OverflowError`).
 - **The refusal of a cardinal extraction past its degree cap names the extraction**:
   `BsplineSpace1D.tabulate_cardinal_extraction_operators`, and `SpanwiseElementExtraction` and
   `MultiLevelExtraction` with `target="cardinal"`, refuse a degree above 8 in float32 or 14 in float64 with a `ValueError` whose
@@ -1592,12 +1592,23 @@
   outside it. The fix reaches
   `Bspline.derivative`'s degree-preserving path and `cad.join`, which elevate through the same
   kernel. On a space built with snapping, every knot of a non-periodic direction keeps its value bit
-  for bit, its multiplicity raised. The cost is cubic in the degree per control point, and the calls
-  release the GIL from an estimate that counts it.
+  for bit, its multiplicity raised. The cost is `O(p^2 log p)` per control point at degree `p`
+  (issue #178), and the calls release the GIL from an estimate that counts it.
   The C++ `elevate_degree_1d` now refuses knots whose span is not finite, for which it returned
   NaN. The clamped-knot refusal message states its new reason. Its message for an elevated degree
   above the limit no longer says that binomial coefficients would wrap: the kernel computes none.
   (The limit itself, 61 here, is lifted by the issue #177 entry above.)
+- **`Bspline.elevate_degree` forms each new control point in `O(p^2 log p)` blends, down from
+  `O(p^3)`** (issue #178), and with it the degree-preserving `Bspline.derivative` and the
+  constructions that elevate (`make_compat`, `join`, `create_ruled`). Each point averages about
+  `(p + 1) / 2` blossom values, and each value came from a refinement that re-inserted every common
+  knot; the refinements now share those insertions, a divide and conquer over the knot each one
+  leaves out. Each blossom value is still a sequence of at most `p` insertions with weights in
+  [0, 1] applied to exact copies of the window, so the issue #163 bound, `gamma_K M` with
+  `K = 6 p t + 3 t^2 - t`, holds as before; results can move in the last bits. The estimate these
+  calls release the GIL from now counts the kernel's work as the kernel does, the window rows it
+  copies included, which no estimate counted before (issue #179): an elevation of a quadratic that
+  took a sizable fraction of a second kept the GIL. A call refused before any work estimates none.
 - **`remove_knots`, and the knot coarsening that ends `reduce_degree`, take time linear in the
   number of intervals at fixed degree** (issue #195), where each removal used to reclassify and
   copy the whole knot vector and control net, quadratic over many removals. The removals now run

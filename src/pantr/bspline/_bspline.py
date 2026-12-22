@@ -760,7 +760,7 @@ class Bspline:
                 B-spline elevation accepts, 54794158: the largest at which its
                 rounding bound holds from any starting degree. The limit is nominal:
                 the bound grows quadratically with the degree, and the cost grows as
-                the cube of the degree per new control point and degree step.
+                ``p**2 log p`` in the degree ``p`` per new control point and degree step.
             ValueError: If a direction to be elevated is not periodic and its knot
                 vector is not clamped, meaning a run of ``degree + 1`` equal knots
                 at each end. Elevation raises the multiplicity of every knot, the end

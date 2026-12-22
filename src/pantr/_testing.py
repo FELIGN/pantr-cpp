@@ -32,6 +32,11 @@ module.
 - The exact-integer binomial kernel (``bincoeff``, ``check_bincoeff_envelope``,
   ``BINCOEFF_MAX_N``) and the 1D degree kernels (``degree_elevate_1d``, ``degree_reduce_1d``)
   behind ``Bspline.elevate_degree`` and ``reduce_degree``.
+- The elevation kernel's own work counts (:func:`elevation_kernel_counts`), the binding's
+  estimates of them (:func:`elevation_work_estimate`, :class:`ElevationWork`), and the estimates
+  ``elevate_degree`` and the degree-keeping derivative release the GIL on
+  (:func:`elevate_degree_ops`, :func:`derivative_keep_degree_ops`), which no timing can read on a
+  loaded host.
 - The knot-removal helpers behind ``Bspline.remove_knots``: the control-point scale, the round-off
   floor, the stacked-point count, the homogeneous tolerance and the knot-class lookup.
 - The Bezier, Lagrange and cardinal extraction operators and the cardinal intervals of a raw knot
@@ -590,6 +595,94 @@ def degree_reduce_1d(
         "degree_reduce_1d", c.dtype
     )(degree, c, np.ascontiguousarray(knots), decrement)
     return (out[1], out[0])
+
+
+GIL_RELEASE_MIN_OPS: Final[float] = _t.gil_release_min_ops
+"""The estimated operations from which a call that does not reach the pool releases the GIL."""
+
+
+class ElevationWork(NamedTuple):
+    """The work of a degree elevation, as the kernel counts it or as the binding estimates it.
+
+    Attributes:
+        rows (float): The new control points written over the steps, copied or averaged.
+        averaged_rows (float): Those formed as an average of blossom values.
+        blends (float): The Boehm combinations formed.
+        window_rows (float): The control points copied into the kernel's windows.
+    """
+
+    rows: float
+    averaged_rows: float
+    blends: float
+    window_rows: float
+
+
+def elevation_work_estimate(interior: Sequence[int], degree: int, increment: int) -> ElevationWork:
+    """The binding's estimates of an elevation's work (``bindings/src/arrays.hpp``).
+
+    The blends and window rows saturate at the binding's release threshold.
+
+    Args:
+        interior (Sequence[int]): The multiplicities of the distinct knot values strictly inside
+            the domain of a clamped knot vector, in order.
+        degree (int): The degree.
+        increment (int): The degrees to add.
+
+    Returns:
+        ElevationWork: The estimated rows, averaged rows, blends and window rows.
+    """
+    return ElevationWork(*_t.elevation_work_estimate(list(interior), degree, increment))
+
+
+def elevation_kernel_counts(
+    knots: npt.NDArray[np.floating[Any]], degree: int, increment: int
+) -> ElevationWork:
+    """The elevation kernel's own counts of its work on a clamped knot vector.
+
+    Args:
+        knots (npt.NDArray[np.floating[Any]]): The clamped knot vector, counted in float64.
+        degree (int): The degree.
+        increment (int): The degrees to add.
+
+    Returns:
+        ElevationWork: The rows, averaged rows, blends and window rows the kernel counted.
+    """
+    counts = _t.elevation_kernel_counts(
+        np.ascontiguousarray(knots, dtype=np.float64), degree, increment
+    )
+    return ElevationWork(*(float(c) for c in counts))
+
+
+def elevate_degree_ops(b: Bspline, increments: Sequence[int]) -> float:
+    """The work estimate on which ``Bspline.elevate_degree`` releases the GIL.
+
+    Args:
+        b (Bspline): The B-spline.
+        increments (Sequence[int]): The increment per direction, as ``elevate_degree`` takes it.
+
+    Returns:
+        float: The estimated operations, compared with the release threshold.
+    """
+    fn: Any = _t.elevate_degree_ops if b.dtype == np.float64 else _t.elevate_degree_ops_f32
+    return float(fn(b._h, list(increments)))
+
+
+def derivative_keep_degree_ops(b: Bspline, direction: int) -> float:
+    """The work estimate on which ``Bspline.derivative(..., keep_degree=True)`` releases the GIL.
+
+    Args:
+        b (Bspline): The B-spline.
+        direction (int): The direction of the derivative.
+
+    Returns:
+        float: The estimated operations, compared with the release threshold.
+    """
+    fn: Any = (
+        _t.derivative_keep_degree_ops
+        if b.dtype == np.float64
+        else _t.derivative_keep_degree_ops_f32
+    )
+    return float(fn(b._h, direction))
 
 
 def _extraction_intervals(
@@ -1254,6 +1347,7 @@ __all__ = [
     "CARDINAL_BSPLINE",
     "CHANGE_BASIS_CACHE_MAX_DEGREE",
     "DENSE_FIEDLER_MAX",
+    "GIL_RELEASE_MIN_OPS",
     "LEGENDRE",
     "REDUCTION_CACHE_MAX_DEGREE",
     "_BERNSTEIN_TO_CARDINAL_MAX_DEGREE",
@@ -1263,6 +1357,7 @@ __all__ = [
     "_MAX_DIAGNOSED_CELLS",
     "_MAX_NAMED_CELLS",
     "EdgeReadings",
+    "ElevationWork",
     "LocateContext",
     "LocateThresholds",
     "SpectralInfo",
@@ -1306,7 +1401,11 @@ __all__ = [
     "coons_edge_pairs",
     "degree_elevate_1d",
     "degree_reduce_1d",
+    "derivative_keep_degree_ops",
+    "elevate_degree_ops",
+    "elevation_kernel_counts",
     "elevation_matrix",
+    "elevation_work_estimate",
     "empty_views",
     "evaluate_blossom_1d",
     "evaluate_blossom_1d_f32",

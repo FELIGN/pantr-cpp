@@ -84,7 +84,13 @@ import numpy.typing as npt
 import pytest
 
 from pantr._ext import ext
-from pantr._testing import oslo_rows, reduction_cache_clear
+from pantr._testing import (
+    GIL_RELEASE_MIN_OPS,
+    derivative_keep_degree_ops,
+    elevate_degree_ops,
+    oslo_rows,
+    reduction_cache_clear,
+)
 from pantr.bezier import Bezier, fit_bezier
 from pantr.bspline import (
     Bspline,
@@ -936,33 +942,33 @@ SETUPS: dict[str, _Sized] = {
     ),
     # The 4.5e6 + 3 knots, each read for the classes.
     "compute_uniform_subdivision_knots": lambda s: _subdivision_knots(4_500_000 * s),
-    # rest * (n + increment * intervals) + (rest + 2) * blends + 2 * rest * averaged = 3000 * (1000
-    # + 997) + 3002 * 1992 + 2 * 3000 * 1995, the blends ``elevation_blends`` and the averaged rows
-    # ``elevation_averaged_rows`` (``bindings/src/arrays.hpp``) count for a cubic on 997 uniform
-    # intervals.
+    # rest * (rows + 2 * averaged + (degree + 1) * averaged) = 3000 * (1997 + 2 * 1995 + 4 * 1995),
+    # the rows ``elevation_rows``, the averaging ``elevation_averaged_rows`` and the window resets
+    # (``elevation_ops``, ``bindings/src/arrays.hpp``) for a cubic on 997 uniform intervals, which
+    # reach the threshold without the walk of the blends.
     "elevate_degree": lambda s: _on_spline(
         3, [997, 997], 3 * s, lambda b: b.elevate_degree([1, 0])
     ),
-    # At high degree the blends dominate: 32 s * (220 + 200) + (32 s + 2) * 189468 + 2 * 32 s * 418
-    # for a degree-20 curve on 200 uniform intervals. Counting the stored rows alone, 32 s * 420,
-    # would keep the GIL over every scale this case grows to. The scale multiplies the coordinates
-    # by 32: the blends' count does not grow with them, so 2^22 operations (``gil_release_min_ops``)
-    # take 21 or more, and at s = 1 the estimate is 6482104, 1.55 times 2^22. At fewer, a build that
-    # reaches the floor at s = 1, a sanitized one, holds the GIL through the call.
+    # At high degree the blends dominate: 32 s * (420 + 2 * 418) + (32 s + 2) * 142875 blends + 32 s
+    # * 75306 window rows (``elevation_walk``) for a degree-20 curve on 200 uniform intervals.
+    # Counting the rows alone, 32 s * 420, would keep the GIL over every scale this case grows to.
+    # The scale multiplies the coordinates by 32: the blends' count does not grow with them, so 2^22
+    # operations (``gil_release_min_ops``) take 18 or more, and at s = 1 the estimate is 7307734,
+    # 1.74 times 2^22. At fewer, a build that reaches the floor at s = 1, a sanitized one, holds the
+    # GIL through the call.
     "elevate_degree degree 20": lambda s: _on_spline(
         20, [200], 32 * s, lambda b: b.elevate_degree(1)
     ),
-    # No blends (``elevation_blends`` counts none while every interior multiplicity exceeds the
-    # degree less 2, as on simple knots at degree 2), so the estimate is the stored rows and the
-    # averaging of the new control points, ``elevation_ops``: 3 s * (4003 + 20 * 4000) + 2 * 3 s *
-    # 920000 for a quadratic on 4000 uniform intervals raised by 20. Counting the rows alone
-    # would keep the GIL over every scale this case grows to.
+    # Few blends at degree 2, where a point inserts at most the missing copies of its two values:
+    # the rows, the averaging and the window resets alone reach the threshold, ``elevation_ops``:
+    # 3 s * (920040 + 2 * 920000 + 3 * 920000) for a quadratic on 4000 uniform intervals raised by
+    # 20. Counting the rows alone would keep the GIL over every scale this case grows to.
     "elevate_degree degree 2": lambda s: _on_spline(
         2, [4000], 3 * s, lambda b: b.elevate_degree(20)
     ),
     # As elevate_degree degree 20, for the degree-20 hodograph of a degree-21 curve on 200 uniform
-    # intervals re-elevated to degree 21: 2 * 32 s * 220 + 32 s * 420 + (32 s + 2) * 189468 blends +
-    # 2 * 32 s * 418. At s = 1 the estimate is 6496184, 1.55 times 2^22.
+    # intervals re-elevated to degree 21: 2 * 32 s * 220 + 32 s * 420 + (32 s + 2) * 142875 blends +
+    # 32 s * 75306 window rows + 2 * 32 s * 418. At s = 1 the estimate is 7321814, 1.75 times 2^22.
     "derivative keep_degree degree 21": lambda s: _on_spline(
         21, [200], 32 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
@@ -977,8 +983,9 @@ SETUPS: dict[str, _Sized] = {
     # 2 * rest * (n - 1) = 2 * 3300 * 1099, along direction 1, which flattens the net (a
     # transposed copy) and restores it.
     "derivative": lambda s: _on_spline(3, [1097, 1097], 3 * s, lambda b: b.derivative(1)),
-    # As derivative, plus rest * (n - 1 + intervals) for the elevation: 2700 * (2 * 899 + 1796).
-    # ``elevation_blends`` counts no blends for the quadratic hodograph on simple knots.
+    # As derivative, plus the hodograph's elevation: rest * (n - 1 + intervals + 2 * averaged +
+    # window rows) + (rest + 2) * blends = 2700 * (2 * 899 + 1796 + 2 * 1794 + 5382) + 2702 * 2688
+    # for the quadratic hodograph on simple knots (``elevation_walk``).
     "derivative keep_degree": lambda s: _on_spline(
         3, [897, 897], 3 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
@@ -992,11 +999,10 @@ SETUPS: dict[str, _Sized] = {
     # searched for in the union of them all (``std::lower_bound``, at least floor(log2(M + 1))
     # comparisons over M >= 499999 entries): 2 * 499999 * 18.
     "make_compat knots": lambda s: _make_compat((1, [500_000 * s]), (1, [500_000 * s])),
-    # The quadratic surface is elevated, ``rest * (n + intervals)`` per direction (with no blends
-    # counted: ``elevation_blends`` counts none at degree 2 on simple knots) and the averaging of
-    # its new control points, 2 * 2406 * 1600 per direction, and the cubic then receives a copy of
-    # each of its 799 interior knots: 2 * (2406 * 1602 + 2 * 2406 * 1600 + 2409 * (1602 * 4 - 12)),
-    # with the merge's searches beside them.
+    # The quadratic surface is elevated, its rows, averaging and window resets per direction
+    # (``elevation_ops``, which reach the threshold without the walk of the blends), and the cubic
+    # then receives a copy of each of its 799 interior knots: 2 * (2406 * (1602 + 2 * 1600 + 3 *
+    # 1600) + 2409 * (1602 * 4 - 12)), with the merge's searches beside them.
     "make_compat elevated": lambda s: _make_compat((3, [800, 800]), (2, [800, 800]), rank=3 * s),
     # make_compat's estimate (above) for surfaces of 500^2 and 501^2 intervals, plus twice their
     # two nets, stacked and copied.
@@ -1015,9 +1021,9 @@ SETUPS: dict[str, _Sized] = {
     # net alone, without the knot removal, is below the threshold.
     "join curves": lambda s: _join([1_200_000], rank=3 * s),
     # As elevate_degree degree 20, for the degree-19 half, of 200 intervals, of a curve on 400
-    # uniform intervals, elevated by one to join the degree-20 half: 32 s * (219 + 200) + (32 s + 2)
-    # * 163522 blends + 2 * 32 s * 417 averaged rows, and 4 * 32 s * 220 for the joined net.
-    # At s = 1 the estimate is 5628004, 1.34 times 2^22.
+    # uniform intervals, elevated by one to join the degree-20 half: 32 s * (419 + 2 * 417) +
+    # (32 s + 2) * 127093 blends + 32 s * 67740 window rows, and 4 * 32 s * 220 for the joined net.
+    # At s = 1 the estimate is 6557098, 1.56 times 2^22.
     "join elevated": lambda s: _join_elevated(400, rank=32 * s),
     # Two inputs of one degree past the binomial envelope (61): no elevation is asked, so each call
     # does its ordinary work, and its estimate counts it.
@@ -1699,12 +1705,12 @@ SHORT_CALLS: dict[str, _Setup] = {
     # out (no space construction releases the GIL), costs several times the merge.
     "insert_knots_space": _inserted_space(20_000, 10_000, periodic=True),
     "compute_uniform_subdivision_knots": _subdivision_knots(100_000),
-    "elevate_degree": _on_spline(3, [140, 140], 3, lambda b: b.elevate_degree([1, 0])),
+    "elevate_degree": _on_spline(3, [78, 78], 3, lambda b: b.elevate_degree([1, 0])),
     "Bspline.reduce_degree": _on_spline(3, [40, 40], 3, lambda b: b.reduce_degree([1, 0])),
     "remove_knots": _remove_knots(97, 4),
     "derivative": _on_spline(3, [197, 197], 3, lambda b: b.derivative(1)),
     "derivative keep_degree": _on_spline(
-        3, [147, 147], 3, lambda b: b.derivative(0, keep_degree=True)
+        3, [88, 88], 3, lambda b: b.derivative(0, keep_degree=True)
     ),
     # Knots that do not nest: each receives about 120, the estimate counts the one of difference.
     "refine_to_common_space_1d": _refine_to_common(3, 120, 121, 97),
@@ -1881,6 +1887,48 @@ def test_short_call_keeps_the_gil(name: str) -> None:
     assert fastest < 0.5 * _SWITCH_INTERVAL, f"{name}: fastest {fastest:.4f} s under contention"
 
 
+# Refused calls whose estimate the binding reads off the arguments, each with the same call one
+# step short of the refusal: (input, estimate of the refused call, estimate of the accepted one).
+# SHORT_CALLS times these refusals, which tells an over-estimate only where a core is free for its
+# spinner within a refusal of some tens of microseconds; the estimates themselves are read without
+# timing, whatever the host's load.
+_REFUSED_ESTIMATES: dict[
+    str, tuple[Callable[[], Bspline], Callable[[Bspline], float], Callable[[Bspline], float]]
+] = {
+    "elevate_degree above the degree limit": (
+        lambda: _spline(3, [997, 997], 3),
+        lambda b: elevate_degree_ops(b, [ELEVATION_MAX_DEGREE - 2, 0]),
+        lambda b: elevate_degree_ops(b, [ELEVATION_MAX_DEGREE - 3, 0]),
+    ),
+    "elevate_degree negative increment": (
+        lambda: _spline(3, [997, 997], 3),
+        lambda b: elevate_degree_ops(b, [1, -1]),
+        lambda b: elevate_degree_ops(b, [1, 0]),
+    ),
+    "derivative keep_degree direction out of range": (
+        lambda: _spline(3, [897, 897], 3),
+        lambda b: derivative_keep_degree_ops(b, 5),
+        lambda b: derivative_keep_degree_ops(b, 0),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(_REFUSED_ESTIMATES))
+def test_a_refused_elevation_estimates_no_work(name: str) -> None:
+    """A call refused before any work estimates none, where the accepted call reaches the threshold.
+
+    Oracle: the binding's documented refusals (``elevate_ops`` and ``derivative_keep_degree_ops``,
+    ``bindings/src/bspline_modify.cpp``), which count no work; the accepted call beside each shows
+    that the input would release the GIL, so a zero there is the refusal's. Bug caught: an estimate
+    that counts the work of a refused increment or direction, which releases the GIL around a
+    refusal and costs the caller a switch interval.
+    """
+    build, refused, accepted = _REFUSED_ESTIMATES[name]
+    b = build()
+    assert refused(b) == 0.0
+    assert accepted(b) >= GIL_RELEASE_MIN_OPS
+
+
 # How many times as long as the refusal of an elevation by one the refusal of ``_MANY_STEPS`` may
 # take: a heuristic margin, not derived. The refusal reads the knots once whatever the
 # increment, so the two differ by the noise of one call, where an estimate that walks the knots at
@@ -1906,9 +1954,9 @@ def test_the_estimate_of_an_elevation_does_not_walk_the_knots_at_every_step() ->
     """A refusal after the estimate takes as long at ``_MANY_STEPS`` as at one.
 
     A quadratic of 200000 uniform intervals on unclamped knots is refused in one pass over its
-    knots, after the estimate, which runs first and holds the GIL. Its interior knots are simple,
-    so each multiplicity exceeds the degree less 2 and no blend is counted at any increment: the
-    estimate must not walk the knots to find that out. Oracle: the call's own duration at an
+    knots, after the estimate, which runs first and holds the GIL. Past the first few increments its
+    rows and averaging alone reach the threshold: the estimate must return on them without walking
+    the knots at every step. Oracle: the call's own duration at an
     increment of 1, where the estimate walks one step. Bug caught: a walk of the knots at each of
     the ``_MANY_STEPS`` steps, which holds the GIL for as long as the refusal takes.
     """
