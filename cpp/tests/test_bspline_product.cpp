@@ -2717,8 +2717,10 @@ TEST_CASE_TEMPLATE("oslo_rows_product: the banded rows of a product of two Oslo 
   // the first times the rows of the second from `b_first_row`, as `ghost_to_open` chains them.
   // The second refines an unclamped knot vector, so its first rows start before column 0. Each
   // entry of the banded product sums three products of entries in `[0, 1]` whose partial sums stay
-  // in `[0, 1]` (the rows are non-negative and the first matrix's rows sum to 1), five roundings in
-  // `T`: the tolerance is `5 u`. The knots are not dyadic, so the entries are rounded.
+  // in `[0, 1]` (the rows are non-negative and the first matrix's rows sum to 1), at most five
+  // roundings in `T`, `5 u`. The oracle sums the same three terms in double (its other terms are
+  // exact zeros), at most `5 u_double` more: the tolerance is their sum. The knots are not
+  // dyadic, so the entries are rounded.
   const int p = 2;
   const std::vector<T> ghost = cast_all<T>({-0.3, -0.1, 0.0, 0.3, 0.5, 0.7, 1.0, 1.1, 1.3});
   const std::vector<T> inter =
@@ -2752,7 +2754,7 @@ TEST_CASE_TEMPLATE("oslo_rows_product: the banded rows of a product of two Oslo 
       .width = static_cast<Eigen::Index>(chain.alphas.shape()[1]),
       .cols = n_ghost};
   const la::RowMatrix<T> got = la::detail::to_dense<T>(view);
-  const double tol = 5.0 * unit_roundoff<T>();
+  const double tol = 5.0 * unit_roundoff<T>() + 5.0 * unit_roundoff<double>();
   for (Eigen::Index i = 0; i < rows; ++i) {
     for (Eigen::Index j = 0; j < n_ghost; ++j) {
       CAPTURE(i);
