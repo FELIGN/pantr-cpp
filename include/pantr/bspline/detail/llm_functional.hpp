@@ -21,8 +21,8 @@
 ///     contraction adds `K` roundings per direction.
 /// Over the directions `d` of a tensor product, the coefficient is off by at most
 /// `prod_d (1 + rho'_d) - 1 + gamma_{1 + sum_d K_d} prod_d L_d` times `C`
-/// (`llm_reproduction_bound`). An underflow in `B` is not counted: it is an absolute error of the
-/// smallest normal number, times `L`.
+/// (`llm_reproduction_bound`). An underflow is not counted, nor is any error of the samples beyond
+/// that one rounding: an error `e` in each sample adds up to `prod_d L_d e`.
 ///
 /// **Why the box.** `L` is at least the coefficient of `B_j` in any spline bounded by 1 on the box.
 /// On one interval that coefficient is an extrapolation, to knots up to `degree / 2` intervals
@@ -414,11 +414,11 @@ struct LlmFunctional {
 /// The `K` interpolation points of a box: a blend of two sets of averages of the knots.
 ///
 /// Take the box's knots with both ends repeated `degree + 1` times, and let point `k` be the mean
-/// of the `degree + 2` knots that bound its `k`-th B-spline's support. It lies strictly inside that
-/// support, so the system is non-singular (Schoenberg and Whitney), and strictly inside the box.
-/// The means are taken of the knots themselves and of their angles `t` in
-/// `x = lo + (hi - lo) sin^2(t / 2)`, which gives the Chebyshev points of the second kind where the
-/// box has no knot inside; both sets, and any blend, keep the property.
+/// of the `degree + 2` knots of its `k`-th B-spline. In exact arithmetic it lies strictly inside
+/// that function's support, so the system is non-singular (Schoenberg and Whitney), and strictly
+/// inside the box. The means are taken of the knots themselves and of their angles `t` in `x = lo +
+/// (hi - lo) sin^2(t / 2)`, which gives the roots of the Chebyshev polynomial of the second kind
+/// `U_{degree + 1}` where the box has no knot inside; both sets, and any blend, keep the property.
 ///
 /// Args:
 ///     axis (const LlmAxis&): The direction.
@@ -560,7 +560,7 @@ template <class Accepts>
   return value_error("The quasi-interpolant cannot reproduce the splines of a space of " + what +
                      ": the rounding bound of a coefficient, " + py_repr(bound) +
                      " times the largest, exceeds its accuracy, " + py_repr(llm_accuracy) +
-                     "; on these breakpoints it cannot past degree " + std::to_string(limit) +
+                     "; on these breakpoints it cannot do so past degree " + std::to_string(limit) +
                      " (the highest lower degree it accepts).");
 }
 

@@ -1549,14 +1549,15 @@
 ### Fixed
 - **`quasi_interpolate_bspline` and `quasi_interpolate_thb_spline` reproduce the space at high
   degree, or refuse it** (issue #212). Each coefficient was read from samples in one knot interval,
-  an extrapolation whose rounding grows faster than exponentially with the degree, so both returned
-  a spline far from a function of the space, without a word, from a moderate degree on uniform
-  knots. A coefficient is now read from as many intervals of the function's support as its rounding
-  needs, and each coefficient of a spline of the space comes back to within `2**-17` times the
-  largest. Where no choice tried is that accurate, a `ValueError` names the degree past which the
-  space is refused; the limit is lower in several directions, and next to a refinement of a THB
-  space. A function that needs one interval keeps its sample points, so results at low degree change
-  by rounding only; from the degree where one interval is not enough, `func` is sampled at other
+  an extrapolation whose rounding grows, on uniform knots, faster than exponentially with the
+  degree, so both returned a spline far from a function of the space, without a word, from a
+  moderate degree on. A coefficient is now read from as many intervals of the function's support as
+  its rounding needs, and each coefficient of a spline of the space, sampled in double precision,
+  comes back to within `2**-17` times the largest. Where no choice tried is that accurate, a
+  `ValueError` names the degree past which the space is refused; the limit is lower in several
+  directions, and next to a refinement of a THB space. A function that needs one interval keeps its
+  sample points, so results at low degree change by rounding only; from the degree where one
+  interval is not enough, lower in several directions than in one, `func` is sampled at other
   points, and at more of them. The distributed forms take the same points and refuse the same
   spaces, on every rank, before `func` is called.
 - **`insert_knots`, `elevate_degree`, `reduce_degree`, `remove_knots` and `reverse` keep the

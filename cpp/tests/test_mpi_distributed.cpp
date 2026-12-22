@@ -1936,7 +1936,7 @@ double qi_lambda(const bs::BsplineSpace<T>& space, double& orders, double& weigh
     const bs::detail::LlmDirection dir = bs::detail::llm_direction(
         bs::detail::llm_axis<T>(s),
         bs::detail::llm_greville<T>(s.knots(), s.degree(), s.num_basis(), s.periodic(), s.domain()),
-        limits[d], degrees, bs::detail::LlmPolicy::refuse);
+        limits[d], degrees);
     const std::size_t order = dir.weights.shape()[1];
     double worst = 0.0;
     for (std::size_t j = 0; j < dir.weights.shape()[0]; ++j) {
@@ -2719,13 +2719,13 @@ void check_refused_on_every_rank(const Space& space, std::size_t n_cells,
   Owners owner(n_cells, 0);
   std::fill(owner.begin() + static_cast<std::ptrdiff_t>(n_cells / 2), owner.end(), 1);
   const gr::Partition part(owner, 3);  // rank 2 owns nothing
-  struct Outcome {
+  struct Refusal {
     std::string message;
     bool called = false;
   };
-  const std::vector<Outcome> ranks = mt::run_ranks<Outcome>(3, [&](mt::HubComm comm) {
+  const std::vector<Refusal> ranks = mt::run_ranks<Refusal>(3, [&](mt::HubComm comm) {
     const auto ds = mp::distribute(space, part, comm);
-    Outcome out;
+    Refusal out;
     try {
       static_cast<void>(
           mp::quasi_interpolate_distributed(ds, comm, [&](pantr::mdview<const double, 2> pts) {
@@ -2738,7 +2738,7 @@ void check_refused_on_every_rank(const Space& space, std::size_t n_cells,
     return out;
   });
   REQUIRE(ranks.size() == 3);
-  for (const Outcome& r : ranks) {
+  for (const Refusal& r : ranks) {
     CHECK(r.message == serial_message);
     CHECK_FALSE(r.called);
   }

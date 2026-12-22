@@ -2867,7 +2867,7 @@ TEST_CASE_TEMPLATE("QuasiInterpolation: a high degree is reproduced within the s
   }
   SUBCASE("2D, mixed degrees, one direction wide") {
     CHECK(check_within_stated_bound<T>(
-        {Dir{clamped(12, inner_breaks(8)), 12}, Dir{clamped(2, {0.5}), 2}}, 310));
+        {Dir{clamped(11, inner_breaks(6)), 11}, Dir{clamped(1, {}), 1}}, 310));
   }
 }
 
@@ -2877,7 +2877,7 @@ TEST_CASE("QuasiInterpolation: a refused space names the highest lower degree th
   const auto check = [](const auto& space_at, int degree) {
     const std::string message = refusal_of(space_at(degree));
     INFO(message);
-    const std::string mark = "it cannot past degree ";
+    const std::string mark = "it cannot do so past degree ";
     const std::size_t at = message.find(mark);
     REQUIRE(at != std::string::npos);
     const int limit = std::stoi(message.substr(at + mark.size()));
@@ -2907,6 +2907,11 @@ TEST_CASE("QuasiInterpolation: a refused space names the highest lower degree th
   }
   SUBCASE("periodic") {
     check([](int p) { return space_of<double>({Dir{periodic_knots(32, p), p, true}}); }, 31);
+  }
+  SUBCASE("2D, one direction making up for the other") {
+    // Refused within the shares of `llm_limits` alone; the THB operator accepts the same space.
+    CHECK(accepted(space_of<double>(
+        {Dir{clamped(24, inner_breaks(5)), 24}, Dir{clamped(5, inner_breaks(5)), 5}})));
   }
   SUBCASE("2D, the other direction's degree kept while it is the lower") {
     check(
@@ -2953,16 +2958,17 @@ TEST_CASE("QuasiInterpolation: a window's functions of whole support sample as i
   const std::vector<double> cut(knots.begin() + 20 - p, knots.begin() + 50 + 2 * p + 1);
   const bs::BsplineSpace<double> window = space_of<double>({Dir{cut, p}});
   const bs::QuasiInterpolation<double> whole(full);
-  const auto part = bs::QuasiInterpolation<double>::of_window(window);
+  const auto part = bs::QuasiInterpolation<double>::of_window(window, whole);
   const NdArray<double> a = whole.points();
   const NdArray<double> b = part.points();
+  // Bug caught: border functions taking wider boxes, by which every function's block was padded.
+  REQUIRE(part.block() == whole.block());
   std::size_t checked = 0;
   for (std::size_t j = 20; j < 50; ++j) {
     const std::size_t local = j - 20 + static_cast<std::size_t>(p);
     REQUIRE(local < part.num_functions());
-    const std::size_t shared = (std::min)(whole.block(), part.block());
-    for (std::size_t k = 0; k < shared; ++k) {
-      CHECK(a.data()[j * whole.block() + k] == b.data()[local * part.block() + k]);
+    for (std::size_t k = 0; k < whole.block(); ++k) {
+      CHECK(a.data()[j * whole.block() + k] == b.data()[local * whole.block() + k]);
     }
     ++checked;
   }

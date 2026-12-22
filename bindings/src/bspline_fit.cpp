@@ -327,11 +327,12 @@ void def_qi(nb::module_& m, const char* name) {
           nb::arg("space"))
       .def_static(
           "of_window",
-          [](const bspline::BsplineSpace<T>& space) {
+          [](const bspline::BsplineSpace<T>& space, const QI& whole) {
             const ReleaseIfLong release(bspline::detail::llm_build_ops(space));
-            return QI::of_window(space);
+            return QI::of_window(space, whole);
           },
-          nb::arg("space"), "The functionals of a rank's window of a space already accepted.")
+          nb::arg("space"), nb::arg("whole"),
+          "The functionals of a rank's window of the space of `whole`.")
       .def(
           "points",
           [](const QI& q) {

@@ -430,11 +430,12 @@ void def_quasi_interpolation(nb::module_& m, const char* name) {
           nb::arg("space"), "Choose each function's leaf cell and build its points and weights.")
       .def_static(
           "of_window",
-          [](const S& space) {
+          [](const S& space, const Q& whole) {
             const ReleaseGil release(functionals_release(space));
-            return Q::of_window(space);
+            return Q::of_window(space, whole);
           },
-          nb::arg("space"), "The same for a rank's window of a space already accepted.")
+          nb::arg("space"), nb::arg("whole"),
+          "The same for a rank's window of the space of `whole`.")
       .def(
           "points", [](const Q& q) { return to_numpy(q.points()); },
           "The sample points `(num_functions * block, dim)`.")

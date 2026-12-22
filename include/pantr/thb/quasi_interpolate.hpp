@@ -109,9 +109,9 @@ inline void contract_block(const double* values, const double* weights, const st
 ///
 /// Per direction, the functional samples that leaf cell alone wherever its rounding is within
 /// `bspline::detail::llm_limits`; otherwise the box grows from the cell over level-`l` leaf cells
-/// of the support (`grown_box`), in the directions that need it. A function that has too few such
-/// cells in one direction for that direction's limit takes, in every direction, the functional of
-/// smallest norm, which can make up for it.
+/// of the support (`grown_box`), in the directions that need it. A function whose bound still
+/// exceeds the accuracy takes, in every direction, the functional of smallest norm found, by which
+/// one direction can make up for another.
 ///
 /// The points are listed function by function (in global dof order), each function's `block()`
 /// points as the tensor grid of its per-direction points, in C order (the last direction fastest).
@@ -144,12 +144,12 @@ class THBQuasiInterpolation {
   ///     index_error: A function is not among the functions of its leaf cell's block (the
   ///         precondition `bspline::detail::llm_target` checks).
   explicit THBQuasiInterpolation(THBSplineSpace<T> space)
-      : THBQuasiInterpolation(std::move(space), Policy::refuse) {
+      : THBQuasiInterpolation(std::move(space), nullptr) {
     if (!(bound_ <= bspline::detail::llm_accuracy)) {
       const std::span<const int> degrees = space_.degrees();
       const int limit = bspline::detail::llm_degree_limit(
           *std::max_element(degrees.begin(), degrees.end()), [this](int q) {
-            const THBQuasiInterpolation lowered(lowered_space(q), Policy::refuse);
+            const THBQuasiInterpolation lowered(lowered_space(q), nullptr);
             return lowered.bound_ <= bspline::detail::llm_accuracy;
           });
       throw bspline::detail::llm_refusal(degrees, bound_, limit);
@@ -163,13 +163,14 @@ class THBQuasiInterpolation {
   /// accurate one.
   ///
   /// Args:
-  ///     window (THBSplineSpace<T>): The window. The caller has built `THBQuasiInterpolation` of
-  ///         the space it is cut from, which does refuse.
+  ///     window (THBSplineSpace<T>): The window.
+  ///     whole (const THBQuasiInterpolation&): The functionals of the space it is cut from.
   ///
   /// Raises:
   ///     state_error, index_error: As the constructor.
-  [[nodiscard]] static THBQuasiInterpolation of_window(THBSplineSpace<T> window) {
-    return THBQuasiInterpolation(std::move(window), Policy::keep);
+  [[nodiscard]] static THBQuasiInterpolation of_window(THBSplineSpace<T> window,
+                                                       const THBQuasiInterpolation& whole) {
+    return THBQuasiInterpolation(std::move(window), &whole);
   }
 
   /// Get the target space. Holds: a reference valid while the object lives.
@@ -178,8 +179,9 @@ class THBQuasiInterpolation {
   /// Get the bound on the error of a coefficient of a THB spline of the space, relative to the
   /// spline's largest coefficient, when the samples are its values rounded once.
   ///
-  /// The derivation is in `bspline/detail/llm_functional.hpp`. At most
-  /// `bspline::detail::llm_accuracy`, but for a window.
+  /// At most `bspline::detail::llm_accuracy`; the derivation is in
+  /// `bspline/detail/llm_functional.hpp`. For a window, that of the space it is cut from, which
+  /// holds for the functions whose whole support lies in the window.
   [[nodiscard]] double reproduction_bound() const noexcept { return bound_; }
 
   /// Get the number of samples per function: `prod(degree + 1)` where every function samples one
@@ -289,11 +291,12 @@ class THBQuasiInterpolation {
 
  private:
   using Functional = bspline::detail::LlmFunctional;
-  using Policy = bspline::detail::LlmPolicy;
 
-  // The constructor's work. With `Policy::refuse` it stops at the first function whose bound
-  // exceeds the accuracy, `bound_` then saying so and the tables left empty.
-  THBQuasiInterpolation(THBSplineSpace<T> space, Policy policy) : space_(std::move(space)) {
+  // The constructor's work. `whole` is null, or the functionals of the space that `space` is a
+  // window of. When null, it stops at the first function whose bound exceeds the accuracy, `bound_`
+  // then saying so and the tables left empty.
+  THBQuasiInterpolation(THBSplineSpace<T> space, const THBQuasiInterpolation* whole)
+      : space_(std::move(space)) {
     const std::size_t d = space_.dim();
     const auto n = static_cast<std::size_t>(space_.num_total_basis());
     const auto levels = static_cast<std::size_t>(space_.num_levels());
@@ -386,6 +389,8 @@ class THBQuasiInterpolation {
       const std::vector<std::int64_t> cell = grid.cell_multi_index(leaf_[dof]);
       // `multi` is the function's index in its level's space, not a global dof.
       const std::span<const std::int64_t> function(multi.data() + dof * d, d);
+      const auto at = static_cast<std::ptrdiff_t>(dof * d);
+      const auto step = static_cast<std::ptrdiff_t>(d);
       std::vector<std::uint8_t> widen(d, 0);
       for (std::size_t k = 0; k < d; ++k) {
         const auto [it, fresh] =
@@ -426,15 +431,37 @@ class THBQuasiInterpolation {
       }
       double bound = bound_of();
       if (!(bound <= bspline::detail::llm_accuracy)) {
+        const std::vector<const Functional*> first(chosen.begin() + at, chosen.begin() + at + step);
         widen.assign(d, 1);
         choose(2);
-        bound = bound_of();
+        const double smallest = bound_of();
+        // The box that grows in every direction can be the narrower one in a direction that needed
+        // it, so the first choice may be the better.
+        if (smallest < bound) {
+          bound = smallest;
+        } else {
+          std::copy(first.begin(), first.end(), chosen.begin() + at);
+        }
+      }
+      if (whole != nullptr) {
+        // A function that takes more samples than any does in the larger space has lost part of its
+        // support: its coefficient is not the window's to compute, and it stays on one cell.
+        for (std::size_t k = 0; k < d; ++k) {
+          if (chosen[dof * d + k]->points.size() > whole->orders_[k]) {
+            chosen[dof * d + k] =
+                &known[{level, k}].at({function[k], cell[k], cell[k], cell[k], 0});
+          }
+        }
+        continue;
       }
       bound_ = (std::max)(bound_, bound);
-      if (policy == Policy::refuse && !(bound <= bspline::detail::llm_accuracy)) {
+      if (!(bound <= bspline::detail::llm_accuracy)) {
         bound_ = bound;
         return;
       }
+    }
+    if (whole != nullptr) {
+      bound_ = whole->bound_;
     }
 
     for (const int p : space_.degrees()) {
@@ -532,7 +559,7 @@ class THBQuasiInterpolation {
       std::vector<T> narrow(knots.size());
       std::transform(knots.begin(), knots.end(), narrow.begin(),
                      [](double t) { return static_cast<T>(t); });
-      dirs.emplace_back(narrow, q, false, false);
+      dirs.push_back(bspline::BsplineSpace1D<T>::from_state(narrow, q, false, s.tolerance()));
       if (regularity[k]) {
         regularity[k] = (std::min)(*regularity[k], q - 1);
       }

@@ -1631,8 +1631,8 @@ class QuasiInterpolationF64:
 
     def __init__(self, space: BsplineSpaceF64) -> None: ...
     @staticmethod
-    def of_window(space: BsplineSpaceF64) -> QuasiInterpolationF64:
-        """The functionals of a rank's window of a space already accepted."""
+    def of_window(space: BsplineSpaceF64, whole: QuasiInterpolationF64) -> QuasiInterpolationF64:
+        """The functionals of a rank's window of the space of `whole`."""
 
     def points(self) -> NDArray[numpy.float64]:
         """Every sample point, `(M, dim)` float64."""
@@ -1651,8 +1651,8 @@ class QuasiInterpolationF32:
 
     def __init__(self, space: BsplineSpaceF32) -> None: ...
     @staticmethod
-    def of_window(space: BsplineSpaceF32) -> QuasiInterpolationF32:
-        """The functionals of a rank's window of a space already accepted."""
+    def of_window(space: BsplineSpaceF32, whole: QuasiInterpolationF32) -> QuasiInterpolationF32:
+        """The functionals of a rank's window of the space of `whole`."""
 
     def points(self) -> NDArray[numpy.float64]:
         """Every sample point, `(M, dim)` float64."""
@@ -2073,8 +2073,10 @@ class THBQuasiInterpolationF64:
         """Choose each function's leaf cell and build its points and weights."""
 
     @staticmethod
-    def of_window(space: THBSplineSpaceF64) -> THBQuasiInterpolationF64:
-        """The same for a rank's window of a space already accepted."""
+    def of_window(
+        space: THBSplineSpaceF64, whole: THBQuasiInterpolationF64
+    ) -> THBQuasiInterpolationF64:
+        """The same for a rank's window of the space of `whole`."""
 
     def points(self) -> NDArray[numpy.float64]:
         """The sample points `(num_functions * block, dim)`."""
@@ -2095,8 +2097,10 @@ class THBQuasiInterpolationF32:
         """Choose each function's leaf cell and build its points and weights."""
 
     @staticmethod
-    def of_window(space: THBSplineSpaceF32) -> THBQuasiInterpolationF32:
-        """The same for a rank's window of a space already accepted."""
+    def of_window(
+        space: THBSplineSpaceF32, whole: THBQuasiInterpolationF32
+    ) -> THBQuasiInterpolationF32:
+        """The same for a rank's window of the space of `whole`."""
 
     def points(self) -> NDArray[numpy.float64]:
         """The sample points `(num_functions * block, dim)`."""

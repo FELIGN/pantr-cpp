@@ -109,14 +109,14 @@ def quasi_interpolate_bspline_distributed(
 
     # Refuses a space of too high a degree on every rank alike, before any of them reaches the
     # collective below. A window cannot tell: its border functions have lost part of their support.
-    _functionals(global_space)
+    whole = _functionals(global_space)
 
     local = distributed_space.local
     if local is not None:
         # local.space is BsplineSpace because global_space is BsplineSpace (checked above).
         assert isinstance(local.space, BsplineSpace)
         # Run serial LLM QI on the windowed local space.
-        local_bspline = _interpolate(func, local.space, _functionals(local.space, window=True))
+        local_bspline = _interpolate(func, local.space, _functionals(local.space, whole))
         # Flatten control points to (n_local_dofs, rank_dim); shape is (*num_basis, rank_dim).
         cp = np.asarray(local_bspline.control_points, dtype=np.float64)
         cp_flat = np.ascontiguousarray(cp.reshape(local.space.num_total_basis, -1))

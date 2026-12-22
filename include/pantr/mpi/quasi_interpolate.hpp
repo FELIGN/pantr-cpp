@@ -187,12 +187,12 @@ template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] bspline::Bspline<T> quasi_interpolate_distributed(
     const DistributedSpace<bspline::BsplineSpace<T>>& ds, const C& comm, F&& f) {
-  static_cast<void>(bspline::QuasiInterpolation<T>(ds.global_space()));  // refuses on every rank
+  const bspline::QuasiInterpolation<T> whole(ds.global_space());  // refuses on every rank
   OwnedCoefficients mine{{}, {}, 1, false};
   if (ds.local()) {
     const auto& local = *ds.local();
-    const bspline::Bspline<T> b =
-        bspline::quasi_interpolate(bspline::QuasiInterpolation<T>::of_window(local.space), f);
+    const bspline::Bspline<T> b = bspline::quasi_interpolate(
+        bspline::QuasiInterpolation<T>::of_window(local.space, whole), f);
     const auto cp = b.control_points();
     const std::size_t n_local = local.local_to_global_dof.size();
     std::vector<double> c(cp.size());
@@ -234,11 +234,11 @@ template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] thb::THBSpline<T> quasi_interpolate_distributed(
     const DistributedSpace<thb::THBSplineSpace<T>>& ds, const C& comm, F&& f) {
-  static_cast<void>(thb::THBQuasiInterpolation<T>(ds.global_space()));  // refuses on every rank
+  const thb::THBQuasiInterpolation<T> whole(ds.global_space());  // refuses on every rank
   OwnedCoefficients mine{{}, {}, 1, true};
   if (ds.local()) {
     const auto& local = *ds.local();
-    const auto qi = thb::THBQuasiInterpolation<T>::of_window(local.space);
+    const auto qi = thb::THBQuasiInterpolation<T>::of_window(local.space, whole);
     const NdArray<double> pts = qi.points();
     const NdArray<double> values = f(pts.template view<2>());
     const std::size_t m = pts.shape()[0];

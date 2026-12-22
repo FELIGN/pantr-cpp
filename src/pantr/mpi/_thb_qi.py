@@ -119,7 +119,7 @@ def quasi_interpolate_thb_spline_distributed(
 
     # Refuses a space of too high a degree on every rank alike, before any of them reaches the
     # collective below. A window cannot tell: its border functions have lost part of their support.
-    _functionals(global_space)
+    whole = _functionals(global_space)
 
     local = distributed_space.local
     if local is not None:
@@ -129,7 +129,7 @@ def quasi_interpolate_thb_spline_distributed(
         # coefficients per active dof already: (num_total_basis,) scalar or
         # (num_total_basis, rank) vector.  That rank is kept, so scalar funcs stay scalar,
         # matching the serial quasi-interpolant.
-        local_thb = _interpolate(func, local.space, _functionals(local.space, window=True))
+        local_thb = _interpolate(func, local.space, _functionals(local.space, whole))
         cp = np.ascontiguousarray(local_thb.control_points, dtype=np.float64)
         local_to_global = np.ascontiguousarray(local.local_to_global_dof, dtype=np.int64)
         owned_mask = np.ascontiguousarray(local.owned_dof_mask, dtype=np.bool_)

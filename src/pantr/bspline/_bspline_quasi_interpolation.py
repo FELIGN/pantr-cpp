@@ -11,9 +11,9 @@ coefficients and the operator is a projector onto the spline space (``Q B_β = B
 
 The run is one interval where the rounding of that functional is small enough, and wider
 where it is not: from one interval the coefficient is an extrapolation, whose rounding
-grows faster than exponentially with the degree.  A space for which no run tried is
-accurate enough is refused (``include/pantr/bspline/detail/llm_functional.hpp`` derives
-the bound).
+grows quickly with the degree (on uniform knots, faster than exponentially).  A space for
+which no run tried is accurate enough is refused
+(``include/pantr/bspline/detail/llm_functional.hpp`` derives the bound).
 
 The tensor-product operator is built and applied in C++
 (``include/pantr/bspline/quasi_interpolate.hpp``): it lists the points to sample, this module
@@ -96,14 +96,17 @@ def _evaluate_func(
 # ---------------------------------------------------------------------------
 
 
-def _functionals(space: BsplineSpace, *, window: bool = False) -> Any:  # noqa: ANN401
+def _functionals(
+    space: BsplineSpace,
+    whole: Any = None,  # noqa: ANN401
+) -> Any:  # noqa: ANN401
     """Build the compiled local functionals of a space.
 
     Args:
         space (BsplineSpace): The space.
-        window (bool): Whether ``space`` is a rank's window of a space whose own functionals
-            were built without a refusal.  A function on the window's border has lost part of
-            its support, so a window is not refused.  Defaults to False.
+        whole (Any): The functionals of the space that ``space`` is a rank's window of.  A
+            function on the window's border has lost part of its support, so a window is not
+            refused.  Defaults to None: ``space`` is no window.
 
     Returns:
         Any: The compiled object (untyped: one class per dtype).
@@ -115,7 +118,7 @@ def _functionals(space: BsplineSpace, *, window: bool = False) -> Any:  # noqa: 
         # The previous release's message (NumPy's, from stacking no direction's points).
         raise ValueError("need at least one array to stack")
     cls = _cpp.QuasiInterpolationF32 if space.dtype == np.float32 else _cpp.QuasiInterpolationF64
-    return cls.of_window(space._h) if window else cls(space._h)
+    return cls(space._h) if whole is None else cls.of_window(space._h, whole)
 
 
 def _interpolate(
@@ -160,10 +163,13 @@ def quasi_interpolate_bspline(
 
     In floating point, each coefficient of a spline of the space comes back to within
     ``2**-17`` (``get_default(np.float32)`` of :mod:`pantr.tolerance`) times the spline's
-    largest coefficient, plus the cast to ``space.dtype``.  At low degree the error is far
-    smaller.  The rounding of the functionals grows with the degree, so past some degree,
-    which depends on the knots and falls with the number of directions, the bound on it
-    exceeds that accuracy and the space is refused.
+    largest coefficient, plus the cast to ``space.dtype``, when ``func`` returns its values
+    accurate to double precision.  At low degree the error is far smaller.  The rounding of the
+    functionals grows with the degree, so past some degree, which depends on the knots and falls
+    with the number of directions, the bound on it exceeds that accuracy and the space is
+    refused.  An error in the values themselves is amplified, more at higher degree, and is not
+    covered: sample in double precision, also onto a ``float32`` space, whose own splines
+    evaluate in single precision.
 
     Args:
         func (Callable): Function to quasi-interpolate.  Called once on an

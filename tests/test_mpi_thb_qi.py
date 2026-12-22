@@ -100,6 +100,8 @@ def _simulate_distributed_qi(
     """
     part = partition_grid(space.grid, n_parts)
 
+    whole = _functionals(space)
+
     # Pass 1: collect what each rank would contribute to the allgather.
     contributions: list[tuple[Any, Any]] = []
     for rank in range(n_parts):
@@ -107,7 +109,7 @@ def _simulate_distributed_qi(
         local = ds.local
         if local is not None:
             assert isinstance(local.space, THBSplineSpace)
-            local_thb = _interpolate(func, local.space, _functionals(local.space, window=True))
+            local_thb = _interpolate(func, local.space, _functionals(local.space, whole))
             coeffs = np.asarray(local_thb.control_points, dtype=np.float64)
             owned_mask = local.owned_dof_mask
             owned_global_dofs = local.local_to_global_dof[owned_mask]

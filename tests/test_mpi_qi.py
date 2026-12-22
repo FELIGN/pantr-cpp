@@ -100,6 +100,8 @@ def _simulate_distributed_qi(
     """
     part = partition_grid(tensor_product_grid(space), n_parts)
 
+    whole = _functionals(space)
+
     # Pass 1: collect what each rank would contribute to the allgather.
     contributions: list[tuple[Any, Any]] = []
     for rank in range(n_parts):
@@ -107,7 +109,7 @@ def _simulate_distributed_qi(
         local = ds.local
         if local is not None:
             assert isinstance(local.space, BsplineSpace)
-            local_bspline = _interpolate(func, local.space, _functionals(local.space, window=True))
+            local_bspline = _interpolate(func, local.space, _functionals(local.space, whole))
             cp = np.asarray(local_bspline.control_points, dtype=np.float64)
             cp_flat = cp.reshape(local.space.num_total_basis, -1)
             owned_mask = local.owned_dof_mask

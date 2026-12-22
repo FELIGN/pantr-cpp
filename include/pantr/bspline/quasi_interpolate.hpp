@@ -9,8 +9,8 @@
 /// The run is the single interval holding the function's Greville abscissa (the one to its right at
 /// a break), or the nearest interval of the function's support where that one misses it (see
 /// `detail::llm_direction`), sampled at `degree + 1` equispaced points, wherever the rounding of
-/// that functional is within what `detail::llm_accuracy` allows it. It grows with the degree, on a
-/// space of simple knots faster than exponentially, so past a moderate degree the run is widened
+/// that functional is within what `detail::llm_accuracy` allows it. It grows with the degree, on
+/// uniform knots faster than exponentially, so past a moderate degree the run is widened
 /// over the support, and a space whose functionals exceed the accuracy even then is refused. The
 /// bound, its derivation and the wider runs are in `detail/llm_functional.hpp`.
 ///
@@ -57,15 +57,6 @@ struct LlmDirection {
   NdArray<double> points;
   NdArray<double> weights;
   LlmLimits worst;
-};
-
-/// What to do with a functional whose rounding alone puts its space past `llm_accuracy`.
-enum class LlmPolicy : std::uint8_t {
-  /// Stop building at the first one: its space is refused.
-  refuse,
-  /// Keep it: the space is a window, some of whose functions have lost part of their support, and
-  /// the caller has checked the space it is cut from.
-  keep,
 };
 
 /// Copy a functional into one row of `width` entries, repeating its last point with weight 0.
@@ -151,15 +142,20 @@ template <StorageFloat T>
 ///     limits (LlmLimits): What a functional must meet to be taken on the interval it starts from
 ///         (`llm_start_cell`), and the wider boxes otherwise (`llm_widened`).
 ///     degrees (std::span<const int>): The degrees of the whole space.
-///     policy (LlmPolicy): With `refuse`, building stops at a functional that puts the space past
-///         `llm_accuracy` whatever the others are; `worst` then says so, and the tables are empty.
+///     whole (const LlmDirection*): For a window cut from an accepted space, that space's data in
+///         this direction: a function that would take more samples than any does there has lost
+///         part of its support, its coefficient is not the window's to compute, and it stays on
+///         one interval. Null for a space of its own: building then stops at a functional that puts
+///         it past `llm_accuracy` whatever the others are; `worst` says so, and the tables are
+///         empty.
 ///
 /// Raises:
 ///     value_error: See `llm_start_cell`.
 [[nodiscard]] inline LlmDirection llm_direction(const LlmAxis& axis,
                                                 std::span<const double> greville,
                                                 const LlmLimits& limits,
-                                                std::span<const int> degrees, LlmPolicy policy) {
+                                                std::span<const int> degrees,
+                                                const LlmDirection* whole = nullptr) {
   std::vector<LlmFunctional> all;
   std::size_t width = 0;
   LlmLimits worst{0.0, 0.0};
@@ -169,10 +165,13 @@ template <StorageFloat T>
     const auto c = static_cast<std::size_t>(cell);
     LlmFunctional f = llm_on_cell(axis, cell, target, axis.breaks[c], axis.breaks[c + 1]);
     if (!f.meets(limits)) {
-      f = llm_widened(axis, cell, target, llm_support(axis, cell, target), limits);
+      LlmFunctional wide = llm_widened(axis, cell, target, llm_support(axis, cell, target), limits);
+      if (whole == nullptr || wide.points.size() <= whole->points.shape()[1]) {
+        f = std::move(wide);
+      }
     }
     worst = {(std::max)(worst.norm, f.norm), (std::max)(worst.defect, f.defect)};
-    if (policy == LlmPolicy::refuse &&
+    if (whole == nullptr &&
         !(llm_reproduction_bound(std::span<const LlmLimits>(&worst, 1), degrees) <= llm_accuracy)) {
       return {NdArray<double>({0, 0}), NdArray<double>({0, 0}), worst};
     }
@@ -188,32 +187,46 @@ template <StorageFloat T>
   return out;
 }
 
-/// Build every direction's data. With `LlmPolicy::refuse`, stops after a direction that already
-/// puts the space past `llm_accuracy`.
-[[nodiscard]] inline std::vector<LlmDirection> llm_directions(
-    std::span<const LlmAxis> axes, std::span<const std::vector<double>> greville,
-    std::span<const int> degrees, LlmPolicy policy) {
-  const std::vector<LlmLimits> limits = llm_limits(degrees);
-  std::vector<LlmDirection> out;
-  for (std::size_t d = 0; d < axes.size(); ++d) {
-    out.push_back(llm_direction(axes[d], greville[d], limits[d], degrees, policy));
-    if (policy == LlmPolicy::refuse &&
-        !(llm_reproduction_bound(std::span<const LlmLimits>(&out.back().worst, 1), degrees) <=
-          llm_accuracy)) {
-      break;
+/// Every direction's data, and the limits it was built to.
+///
+/// Attributes:
+///     dirs (std::vector<LlmDirection>): Per direction; cut short at one that alone puts the space
+///         past `llm_accuracy`.
+///     limits (std::vector<LlmLimits>): Per direction.
+///     bound (double): `llm_reproduction_bound` of the directions' worst.
+struct LlmTables {
+  std::vector<LlmDirection> dirs;
+  std::vector<LlmLimits> limits;
+  double bound;
+};
+
+/// Build a space's data: within the shares of `llm_limits` where they give the accuracy, and
+/// otherwise with the smallest norm in every direction, by which one direction can make up for
+/// another that exceeds its share.
+[[nodiscard]] inline LlmTables llm_tables(std::span<const LlmAxis> axes,
+                                          std::span<const std::vector<double>> greville,
+                                          std::span<const int> degrees) {
+  LlmTables out{{}, llm_limits(degrees), 0.0};
+  const auto build = [&] {
+    out.dirs.clear();
+    std::vector<LlmLimits> worst;
+    for (std::size_t d = 0; d < axes.size(); ++d) {
+      out.dirs.push_back(llm_direction(axes[d], greville[d], out.limits[d], degrees));
+      worst.push_back(out.dirs.back().worst);
+      out.bound = llm_reproduction_bound(worst, degrees);
+      if (!(out.bound <= llm_accuracy)) {
+        return false;
+      }
     }
+    return true;
+  };
+  if (!build()) {
+    for (LlmLimits& l : out.limits) {
+      l.norm = 1.0;
+    }
+    static_cast<void>(build());
   }
   return out;
-}
-
-/// The rounding bound of the functionals built (`llm_reproduction_bound` of the directions' worst).
-[[nodiscard]] inline double llm_bound_of(std::span<const LlmDirection> dirs,
-                                         std::span<const int> degrees) {
-  std::vector<LlmLimits> worst;
-  for (const LlmDirection& d : dirs) {
-    worst.push_back(d.worst);
-  }
-  return llm_reproduction_bound(worst, degrees);
 }
 
 /// Whether the space on the same breakpoints, each degree lowered to at most `degree`
@@ -229,9 +242,7 @@ template <StorageFloat T>
                                             {a.breaks.front(), a.breaks.back()}));
     lowered.push_back(a);
   }
-  const std::vector<LlmDirection> dirs =
-      llm_directions(lowered, greville, degrees, LlmPolicy::refuse);
-  return llm_bound_of(dirs, degrees) <= llm_accuracy;
+  return llm_tables(lowered, greville, degrees).bound <= llm_accuracy;
 }
 
 /// Estimate the work of building a space's functionals, for a caller deciding whether to release a
@@ -264,6 +275,8 @@ template <StorageFloat T>
 ///     space_ (BsplineSpace<T>): The target space (holds).
 ///     degrees_ (std::vector<int>): Its degrees.
 ///     dirs_ (std::vector<detail::LlmDirection>): Per direction, points and weights.
+///     limits_ (std::vector<detail::LlmLimits>): Per direction, what a functional had to meet.
+///     bound_ (double): The rounding bound; for a window, that of the space it is cut from.
 template <StorageFloat T>
 class QuasiInterpolation {
  public:
@@ -274,7 +287,7 @@ class QuasiInterpolation {
   ///         bound of the coefficients (`reproduction_bound`) exceeds `detail::llm_accuracy`, in a
   ///         message that names the degree past which it does on the space's breakpoints.
   explicit QuasiInterpolation(BsplineSpace<T> space)
-      : QuasiInterpolation(std::move(space), detail::LlmPolicy::refuse) {}
+      : QuasiInterpolation(std::move(space), nullptr) {}
 
   /// Build the functionals of a window cut from a larger space, refusing nothing.
   ///
@@ -283,10 +296,11 @@ class QuasiInterpolation {
   /// functional; its coefficient is another rank's to compute.
   ///
   /// Args:
-  ///     window (BsplineSpace<T>): The window. The caller has built `QuasiInterpolation` of the
-  ///         space it is cut from, which does refuse.
-  [[nodiscard]] static QuasiInterpolation of_window(BsplineSpace<T> window) {
-    return QuasiInterpolation(std::move(window), detail::LlmPolicy::keep);
+  ///     window (BsplineSpace<T>): The window.
+  ///     whole (const QuasiInterpolation&): The functionals of the space it is cut from.
+  [[nodiscard]] static QuasiInterpolation of_window(BsplineSpace<T> window,
+                                                    const QuasiInterpolation& whole) {
+    return QuasiInterpolation(std::move(window), &whole);
   }
 
   /// The target space.
@@ -295,9 +309,10 @@ class QuasiInterpolation {
   /// The bound on the error of a coefficient of a spline of the space, relative to the spline's
   /// largest coefficient, when the samples are its values rounded once.
   ///
-  /// The derivation is in `detail/llm_functional.hpp`. At most `detail::llm_accuracy`, but for a
-  /// window.
-  [[nodiscard]] double reproduction_bound() const { return detail::llm_bound_of(dirs_, degrees_); }
+  /// At most `detail::llm_accuracy`; the derivation is in `detail/llm_functional.hpp`. For a
+  /// window, that of the space it is cut from, which holds for the functions whose whole support
+  /// lies in the window.
+  [[nodiscard]] double reproduction_bound() const noexcept { return bound_; }
 
   /// The number of points per function: `prod(degree + 1)` where every function samples one
   /// interval, more where some direction samples a wider run.
@@ -398,7 +413,9 @@ class QuasiInterpolation {
   }
 
  private:
-  QuasiInterpolation(BsplineSpace<T> space, detail::LlmPolicy policy) : space_(std::move(space)) {
+  // `whole`: null, or the functionals of the space that `space` is a window of.
+  QuasiInterpolation(BsplineSpace<T> space, const QuasiInterpolation* whole)
+      : space_(std::move(space)) {
     std::vector<detail::LlmAxis> axes;
     std::vector<std::vector<double>> greville;
     for (const BsplineSpace1D<T>& s : space_.spaces()) {
@@ -407,14 +424,25 @@ class QuasiInterpolation {
       greville.push_back(
           detail::llm_greville<T>(s.knots(), s.degree(), s.num_basis(), s.periodic(), s.domain()));
     }
-    dirs_ = detail::llm_directions(axes, greville, degrees_, policy);
-    const double bound = reproduction_bound();
-    if (policy == detail::LlmPolicy::refuse && !(bound <= detail::llm_accuracy)) {
+    if (whole != nullptr) {
+      limits_ = whole->limits_;
+      bound_ = whole->bound_;
+      for (std::size_t d = 0; d < axes.size(); ++d) {
+        dirs_.push_back(
+            detail::llm_direction(axes[d], greville[d], limits_[d], degrees_, &whole->dirs_[d]));
+      }
+      return;
+    }
+    detail::LlmTables tables = detail::llm_tables(axes, greville, degrees_);
+    if (!(tables.bound <= detail::llm_accuracy)) {
       const int limit =
           detail::llm_degree_limit(*std::max_element(degrees_.begin(), degrees_.end()),
                                    [&](int q) { return detail::llm_accepts_lowered(axes, q); });
-      throw detail::llm_refusal(degrees_, bound, limit);
+      throw detail::llm_refusal(degrees_, tables.bound, limit);
     }
+    dirs_ = std::move(tables.dirs);
+    limits_ = std::move(tables.limits);
+    bound_ = tables.bound;
   }
 
   /// Unravel `flat` into C-order indices over extents given per direction.
@@ -430,6 +458,8 @@ class QuasiInterpolation {
   BsplineSpace<T> space_;
   std::vector<int> degrees_;
   std::vector<detail::LlmDirection> dirs_;
+  std::vector<detail::LlmLimits> limits_;
+  double bound_ = 0.0;
 };
 
 /// Quasi-interpolate a function with functionals already built.

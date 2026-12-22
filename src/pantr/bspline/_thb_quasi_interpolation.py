@@ -49,14 +49,17 @@ _cpp: Any = ext.bspline
 _F32 = np.dtype(np.float32)
 
 
-def _functionals(space: THBSplineSpace, *, window: bool = False) -> Any:  # noqa: ANN401
+def _functionals(
+    space: THBSplineSpace,
+    whole: Any = None,  # noqa: ANN401
+) -> Any:  # noqa: ANN401
     """Build the compiled local functionals of a THB space.
 
     Args:
         space (THBSplineSpace): The space.
-        window (bool): Whether ``space`` is a rank's window of a space whose own functionals
-            were built without a refusal.  A function on the window's border has lost part of
-            its support, so a window is not refused.  Defaults to False.
+        whole (Any): The functionals of the space that ``space`` is a rank's window of.  A
+            function on the window's border has lost part of its support, so a window is not
+            refused.  Defaults to None: ``space`` is no window.
 
     Returns:
         Any: The compiled object (untyped: one class per dtype).
@@ -68,7 +71,7 @@ def _functionals(space: THBSplineSpace, *, window: bool = False) -> Any:  # noqa
     space._check_not_stale()
     f32 = space._root_space.dtype == _F32
     cls = _cpp.THBQuasiInterpolationF32 if f32 else _cpp.THBQuasiInterpolationF64
-    return cls.of_window(space._h) if window else cls(space._h)
+    return cls(space._h) if whole is None else cls.of_window(space._h, whole)
 
 
 def _interpolate(
@@ -110,11 +113,14 @@ def quasi_interpolate_thb_spline(
 
     In floating point, each coefficient of a THB spline of the space comes back to within
     ``2**-17`` (``get_default(np.float32)`` of :mod:`pantr.tolerance`) times the spline's
-    largest coefficient.  At low degree the error is far smaller.  The rounding of the
-    functionals grows with the degree, and faster for a function with few leaf cells of its
-    own level in its support, so past some degree, which depends on the knots, the refinement
-    and the number of directions, the bound on it exceeds that accuracy and the space is
-    refused.
+    largest coefficient, plus the cast to the space's dtype, when ``func`` returns its values
+    accurate to double precision.  At low degree the error is far smaller.  The rounding of the
+    functionals grows with the degree, and faster for a function with few leaf cells of its own
+    level in its support, so past some degree, which depends on the knots, the refinement and the
+    number of directions, the bound on it exceeds that accuracy and the space is refused.  An
+    error in the values themselves is amplified, more at higher degree, and is not covered:
+    sample in double precision, also onto a ``float32`` space, whose own splines evaluate in
+    single precision.
 
     Args:
         func (Callable): Function to quasi-interpolate.  Called once on an

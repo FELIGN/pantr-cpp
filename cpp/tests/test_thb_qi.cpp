@@ -494,7 +494,7 @@ TEST_CASE("THBQuasiInterpolation: a refused space names the highest lower degree
     message = e.what();
   }
   INFO(message);
-  const std::string mark = "it cannot past degree ";
+  const std::string mark = "it cannot do so past degree ";
   const std::size_t at = message.find(mark);
   REQUIRE(at != std::string::npos);
   CHECK(message.find("a space of degree 14: ") != std::string::npos);
@@ -506,8 +506,11 @@ TEST_CASE("THBQuasiInterpolation: a refused space names the highest lower degree
     CAPTURE(q);
     CHECK_THROWS_AS(static_cast<void>(Qi(space_at(q))), pantr::value_error);
   }
-  // A window of an accepted space is not refused, whatever its border functions have lost.
-  CHECK_NOTHROW(static_cast<void>(Qi::of_window(space_at(degree))));
+  // A window is not refused, whatever its border functions have lost, and takes no more samples
+  // per function than the larger space does. The refused space stands for a window here: the claim
+  // is about the policy.
+  const Qi whole(space_at(limit));
+  CHECK(Qi::of_window(space_at(degree), whole).block() == static_cast<std::size_t>(degree) + 1);
 }
 
 TEST_CASE("THBQuasiInterpolation: one thread and several give bit-identical coefficients") {
