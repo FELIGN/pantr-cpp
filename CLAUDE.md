@@ -86,7 +86,8 @@ cmake --preset gcc-release && cmake --build --preset gcc-release && ctest --pres
 
 > **A GIL estimate counts the kernel's work, not its output.** `ReleaseIfLong` reads the `*_ops`
 > estimate in `bindings/src`; one counting output scalars (as degree elevation's once did) holds
-> the GIL through a kernel cubic in the degree. A long case in `tests/test_gil_release.py` at a
+> the GIL through a kernel whose work grows faster than its output (elevation's, by
+> `O(p^2 log p)` blends per new control point). A long case in `tests/test_gil_release.py` at a
 > high degree, seen failing first, is what catches it.
 
 > **A test filter that matches nothing passes.** doctest's `-tc` splits its argument on commas, so

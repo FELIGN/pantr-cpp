@@ -76,8 +76,10 @@ _DEGREES_FULL: Final = (0, 1, 2, 3, 15, 62)
 """Degree axis. 0-3 are the corners; 15 is high enough for binomial and Vandermonde
 conditioning to bite; 62 is the first degree past ``bincoeff_max_n`` (61, in
 ``include/pantr/core/binomial.hpp``), the largest upper index the exact-integer binomial
-kernel serves, so any operation whose combined degree reaches it must refuse by name
-rather than return a corrupted value."""
+kernel serves, so an operation built on that kernel whose combined degree reaches it must
+refuse by name rather than return a corrupted value. B-spline degree elevation is not built
+on it and accepts degree 62: its own limit is ``elevation_max_degree`` in
+``include/pantr/bspline/degree.hpp``."""
 
 _DOMAIN_UNIT: Final = (0.0, 1.0)
 _DOMAINS_FULL: Final = (
