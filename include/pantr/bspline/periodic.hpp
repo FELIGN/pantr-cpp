@@ -488,12 +488,12 @@ struct ExactDifference {
 /// `degree * 8 E / h * 2 M`. The reference could as well agree with the stored knots around `b`,
 /// so `f(a)` is as likely to be the one that moves; the allowance takes twice that move, a margin
 /// admitted as one, and is `32 degree E M / h`. It is an upper bound, loose by a constant, not a
-/// fit, wherever `32 degree E M` neither underflows nor overflows: knots and control points small
-/// enough to take that product below the smallest `double` get no allowance, and large enough ones
-/// an infinite allowance, which checks nothing. The measurement belongs to the test that exercises
-/// it, which shows a seam open by `1e-6 M` still refused beside it. Intervals within the space's
-/// tolerance are left out of `h` because no ratio above divides by one: each denominator spans the
-/// knot interval of the domain next to the seam, which `to_open_1d` refuses if it is that narrow.
+/// fit, while neither `32 degree E M` nor its quotient by `h` leaves the range of normal
+/// `double`s: a value rounded to zero there allows nothing, and an infinite one checks nothing.
+/// The measurement belongs to the test that exercises it, which shows a seam open by `1e-6 M` still
+/// refused beside it. Intervals within the space's tolerance are left out of `h` because no ratio
+/// above divides by one: each denominator spans the knot interval of the domain next to the seam,
+/// which `to_open_1d` refuses if it is that narrow.
 ///
 /// **The defect.** The stored knots can be off the period by less than the spacing of doubles near
 /// `L`. A difference of rounded doubles can read such a defect as zero, while a narrow interval at

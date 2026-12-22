@@ -656,16 +656,13 @@ template <StorageFloat T>
 ///         knots to insert, which is opened first, is refused as `to_open_1d` refuses; a periodic
 ///         direction of degree 0 has knots to insert, which cannot be closed again because a
 ///         periodic knot vector has no ghost knots (`to_periodic_1d` refuses it by
-///         `check_boundary_multiplicity`; insert into the open form instead); the space of a
-///         periodic direction holds distinct knots within the tolerance of each other, as only an
-///         unsnapped one does, and the refined form cannot hold them: grouped as one knot they span
-///         more than the tolerance or come out of order, or closing the net again leaves a residual
-///         above the round-off budget ("Residual ... exceeds tolerance ..."); a ghost knot of the
-///         closed knot vector, rounded, falls within the tolerance of a domain end ("a ghost knot
-///         of the periodic knot vector ..."); a periodic direction
-///         has stored knots periodic only to rounding, and the product of knots and control points
-///         is so small that `periodic_knot_allowance` underflows ("Function values do not match
-///         ...").
+///         `check_boundary_multiplicity`; insert into the open form instead); `to_periodic_1d`
+///         refuses to close the refined net of a periodic direction again, as that function's
+///         `Raises` lists: a valid spline meets this over distinct knots within the tolerance of
+///         each other, as only an unsnapped space holds, which can also come out of order, over a
+///         ghost knot that rounds into the class of a domain end, and with knots or control points
+///         so small or so large that they, or a product of the two, leave the range of normal
+///         numbers.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> insert_knots(const Bspline<T>& b,
                                       std::span<const std::span<const T>> new_knots) {

@@ -1159,14 +1159,12 @@ namespace detail {
 ///         one is periodic of degree 0, whose elevated form repeats the seam `increment + 1` times,
 ///         above the new degree, a discontinuous seam that `to_periodic_1d` refuses
 ///         (`check_boundary_multiplicity`; elevate the open form instead); one is periodic and
-///         its space holds distinct knots within the tolerance of each other, as only an unsnapped
-///         one does, and the elevated form cannot hold them: grouped as one knot they repeat too
-///         often or span more than the tolerance, or closing the net again leaves a residual above
-///         the round-off budget ("Residual ... exceeds tolerance ..."); one is periodic and a ghost
-///         knot of the closed knot vector, rounded, falls within the tolerance of a domain end ("a
-///         ghost knot of the periodic knot vector ..."); one is periodic, its stored knots periodic
-///         only to rounding, and the product of knots and control points so small that
-///         `periodic_knot_allowance` underflows ("Function values do not match ...").
+///         `to_periodic_1d` refuses to close its elevated net again, as that function's `Raises`
+///         lists: a valid spline meets this over distinct knots within the tolerance of each other,
+///         as only an unsnapped space holds, over a ghost knot that rounds into the class of a
+///         domain end, and with knots or control points so small or so large that they, or a
+///         product of the two, leave the range of normal numbers; or such distinct knots, grouped
+///         as one, repeat too often for the elevated degree.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> elevate_degree(const Bspline<T>& b,
                                         std::span<const long long> increments) {
@@ -1327,13 +1325,12 @@ inline void check_periodic_reduction_size(int new_degree, int dec, std::int64_t 
 ///         periodic knot vector has no ghost knots (`to_periodic_1d` refuses it by
 ///         `check_boundary_multiplicity`; reduce the open form instead); one is periodic and its
 ///         reduced space would have fewer than `degree + 1` basis functions
-///         (`detail::check_periodic_reduction_size`); one is periodic and its space holds distinct
-///         knots within the tolerance of each other, as only an unsnapped one does, which grouped
-///         as one knot repeat too often for the reduced degree; one is periodic and a ghost knot of
-///         the closed knot vector, rounded, falls within the tolerance of a domain end ("a ghost
-///         knot of the periodic knot vector ..."); one is periodic, its stored knots periodic only
-///         to rounding, and the product of knots and control points so small that
-///         `periodic_knot_allowance` underflows ("Function values do not match ..."); or a
+///         (`detail::check_periodic_reduction_size`); one is periodic and `to_periodic_1d` refuses
+///         to close its reduced net again, as that function's `Raises` lists: a valid spline meets
+///         this over a ghost knot that rounds into the class of a domain end, and with knots or
+///         control points so small or so large that they, or a product of the two, leave the range
+///         of normal numbers; distinct knots within the tolerance of each other, as only an
+///         unsnapped space holds, grouped as one repeat too often for the reduced degree; or a
 ///         rational result has a control weight that is not strictly positive.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> reduce_degree(const Bspline<T>& b, std::span<const long long> decrements) {
