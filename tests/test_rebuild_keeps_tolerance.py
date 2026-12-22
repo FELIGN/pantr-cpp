@@ -96,6 +96,7 @@ def test_insert_knots_keeps_the_tolerance_and_the_values() -> None:
     """``Bspline.insert_knots`` succeeds, keeps ``4 eps`` and leaves the spline unchanged."""
     bsp = _spline(_space(_DOUBLE, 2))
     refined = bsp.insert_knots(np.array([0.35]))
+    assert refined.space.spaces[0].num_basis == bsp.space.spaces[0].num_basis + 1
     assert refined.space.spaces[0].tolerance == _TOL
     assert _max_change(bsp, refined) <= 1e-11
 
@@ -150,3 +151,46 @@ def test_reverse_keeps_the_tolerance_and_the_values() -> None:
     assert rev.space.spaces[0].tolerance == _TOL
     t = _sample_points()
     assert float(np.max(np.abs(rev.evaluate(1.0 - t) - bsp.evaluate(t)))) <= 1e-11
+
+
+def test_insert_knots_into_a_product_keeps_its_tolerance() -> None:
+    """The issue's public route: an unclamped product carries a tolerance below its knots' default.
+
+    The product's converted direction holds ``0.3`` and ``0.3 + 10 eps`` as two knots at its
+    stored ``8 eps``, one class at the ``14.4 eps`` its ghost knots give; inserting ``0.35`` keeps
+    the stored tolerance and the product's values.
+    """
+    sf = BsplineSpace1D(np.array([-0.05, 0.0, 0.3, 0.3 + 10 * _EPS, 1.0, 1.05]), 1)
+    sg = BsplineSpace1D(np.array([-0.05, 0.0, 0.5, 1.0, 1.05]), 1)
+    h = _spline(sf).multiply(_spline(sg))
+    refined = h.insert_knots(np.array([0.35]))
+    assert refined.space.spaces[0].tolerance == h.space.spaces[0].tolerance
+    assert _max_change(h, refined) <= 1e-11
+
+
+@pytest.mark.parametrize("operation", ["insert_knots", "elevate_degree", "reverse"])
+def test_an_unsnapped_space_keeps_its_knots_and_the_values(operation: str) -> None:
+    """A space built with ``snap_knots=False`` is not snapped by the rebuild.
+
+    A double ``0.5`` and a single ``0.5 + 3 eps`` are stored apart (closer than the ``8 eps``
+    tolerance; one class of three, which elevation raises to five, at most ``degree + 1``), and
+    the control points are those of the unsnapped knots, so the result keeps the two values
+    apart. The oracle for the values is the input spline (at ``1 - t`` for ``reverse``).
+    """
+    near = 0.5 + 3 * _EPS
+    space = BsplineSpace1D(np.array([0.0] * 4 + [0.5, 0.5, near] + [1.0] * 4), 3, False, False)
+    bsp = _spline(space)
+    t = np.sort(np.concatenate([np.linspace(0.0, 1.0, 2001), [0.5 + _EPS, 0.5 + 2 * _EPS]]))
+    if operation == "insert_knots":
+        result = bsp.insert_knots(np.array([0.25]))
+        change = np.abs(result.evaluate(t) - bsp.evaluate(t))
+    elif operation == "elevate_degree":
+        result = bsp.elevate_degree(1)
+        change = np.abs(result.evaluate(t) - bsp.evaluate(t))
+    else:
+        result = bsp.reverse(0)
+        change = np.abs(result.evaluate(1.0 - t) - bsp.evaluate(t))
+    assert result.space.spaces[0].tolerance == space.tolerance
+    assert float(np.max(change)) <= 1e-11
+    knots = result.space.spaces[0].knots
+    assert len(np.unique(knots[(knots > 0.4) & (knots < 0.6)])) == 2
