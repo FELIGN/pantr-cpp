@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
+from typing import Final
+
 import numpy as np
 import numpy.typing as npt
 import pytest
@@ -12,11 +16,14 @@ from pantr.bspline import (
     BsplineSpace1D,
     THBSpline,
     THBSplineSpace,
+    create_thb_space,
     create_uniform_space,
+    get_greville_abscissae,
     quasi_interpolate_bspline,
     quasi_interpolate_thb_spline,
 )
 from pantr.grid import HierarchicalGrid, hierarchical_grid, uniform_grid
+from pantr.tolerance import get_default
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Helpers
@@ -208,6 +215,116 @@ class TestThbReproduction:
         grid.refine(0, [3], [4])
         thb = THBSplineSpace(_root_1d(), grid)
         assert _thb_reproduction_error(thb) < 1e-10
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# High degree: reproduce within the stated bound, or refuse
+# ──────────────────────────────────────────────────────────────────────────────
+
+REPRODUCTION_RTOL: Final = float(get_default(np.float32))
+"""The accuracy the quasi-interpolants state: each coefficient of a spline of the space comes back
+to within this times the spline's largest coefficient, or the space is refused.
+
+Not fitted to a result. The library bounds each functional's rounding from its own weights ``w``
+(a unit roundoff times an operation count times ``sum |w|``, plus the computed defect of
+``w B = e_j``) and refuses a space whose bound exceeds this accuracy, the project's default
+tolerance in single precision.
+"""
+
+IDENTITY_ATOL: Final = 2.0 * REPRODUCTION_RTOL
+"""The bound on the values of a reproduced ``f(x) = x`` on ``[0, 1]``.
+
+Its coefficients, the Greville abscissae, are at most 1, and the basis is a non-negative partition
+of unity, so the values are off by at most the coefficients' ``REPRODUCTION_RTOL``. Evaluation adds
+about ``7 p`` double roundings, far below the second ``REPRODUCTION_RTOL``.
+"""
+
+PAST_DEGREE: Final = re.compile(r"past degree (\d+)")
+"""The part of the refusal message that names the limit."""
+
+
+_Coefficients = npt.NDArray[np.float64]
+"""One coefficient per basis function."""
+
+_Interpolate = Callable[[BsplineSpace], tuple[_Coefficients, npt.NDArray[np.float64]]]
+"""Interpolates ``x`` onto a space: the coefficients, and the values at ``_HIGH_POINTS``."""
+
+
+def _two_interval_space(degree: int) -> BsplineSpace:
+    """The clamped space on ``[0, 1]`` with one simple interior knot, at 0.5."""
+    knots = np.concatenate([np.zeros(degree + 1), [0.5], np.ones(degree + 1)])
+    return BsplineSpace([BsplineSpace1D(knots, degree)])
+
+
+def _identity(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    return np.asarray(points, dtype=np.float64)[:, 0]
+
+
+def _bspline_identity(space: BsplineSpace) -> tuple[_Coefficients, npt.NDArray[np.float64]]:
+    """The coefficients and the values at 50 points of the B-spline interpolant of ``x``."""
+    qi = quasi_interpolate_bspline(_identity, space)
+    coeffs = np.asarray(qi.control_points, dtype=np.float64)
+    return coeffs.ravel(), np.asarray(qi.evaluate(_HIGH_POINTS), dtype=np.float64).ravel()
+
+
+def _thb_identity(space: BsplineSpace) -> tuple[_Coefficients, npt.NDArray[np.float64]]:
+    """The same of the THB interpolant, on the unrefined hierarchical space."""
+    qi = quasi_interpolate_thb_spline(_identity, create_thb_space(space))
+    values = qi.evaluate(_HIGH_POINTS.reshape(-1, 1))
+    return np.asarray(qi.control_points).ravel(), np.asarray(values).ravel()
+
+
+_HIGH_POINTS: Final = np.linspace(0.01, 0.99, 50)
+
+
+@pytest.mark.parametrize("interpolate", [_bspline_identity, _thb_identity])
+class TestHighDegree:
+    """Both operators reproduce ``f(x) = x`` to the stated accuracy, or refuse the space.
+
+    Oracle: ``x`` lies in every space of degree at least 1, with the Greville abscissae for
+    coefficients.
+    """
+
+    @pytest.mark.parametrize("degree", [20, 25])
+    def test_reproduces_the_identity(self, interpolate: _Interpolate, degree: int) -> None:
+        space = _two_interval_space(degree)
+        coeffs, values = interpolate(space)
+        greville = np.asarray(get_greville_abscissae(space.spaces[0]))
+        np.testing.assert_allclose(coeffs, greville, rtol=0, atol=REPRODUCTION_RTOL)
+        np.testing.assert_allclose(values, _HIGH_POINTS, rtol=0, atol=IDENTITY_ATOL)
+
+    def test_refuses_degree_40_naming_the_limit(self, interpolate: _Interpolate) -> None:
+        with pytest.raises(ValueError, match=PAST_DEGREE) as info:
+            interpolate(_two_interval_space(40))
+        found = PAST_DEGREE.search(str(info.value))
+        assert found is not None
+        limit = int(found.group(1))
+        assert "degree 40" in str(info.value)
+        assert 25 <= limit < 40  # 25 is reproduced above
+        # The limit is the space's: its degree is accepted and the next one refused.
+        interpolate(_two_interval_space(limit))
+        with pytest.raises(ValueError, match=PAST_DEGREE):
+            interpolate(_two_interval_space(limit + 1))
+
+    @pytest.mark.parametrize("intervals", [1, 2, 8, 30])
+    def test_every_degree_reproduces_or_refuses(
+        self, interpolate: _Interpolate, intervals: int
+    ) -> None:
+        refused = []
+        for degree in range(1, 36):
+            space = create_uniform_space([degree], [intervals])
+            try:
+                coeffs, _ = interpolate(space)
+            except ValueError as error:
+                assert PAST_DEGREE.search(str(error)), str(error)
+                refused.append(degree)
+                continue
+            greville = np.asarray(get_greville_abscissae(space.spaces[0]))
+            np.testing.assert_allclose(
+                coeffs, greville, rtol=0, atol=REPRODUCTION_RTOL, err_msg=f"degree {degree}"
+            )
+        # Not vacuous: the degrees up to 20 are all reproduced.
+        assert not [degree for degree in refused if degree <= 20]
 
 
 # ──────────────────────────────────────────────────────────────────────────────

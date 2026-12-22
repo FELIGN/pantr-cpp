@@ -24,8 +24,10 @@ space factories are exact in both precisions.
 Not tested at ``DEGREE``: ``Bspline.plot``, which renders; the MPI-distributed code of
 ``pantr.mpi``, which needs a launcher.
 
-Two operations neither work nor refuse at ``DEGREE``, and are recorded as strict expected failures:
-the quasi-interpolants, B-spline and THB.
+The quasi-interpolants, B-spline and THB, refuse ``DEGREE``: the rounding of their local
+functionals grows with the degree, and they refuse a space where its bound passes the accuracy they
+state, naming the degree past which it does. ``TestHighDegree`` in
+``tests/test_quasi_interpolation.py`` holds the degrees below.
 
 The oracle is the identity map ``f(x) = x``, whose control points in any clamped space are its
 Greville abscissae, so each operation has a closed-form answer: values ``x``, derivative 1, product
@@ -100,11 +102,8 @@ grows with the degree and depends on the BLAS, so this only tells a working solv
 one, whose error is of the order of 1.
 """
 
-QI_XFAIL_REASON: Final = (
-    "the quasi-interpolants neither reproduce the identity nor refuse at high degree: their error "
-    "grows far past round-off well below the envelope too (observed, cause not traced)"
-)
-"""Why the quasi-interpolation tests are expected to fail."""
+QI_LIMIT_MSG: Final = rf"degree {DEGREE}.* past degree \d+"
+"""The quasi-interpolants' refusal: the degree asked for, and the one past which they refuse."""
 
 CARDINAL_LIMIT_MSG: Final = "degree <= 14 in float64"
 """The refusal of the cardinal extraction operators past their own degree limit."""
@@ -472,7 +471,10 @@ class TestSpaces:
 
 
 class TestApproximation:
-    """The approximations onto a ``DEGREE`` space recover the identity, which lies in it."""
+    """The approximations onto a ``DEGREE`` space recover the identity, which lies in it.
+
+    The quasi-interpolant, which cannot at this degree, says so.
+    """
 
     @staticmethod
     def _identity_on(lattice: PointsLattice) -> npt.NDArray[np.float64]:
@@ -499,13 +501,12 @@ class TestApproximation:
         nodes = np.linspace(0.0, 1.0, 4 * (DEGREE + 2))
         self._solved(fit_bspline(nodes, nodes, _identity().space), "fit_bspline")
 
-    @pytest.mark.xfail(raises=AssertionError, strict=True, reason=QI_XFAIL_REASON)
-    def test_quasi_interpolate(self) -> None:
-        """Quasi-interpolation reproduces the identity, a polynomial of the space."""
-        got = quasi_interpolate_bspline(
-            lambda points: np.asarray(points, dtype=np.float64)[:, 0], _identity().space
-        )
-        _close(got.evaluate(POINTS), POINTS, "quasi_interpolate_bspline")
+    def test_quasi_interpolate_refuses_with_its_own_limit(self) -> None:
+        """Quasi-interpolation refuses ``DEGREE``, naming the degree past which it does."""
+        with pytest.raises(ValueError, match=QI_LIMIT_MSG):
+            quasi_interpolate_bspline(
+                lambda points: np.asarray(points, dtype=np.float64)[:, 0], _identity().space
+            )
 
 
 class TestHierarchical:
@@ -524,14 +525,13 @@ class TestHierarchical:
         """The multi-level Bézier extraction builds at ``DEGREE``."""
         MultiLevelExtraction(create_thb_space(_identity().space), "bezier")
 
-    @pytest.mark.xfail(raises=AssertionError, strict=True, reason=QI_XFAIL_REASON)
-    def test_quasi_interpolate_thb(self) -> None:
-        """THB quasi-interpolation reproduces the identity, a polynomial of the space."""
-        got = quasi_interpolate_thb_spline(
-            lambda points: np.asarray(points, dtype=np.float64)[:, 0],
-            create_thb_space(_identity().space),
-        )
-        _close(got.evaluate(POINTS.reshape(-1, 1)), POINTS, "quasi_interpolate_thb_spline")
+    def test_quasi_interpolate_thb_refuses_with_its_own_limit(self) -> None:
+        """THB quasi-interpolation refuses ``DEGREE``, naming the degree past which it does."""
+        with pytest.raises(ValueError, match=QI_LIMIT_MSG):
+            quasi_interpolate_thb_spline(
+                lambda points: np.asarray(points, dtype=np.float64)[:, 0],
+                create_thb_space(_identity().space),
+            )
 
 
 class TestTransformations:
