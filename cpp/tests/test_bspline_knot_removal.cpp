@@ -627,9 +627,15 @@ TEST_CASE(
   // 4 enters pass 0 alone, with coefficient 1; row 0 enters pass 2 alone, with coefficient -495/16.
   // Bumping one coordinate of one of those rows sets that pass's deviation to the bump times the
   // coefficient (plus round-off), and leaves the other passes at round-off.
+  //
+  // An explicit tolerance also removes a copy whose removal changes the net by less than it.
+  // Without the first two copies the third is removed over knots 0 (six times), 1/16, 1/4, 3/4:
+  // every row's weight is at most 1/4, so the reconstructions meet at row 1, of weight (1/16) /
+  // (1/4), and a bump of row 0 changes the net by 1 - 1/4 of it.
   constexpr int degree = 5;
   constexpr double knot = 0.0625;
   constexpr double row0_coefficient = 495.0 / 16.0;
+  constexpr double row0_change = 0.75;
   constexpr double growth_2 =
       (70204.0 / 225.0) / (338.0 / 45.0);  // kappa_2 / kappa_0, under the cap
   for (unsigned seed = 0; seed < 8; ++seed) {
@@ -652,15 +658,16 @@ TEST_CASE(
     CHECK(removed(4, 3.0 * floor_0, std::nullopt) == 0);
     CHECK(removed(4, 0.5 * floor_0, std::nullopt) == 3);
     // The third copy is graded at the grown floor, on both sides of it and within 20% of it, so a
-    // kernel reading the second copy's factor (about half the third's) is caught; the first-copy
-    // floor alone refuses the inside case.
+    // kernel reading the second copy's factor (about half the third's) is caught. The deviation of
+    // the inside case is above the first-copy floor, its change far below it.
     const double grown_2 = growth_2 * floor_0;
     CHECK(removed(0, 0.8 * grown_2 / row0_coefficient, std::nullopt) == 3);
-    CHECK(removed(0, 0.8 * grown_2 / row0_coefficient, floor_0) == 2);
+    CHECK(removed(0, 0.8 * grown_2 / row0_coefficient, floor_0) == 3);
     CHECK(removed(0, 1.2 * grown_2 / row0_coefficient, std::nullopt) == 2);
-    // An explicit tolerance grades every copy at itself.
+    // An explicit tolerance grades every copy at itself, on the deviation or on the change.
     const double tau = 1000.0 * floor_0;
-    CHECK(removed(0, 1.5 * tau / row0_coefficient, tau) == 2);
+    CHECK(removed(0, 1.2 * tau / row0_change, tau) == 2);
+    CHECK(removed(0, 0.8 * tau / row0_change, tau) == 3);
     CHECK(removed(0, 0.5 * tau / row0_coefficient, tau) == 3);
   }
 }
@@ -1090,4 +1097,98 @@ TEST_CASE_TEMPLATE("knot removal: a sweep's change bound is the whole net's next
   }
   // The premise: the oracle removes most of these copies.
   CHECK(removed >= 20);
+}
+
+TEST_CASE_TEMPLATE("knot removal: an explicit tolerance at the floor removes at high degree", T,
+                   double, float) {
+  // Oracles. The knot vector before the insertion: every inserted copy is redundant, so an explicit
+  // tolerance just above the round-off floor, at the larger of the scales of the nets with and
+  // without the copies, removes each. The deviation of A5.8 there is that rounding amplified by
+  // a factor exponential in the degree, far above the tolerance, so the recomputed change decides
+  // (issue #213). And `remove_knot_1d` on the whole net for the sweep, as above: the change is read
+  // off the rows near the knot, so the window gives the same verdicts and, to the strict tier, the
+  // same net.
+  for (const int p : {30, 41, 70}) {
+    CAPTURE(p);
+    std::vector<double> interior;
+    for (int i = 1; i <= 4 * p; ++i) {
+      interior.push_back(static_cast<double>(i) / (4 * p + 1));
+    }
+    for (const bool long_net : {false, true}) {
+      CAPTURE(long_net);
+      const std::vector<Dir> dirs = {
+          Dir{clamped(p, long_net ? interior : std::vector<double>{0.4}), p}};
+      const bs::Bspline<T> original =
+          bspline_test::scaled<T>(make_spline<T>(dirs, 2, false, 213U), 1.0 / 3.0);
+      const std::vector<double> added = {1.0 / 64.0, 0.25, 0.5, 63.0 / 64.0};
+      const bs::Bspline<T> inserted = insert_in<T>(original, 0, added);
+      const double tol =
+          1.001 * (std::max)(bs::roundoff_deviation_floor<T>(original.control_points(), 2, p, 1),
+                             bs::roundoff_deviation_floor<T>(inserted.control_points(), 2, p, 1));
+      const OneAtATime<T> expected =
+          one_at_a_time<T>(inserted, added, std::nullopt, tol, bs::RemovalBudget::fixed);
+      const OneAtATime<T> actual =
+          swept<T>(inserted, added, std::nullopt, tol, bs::RemovalBudget::fixed);
+      CHECK(expected.removals == std::vector<int>{1, 1, 1, 1});
+      CHECK(expected.knots == knots_of<T>(original, 0));
+      CHECK(actual.removals == expected.removals);
+      CHECK(actual.knots == expected.knots);
+      REQUIRE(actual.ctrl.size() == expected.ctrl.size());
+      CHECK(max_difference<T>(sp(actual.ctrl), sp(expected.ctrl)) <= tol);
+    }
+  }
+}
+
+TEST_CASE("knot removal: a knot span that overflows keeps the knot") {
+  // Oracle: the net needs the knot. Over the spans the weights are 1/2, and the second difference
+  // of the net is not zero, so removing the copy moves it by a number of order one. A
+  // `BsplineSpace1D` refuses these knots; `remove_knot_1d` takes them.
+  const double big = 0.75 * (std::numeric_limits<double>::max)();
+  const std::vector<double> knots = {-big, -big, -big, 0.0, big, big, big};
+  const std::vector<double> net = {0.0, 0.0, 1.0, 3.0};
+  const auto result = bs::remove_knot_1d<double>(
+      sp(knots), 2, pantr::mdview<const double, 2>(net.data(), net.size(), 1), 0.0, 1, 1e-9, 1e-12);
+  CHECK(result.removals == 0);
+}
+
+TEST_CASE_TEMPLATE("knot removal: repeated copies graded on their change leave in one call", T,
+                   double, float) {
+  // Oracles as above, for the copies after a first one the deviation of A5.8 refuses: the knots
+  // before the insertion, and the whole net for the sweep. The knots after the value are dense, so
+  // the sweep's window ends inside the net; the value is next to the clamped end, so the deviation
+  // is amplified past the tolerance at every multiplicity here. The degrees and the copies give
+  // even and odd numbers of rows to reconstruct.
+  for (const int p : {30, 41, 70}) {
+    for (const int copies : {2, 3, p / 3}) {
+      CAPTURE(p);
+      CAPTURE(copies);
+      std::vector<double> interior;
+      for (int i = 0; i < 4 * p; ++i) {
+        interior.push_back(0.6 + 0.3 * i / (4 * p));
+      }
+      const bs::Bspline<T> original = bspline_test::scaled<T>(
+          make_spline<T>({Dir{clamped(p, interior), p}}, 2, false, 213U), 1.0 / 3.0);
+      const bs::Bspline<T> inserted = insert_in<T>(
+          original, 0, std::vector<double>(static_cast<std::size_t>(copies), 1.0 / 64.0));
+      const double floor =
+          (std::max)(bs::roundoff_deviation_floor<T>(original.control_points(), 2, p, 1),
+                     bs::roundoff_deviation_floor<T>(inserted.control_points(), 2, p, 1));
+      // Heuristic: a copy's change is at most `degree` times what the net before it is off by, a
+      // floor or less, and no growth from copy to copy is derived.
+      const double tol = p * floor;
+      const std::vector<double> value = {1.0 / 64.0};
+      const OneAtATime<T> expected =
+          one_at_a_time<T>(inserted, value, std::nullopt, tol, bs::RemovalBudget::fixed);
+      const OneAtATime<T> actual =
+          swept<T>(inserted, value, std::nullopt, tol, bs::RemovalBudget::fixed);
+      CHECK(expected.removals == std::vector<int>{copies});
+      CHECK(expected.knots == knots_of<T>(original, 0));
+      CHECK(actual.removals == expected.removals);
+      CHECK(actual.knots == expected.knots);
+      REQUIRE(actual.ctrl.size() == expected.ctrl.size());
+      // Coordinates up to 1/3 in magnitude: the same operations on the same rows.
+      CHECK(max_difference<T>(sp(actual.ctrl), sp(expected.ctrl)) <=
+            static_cast<double>(pantr::tolerance::get_strict<T>()));
+    }
+  }
 }

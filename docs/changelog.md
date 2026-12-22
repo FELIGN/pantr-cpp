@@ -1553,6 +1553,17 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`Bspline.remove_knots` with an explicit `tol` removes the first copy of a knot whose removal
+  moves the control net by less than `tol`, down to a stated rounding floor** (issue #213). The
+  deviation it graded can be the net's rounding amplified by a factor exponential in the degree: in
+  `float32` at degree 70, a knot just inserted at 1/4 of a clamped domain stayed for every `tol` up
+  to 1000. Where a copy's deviation exceeds `tol`, the copies are now tried again with
+  reconstructions that do not amplify rounding, each going when it moves the control net by no more
+  than `tol` (the root sum of squares over the control points tested at once), and the attempt that
+  removes more is kept. In `float64` too, near a clamped end or at a high degree, copies that are
+  not exactly redundant now go within the `tol` given. No call removes fewer copies of a knot from
+  the same net than before, and the default `tol=None`, an infinite `tol` and `reduce_degree` are
+  graded as before.
 - **`insert_knots`, `elevate_degree`, `reduce_degree`, `remove_knots` and `reverse` keep the
   tolerance of a non-periodic space** (issue #202). Each built its result at the tolerance the
   result's knots give, `8 eps` times their scale, rather than the space's own, which can be smaller:

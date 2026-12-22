@@ -85,12 +85,7 @@ POINTS: Final = np.array([0.07, 0.31, 0.5, 0.69, 0.93])
 """Sample points of ``[0, 1]``, none of them a knot of the spaces below."""
 
 REMOVAL_TOL: Final = 0.05
-"""The ``tol`` the knot removal is given: a heuristic, large enough that it removes the knot.
-
-The removal's computed deviation for this exactly removable knot is far above round-off at high
-degree, below the envelope too; the test holds the removal to the bound it is given, not to the
-exact answer.
-"""
+"""The ``tol`` the knot removal is given: a heuristic, far above the removal's rounding floor."""
 
 SOLVE_ATOL: Final = 2.0**-10
 """The tolerance of the approximations that solve a linear system: a heuristic, not derived.
@@ -281,8 +276,8 @@ class TestDegreeAndKnots:
 
         The removal is held to its own contract, a deviation within the ``tol`` it is given, with
         ``REMOVAL_TOL``: the lossless removal, with no ``tol``, keeps this exactly removable knot,
-        as it already does well below the envelope, and so does a removal with a small ``tol``
-        (observed, not explained here).
+        as it already does well below the envelope (its deviation is the net's rounding amplified by
+        a factor exponential in the degree).
         """
         inserted = _identity().insert_knots([0.25])
         removed = inserted.remove_knots(0.25, tol=REMOVAL_TOL)
@@ -1095,17 +1090,12 @@ class TestFloat32:
         self._check(reduced.evaluate(self.points), POINTS, "reduce_degree")
 
     def test_insert_and_remove_knots(self) -> None:
-        """Inserting a knot keeps the map; removing it again moves it within ``REMOVAL_TOL``.
-
-        The removal is held to its contract alone, a deviation within the ``tol`` it is given. In
-        ``float32`` it does not remove this exactly removable knot, whatever ``tol`` (observed,
-        not explained here; the docstring allows a removal the test overstates to stay), so the
-        number of knots is not asserted.
-        """
+        """Inserting a knot keeps the map; removing it again moves it within ``REMOVAL_TOL``."""
         inserted = _identity32().insert_knots([0.25])
         removed = inserted.remove_knots(0.25, tol=REMOVAL_TOL)
 
         self._check(inserted.evaluate(self.points), POINTS, "insert_knots")
+        assert len(np.asarray(removed.space.spaces[0].knots)) == len(_knots(DEGREE))
         assert removed.dtype == np.float32
         np.testing.assert_allclose(
             np.asarray(removed.evaluate(self.points)).ravel(), POINTS, rtol=0, atol=REMOVAL_TOL
