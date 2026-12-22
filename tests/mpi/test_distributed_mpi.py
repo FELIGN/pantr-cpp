@@ -154,6 +154,30 @@ def test_valid_space_with_a_rank_without_cells_quasi_interpolates() -> None:
     )
 
 
+@pytest.mark.parametrize("thb", [False, True])
+def test_a_degree_too_high_for_the_quasi_interpolant_is_refused_on_every_rank(thb: bool) -> None:
+    """Every rank, one without cells included, raises the serial refusal and none hangs.
+
+    The outcomes are gathered afterwards, a collective every rank reaches whatever happened.
+    """
+    comm = MPI.COMM_WORLD
+    space = create_uniform_space([40], [6])
+    part = Partition(np.zeros(space.num_total_intervals, dtype=np.int32), comm.size)
+    func = lambda p: p[:, 0]  # noqa: E731
+    outcome = "returned"
+    try:
+        if thb:
+            ds = DistributedSpace(create_thb_space(space), part, comm)
+            quasi_interpolate_thb_spline_distributed(func, ds)
+        else:
+            quasi_interpolate_bspline_distributed(func, DistributedSpace(space, part, comm))
+    except ValueError as e:
+        outcome = str(e)
+    outcomes = comm.allgather(outcome)
+    assert "past degree" in outcomes[0]
+    assert len(set(outcomes)) == 1, outcomes
+
+
 def test_create_distributed_function_reproduces_serial_field() -> None:
     comm = MPI.COMM_WORLD
     space = create_uniform_space([2, 2], [6, 6])

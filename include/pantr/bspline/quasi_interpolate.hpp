@@ -1,31 +1,34 @@
 /// @file quasi_interpolate.hpp
 /// @brief The Lee-Lyche-Mørken quasi-interpolant onto a tensor-product B-spline space.
 ///
-/// Each coefficient is a local point-value functional `lambda_j(f) = sum_k a_{j,k} f(x_{j,k})`:
-/// per direction, the `degree + 1` points are equispaced inside the knot interval holding the
-/// function's Greville abscissa (the one to its right at a break), or the nearest interval of the
-/// function's support where that one misses it (see `detail::llm_direction`), and the weights are
-/// the function's row of the inverse of the local collocation block there. On one interval the
-/// `degree + 1` nonzero B-splines span the polynomials of that degree, so where the chosen interval
-/// lies in the function's support the local interpolant recovers its coefficient exactly and the
-/// operator reproduces the space (`Q B_j = B_j`). A periodic function's abscissa is wrapped into
-/// the domain, and its position in a block whose functions wrap past `num_basis` is taken modulo
-/// `num_basis`. Points, local blocks, weights and coefficients are `double`, as before (the blocks
-/// are tabulated over the space's own knots, so a `float` space's rounded knots carry into them);
-/// a caller rounds the coefficients to the space's type.
+/// Each coefficient is a local point-value functional `lambda_j(f) = sum_k a_{j,k} f(x_{j,k})`: per
+/// direction, the value at `f` of the coefficient of `B_j` in the spline that interpolates `f` on a
+/// run of knot intervals of the function's support. The B-splines non-zero there are linearly
+/// independent on it, so the operator reproduces the space (`Q B_j = B_j`).
+///
+/// The run is the single interval holding the function's Greville abscissa (the one to its right at
+/// a break), or the nearest interval of the function's support where that one misses it (see
+/// `detail::llm_direction`), sampled at `degree + 1` equispaced points, wherever the rounding of
+/// that functional is within what `detail::llm_accuracy` allows it. It grows with the degree, on a
+/// space of simple knots faster than exponentially, so past a moderate degree the run is widened
+/// over the support, and a space whose functionals exceed the accuracy even then is refused. The
+/// bound, its derivation and the wider runs are in `detail/llm_functional.hpp`.
+///
+/// A periodic function's abscissa is wrapped into the domain, and its position in a block whose
+/// functions wrap past `num_basis` is taken modulo `num_basis`. Points, local systems, weights and
+/// coefficients are `double`; a caller rounds the coefficients to the space's type.
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"
+#include "pantr/bspline/detail/llm_functional.hpp"
 #include "pantr/bspline/knot_factories.hpp"
 #include "pantr/bspline/space.hpp"
 #include "pantr/bspline/space_1d.hpp"
 #include "pantr/config.hpp"
 #include "pantr/core/errors.hpp"
-#include "pantr/core/format.hpp"
 #include "pantr/core/mdspan.hpp"
 #include "pantr/core/ndarray.hpp"
 #include "pantr/core/scalar.hpp"
-#include "pantr/linalg/dense.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -45,195 +48,206 @@ namespace detail {
 /// The points and weights of every function of one direction.
 ///
 /// Attributes:
-///     points (NdArray<double>): `(num_basis, order)`, each row inside one knot interval.
-///     weights (NdArray<double>): `(num_basis, order)`.
+///     points (NdArray<double>): `(num_basis, width)`, `width` the most samples a function of the
+///         direction takes, `degree + 1` where every function samples one interval. A function with
+///         fewer repeats its last point.
+///     weights (NdArray<double>): `(num_basis, width)`, 0 at a repeated point.
+///     worst (LlmLimits): The largest norm and the largest reproduction defect of the functionals.
 struct LlmDirection {
   NdArray<double> points;
   NdArray<double> weights;
+  LlmLimits worst;
 };
 
-/// The Python list repr of `pts` (`[0.25, 0.5]`), for the messages below.
-[[nodiscard]] inline std::string py_list(std::span<const double> pts) {
-  std::string s = "[";
-  for (std::size_t i = 0; i < pts.size(); ++i) {
-    s += (i == 0 ? "" : ", ") + py_repr(pts[i]);
-  }
-  return s + "]";
+/// What to do with a functional whose rounding alone puts its space past `llm_accuracy`.
+enum class LlmPolicy : std::uint8_t {
+  /// Stop building at the first one: its space is refused.
+  refuse,
+  /// Keep it: the space is a window, some of whose functions have lost part of their support, and
+  /// the caller has checked the space it is cut from.
+  keep,
+};
+
+/// Copy a functional into one row of `width` entries, repeating its last point with weight 0.
+inline void llm_store(const LlmFunctional& f, std::span<double> points, std::span<double> weights) {
+  std::copy(f.points.begin(), f.points.end(), points.begin());
+  std::copy(f.weights.begin(), f.weights.end(), weights.begin());
+  const auto count = static_cast<std::ptrdiff_t>(f.points.size());
+  std::fill(points.begin() + count, points.end(), f.points.back());
+  std::fill(weights.begin() + count, weights.end(), 0.0);
 }
 
-/// The `order` equispaced interior points of `[lo, hi]`, `lo + (hi - lo) k / (order + 1)` for
-/// `k = 1, ..., order`.
+/// The interval function `j` samples first.
 ///
-/// Interior placement keeps the points off the knots, where a local collocation block can become
-/// singular. The product and the sum are separate statements, so that no fused multiply-add changes
-/// the points.
-///
-/// Args:
-///     lo (double): The interval's lower end.
-///     hi (double): The interval's upper end.
-///     out (std::span<double>): `order` entries, written in full.
-inline void llm_interval_points(double lo, double hi, std::span<double> out) noexcept {
-  const std::size_t order = out.size();
-  for (std::size_t k = 0; k < order; ++k) {
-    const double frac = static_cast<double>(k + 1) / static_cast<double>(order + 1);
-    const double step = (hi - lo) * frac;
-    out[k] = lo + step;
-  }
-}
-
-/// The position of function `j` among the functions `first, ..., first + degree` of a block.
-///
-/// A periodic block near the domain's end numbers its functions past `num_basis`, `first + k`
-/// standing for `(first + k) mod num_basis`, so the position is reduced modulo `num_basis` there.
+/// It is the one holding the function's Greville abscissa (the one to the right at a break; the end
+/// interval for an abscissa outside the domain) when that interval lies in the function's support,
+/// and otherwise the nearest interval that does, distance counted in intervals (the left one first
+/// at equal distance; cyclically, in a periodic space, while a non-periodic space's search does not
+/// wrap). The knots past a periodic space's domain are the periodic images of its own (the
+/// constructor refuses a vector that is not), so there the abscissa misses the support only at a
+/// break of multiplicity at least `degree + 1` bounding it: the function ending there and the one
+/// starting there both have the mean of `degree` copies of the break as their abscissa, which lands
+/// on the break or rounds to either side of it, and the support of such a function is the single
+/// interval on the other side, a neighbour. Membership is read from each interval's block, not from
+/// the comparison of the abscissa with the breaks.
 ///
 /// Args:
-///     space (const BsplineSpace1D<T>&): The 1D space.
-///     j (std::size_t): The function, in `[0, num_basis)`.
-///     first (std::int64_t): The block's first function, as `tabulate_basis` returns it.
-///
-/// Returns:
-///     long long: The position; `j` is in the block when it lies in `[0, degree]`.
-template <StorageFloat T>
-[[nodiscard]] long long llm_local_index(const BsplineSpace1D<T>& space, std::size_t j,
-                                        std::int64_t first) noexcept {
-  const long long local = static_cast<long long>(j) - first;
-  if (!space.periodic()) {
-    return local;
-  }
-  const long long n = space.num_basis();
-  return ((local % n) + n) % n;
-}
-
-/// The weight row of function `j` for the points `pts` of one knot interval: row `j - first` of
-/// the inverse of the local collocation block, `first` the first function non-zero there, so that
-/// `weights . f(pts)` is the coefficient of `B_j` of the local interpolant.
-///
-/// Args:
-///     space (const BsplineSpace1D<T>&): The 1D space.
-///     j (std::size_t): The target function, in `[0, num_basis)`; it must be one of the block's
-///         functions.
-///     pts (std::span<const double>): `degree + 1` distinct points inside one knot interval.
-///     row (std::span<double>): `degree + 1` entries, written in full.
+///     axis (const LlmAxis&): The direction.
+///     j (std::int64_t): The function, in `[0, num_basis)`.
+///     greville (double): Its Greville abscissa, wrapped into a periodic domain.
 ///
 /// Raises:
-///     value_error: The local collocation block is singular (an exactly zero or NaN pivot) or its
-///         inverse is not finite.
-///     index_error: `j` is not among the block's functions.
+///     value_error: The function has no interval of the domain in its support (it lies wholly
+///         before or after the domain).
+[[nodiscard]] inline std::int64_t llm_start_cell(const LlmAxis& axis, std::int64_t j,
+                                                 double greville) {
+  // searchsorted(breaks, greville, side="right") - 1, clamped to an interval.
+  const std::int64_t n = axis.num_cells();
+  const auto it = std::upper_bound(axis.breaks.begin(), axis.breaks.end(), greville);
+  const auto above = static_cast<std::int64_t>(it - axis.breaks.begin());
+  const std::int64_t cell = above == 0 ? 0 : (std::min)(above - 1, n - 1);
+  if (llm_find(axis, cell, j)) {
+    return cell;
+  }
+  for (std::int64_t d = 1; d < n; ++d) {
+    const auto left = static_cast<std::int64_t>(axis.interval(cell - d));
+    if ((cell >= d || axis.periodic) && llm_find(axis, left, j)) {
+      return left;
+    }
+    const auto right = static_cast<std::int64_t>(axis.interval(cell + d));
+    if ((cell + d < n || axis.periodic) && llm_find(axis, right, j)) {
+      return right;
+    }
+  }
+  throw value_error("Basis function " + std::to_string(j) +
+                    " has no knot interval of the domain in its support, so no "
+                    "quasi-interpolation functional can be built for it.");
+}
+
+/// The Greville abscissae in the functions' own order, wrapped into a periodic domain:
+/// `BsplineSpace1D::greville()` sorts the wrapped ones, so its entry `j` is in general another
+/// function's.
 template <StorageFloat T>
-void llm_weight_row(const BsplineSpace1D<T>& space, std::size_t j, std::span<const double> pts,
-                    std::span<double> row) {
-  const auto order = static_cast<long long>(pts.size());
-  const auto [block, first] = space.template tabulate_basis<double>(pts);
-  const std::optional<NdArray<double>> inv = linalg::try_inverse<double>(block);
-  if (!inv) {
-    throw value_error("Local collocation matrix for basis function " + std::to_string(j) +
-                      " is singular.");
+[[nodiscard]] std::vector<double> llm_greville(std::span<const T> knots, int degree,
+                                               std::int64_t num_basis, bool periodic,
+                                               std::pair<T, T> domain) {
+  const auto [lo, hi] = domain;
+  std::vector<T> g =
+      greville_abscissae<T>(knots, degree, static_cast<std::size_t>(num_basis), false, lo, hi);
+  if (periodic) {
+    for (T& x : g) {
+      const T shifted = x - lo;
+      x = lo + numpy_mod<T>(shifted, hi - lo);
+    }
   }
-  if (!std::all_of(inv->data(), inv->data() + inv->size(),
-                   [](double v) { return std::isfinite(v); })) {
-    throw value_error(
-        "Local collocation matrix inversion for basis function " + std::to_string(j) +
-        " produced non-finite values (condition number too large). Points: " + py_list(pts));
-  }
-  // The precondition on `j`, checked because a caller's wrong index would read outside the inverse.
-  const long long local = llm_local_index<T>(space, j, first.data()[0]);
-  if (local < 0 || local >= order) {
-    throw index_error("basis function " + std::to_string(j) +
-                      " is not among the functions of the block starting at " +
-                      std::to_string(first.data()[0]) + ".");
-  }
-  const double* src = inv->data() + static_cast<std::size_t>(local) * pts.size();
-  std::copy(src, src + pts.size(), row.begin());
+  return std::vector<double>(g.begin(), g.end());
 }
 
 /// Build one direction's Lee-Lyche-Mørken data.
 ///
-/// The interval of function `j` is the one holding its Greville abscissa (the one to the right at a
-/// break; the end interval for an abscissa outside the domain) when that interval lies in the
-/// function's support, and otherwise the nearest interval that does, distance counted in intervals
-/// (the left one first at equal distance; cyclically, in a periodic space, while a non-periodic
-/// space's search does not wrap). The knots past a periodic space's domain are the periodic images
-/// of its own (the constructor refuses a vector that is not), so there the abscissa misses the
-/// support only at a break of multiplicity at least `degree + 1` bounding it: the function ending
-/// there and the one starting there both have the mean of `degree` copies of the break as their
-/// abscissa, which lands on the break or rounds to either side of it, and the support of such a
-/// function is the single interval on the other side, a neighbour. Membership is read from each
-/// interval's block (its first function at a probe point inside the interval), not from the
-/// comparison of the abscissa with the breaks.
+/// Args:
+///     axis (const LlmAxis&): The direction.
+///     greville (std::span<const double>): `llm_greville` of it.
+///     limits (LlmLimits): What a functional must meet to be taken on the interval it starts from
+///         (`llm_start_cell`), and the wider boxes otherwise (`llm_widened`).
+///     degrees (std::span<const int>): The degrees of the whole space.
+///     policy (LlmPolicy): With `refuse`, building stops at a functional that puts the space past
+///         `llm_accuracy` whatever the others are; `worst` then says so, and the tables are empty.
 ///
 /// Raises:
-///     value_error: A function has no interval of the domain in its support (a function lying
-///         wholly before or after the domain); a local collocation block is singular (an exactly
-///         zero or NaN pivot) or its inverse is not finite.
-template <StorageFloat T>
-[[nodiscard]] LlmDirection llm_direction(const BsplineSpace1D<T>& space) {
-  const auto order = static_cast<std::size_t>(space.degree()) + 1;
-  const auto n = static_cast<std::size_t>(space.num_basis());
-  const auto [lo, hi] = space.domain();
-  // The abscissae in the functions' own order: `greville()` wraps a periodic space's into the
-  // domain and sorts them, so its entry j is in general another function's.
-  const std::vector<T> greville =
-      greville_abscissae<T>(space.knots(), space.degree(), n, false, lo, hi);
-  const std::span<const T> breaks = space.unique_knots_and_multiplicity(true).first;
-  const std::size_t n_intervals = breaks.size() - 1;
-  LlmDirection out{NdArray<double>({n, order}, for_overwrite),
-                   NdArray<double>({n, order}, for_overwrite)};
-  std::vector<double> pts(order);
-  // The first function of each interval's block, read at the interval's first sample point.
-  std::vector<double> probes(n_intervals);
-  for (std::size_t c = 0; c < n_intervals; ++c) {
-    llm_interval_points(static_cast<double>(breaks[c]), static_cast<double>(breaks[c + 1]), pts);
-    probes[c] = pts[0];
+///     value_error: See `llm_start_cell`.
+[[nodiscard]] inline LlmDirection llm_direction(const LlmAxis& axis,
+                                                std::span<const double> greville,
+                                                const LlmLimits& limits,
+                                                std::span<const int> degrees, LlmPolicy policy) {
+  std::vector<LlmFunctional> all;
+  std::size_t width = 0;
+  LlmLimits worst{0.0, 0.0};
+  for (std::int64_t j = 0; j < axis.num_basis; ++j) {
+    const std::int64_t cell = llm_start_cell(axis, j, greville[static_cast<std::size_t>(j)]);
+    const std::int64_t target = llm_target(axis, cell, j);
+    const auto c = static_cast<std::size_t>(cell);
+    LlmFunctional f = llm_on_cell(axis, cell, target, axis.breaks[c], axis.breaks[c + 1]);
+    if (!f.meets(limits)) {
+      f = llm_widened(axis, cell, target, llm_support(axis, cell, target), limits);
+    }
+    worst = {(std::max)(worst.norm, f.norm), (std::max)(worst.defect, f.defect)};
+    if (policy == LlmPolicy::refuse &&
+        !(llm_reproduction_bound(std::span<const LlmLimits>(&worst, 1), degrees) <= llm_accuracy)) {
+      return {NdArray<double>({0, 0}), NdArray<double>({0, 0}), worst};
+    }
+    width = (std::max)(width, f.points.size());
+    all.push_back(std::move(f));
   }
-  const NdArray<std::int64_t> firsts =
-      space.template tabulate_basis<double>(std::span<const double>(probes)).second;
-  const auto holds = [&](std::size_t c, std::size_t j) {
-    const long long local = llm_local_index<T>(space, j, firsts.data()[c]);
-    return local >= 0 && local < static_cast<long long>(order);
-  };
-  for (std::size_t j = 0; j < n; ++j) {
-    T gj = greville[j];
-    if (space.periodic()) {
-      // Into [lo, hi), as `greville_abscissae` wraps.
-      const T shifted = gj - lo;
-      gj = lo + numpy_mod<T>(shifted, hi - lo);
-    }
-    // searchsorted(breaks, g, side="right") - 1, clamped to an interval.
-    const auto g = static_cast<double>(gj);
-    const auto it = std::upper_bound(breaks.begin(), breaks.end(), g,
-                                     [](double v, T b) { return v < static_cast<double>(b); });
-    const auto above = static_cast<std::size_t>(it - breaks.begin());
-    std::size_t mu = above == 0 ? 0 : (std::min)(above - 1, n_intervals - 1);
-    if (!holds(mu, j)) {
-      // The abscissa is on, or rounded across, a break bounding the support (see the docstring):
-      // take the nearest interval that holds the function, the left one first at equal distance,
-      // wrapping in a periodic space.
-      const bool periodic = space.periodic();
-      bool found = false;
-      for (std::size_t d = 1; d < n_intervals && !found; ++d) {
-        const bool has_left = mu >= d || periodic;
-        const bool has_right = mu + d < n_intervals || periodic;
-        const std::size_t left = (mu + n_intervals - d) % n_intervals;
-        const std::size_t right = (mu + d) % n_intervals;
-        if (has_left && holds(left, j)) {
-          mu = left;
-          found = true;
-        } else if (has_right && holds(right, j)) {
-          mu = right;
-          found = true;
-        }
-      }
-      if (!found) {
-        throw value_error("Basis function " + std::to_string(j) +
-                          " has no knot interval of the domain in its support, so no "
-                          "quasi-interpolation functional can be built for it.");
-      }
-    }
-    llm_interval_points(static_cast<double>(breaks[mu]), static_cast<double>(breaks[mu + 1]), pts);
-    llm_weight_row<T>(space, j, pts, std::span<double>(out.weights.data() + j * order, order));
-    std::copy(pts.begin(), pts.end(), out.points.data() + j * order);
+  LlmDirection out{NdArray<double>({all.size(), width}, for_overwrite),
+                   NdArray<double>({all.size(), width}, for_overwrite), worst};
+  for (std::size_t j = 0; j < all.size(); ++j) {
+    llm_store(all[j], {out.points.data() + j * width, width},
+              {out.weights.data() + j * width, width});
   }
   return out;
+}
+
+/// Build every direction's data. With `LlmPolicy::refuse`, stops after a direction that already
+/// puts the space past `llm_accuracy`.
+[[nodiscard]] inline std::vector<LlmDirection> llm_directions(
+    std::span<const LlmAxis> axes, std::span<const std::vector<double>> greville,
+    std::span<const int> degrees, LlmPolicy policy) {
+  const std::vector<LlmLimits> limits = llm_limits(degrees);
+  std::vector<LlmDirection> out;
+  for (std::size_t d = 0; d < axes.size(); ++d) {
+    out.push_back(llm_direction(axes[d], greville[d], limits[d], degrees, policy));
+    if (policy == LlmPolicy::refuse &&
+        !(llm_reproduction_bound(std::span<const LlmLimits>(&out.back().worst, 1), degrees) <=
+          llm_accuracy)) {
+      break;
+    }
+  }
+  return out;
+}
+
+/// The rounding bound of the functionals built (`llm_reproduction_bound` of the directions' worst).
+[[nodiscard]] inline double llm_bound_of(std::span<const LlmDirection> dirs,
+                                         std::span<const int> degrees) {
+  std::vector<LlmLimits> worst;
+  for (const LlmDirection& d : dirs) {
+    worst.push_back(d.worst);
+  }
+  return llm_reproduction_bound(worst, degrees);
+}
+
+/// Whether the space on the same breakpoints, each degree lowered to at most `degree`
+/// (`llm_lowered_axis`), meets `llm_accuracy`.
+[[nodiscard]] inline bool llm_accepts_lowered(std::span<const LlmAxis> axes, int degree) {
+  std::vector<LlmAxis> lowered;
+  std::vector<std::vector<double>> greville;
+  std::vector<int> degrees;
+  for (const LlmAxis& axis : axes) {
+    const LlmAxis a = llm_lowered_axis(axis, (std::min)(axis.degree, degree));
+    degrees.push_back(a.degree);
+    greville.push_back(llm_greville<double>(a.knots, a.degree, a.num_basis, a.periodic,
+                                            {a.breaks.front(), a.breaks.back()}));
+    lowered.push_back(a);
+  }
+  const std::vector<LlmDirection> dirs =
+      llm_directions(lowered, greville, degrees, LlmPolicy::refuse);
+  return llm_bound_of(dirs, degrees) <= llm_accuracy;
+}
+
+/// Estimate the work of building a space's functionals, for a caller deciding whether to release a
+/// lock around it.
+///
+/// It counts per function one dense inverse, `2 K^3` operations, on the widest box it can take,
+/// `K = 2 degree + 1`: a heuristic between a function that stays on one interval, whose own inverse
+/// is about an eighth of that, and one that tries several boxes.
+template <StorageFloat T>
+[[nodiscard]] double llm_build_ops(const BsplineSpace<T>& space) {
+  double ops = 0.0;
+  for (const BsplineSpace1D<T>& s : space.spaces()) {
+    const double widest = 2.0 * static_cast<double>(s.degree()) + 1.0;
+    ops += static_cast<double>(s.num_basis()) * 2.0 * widest * widest * widest;
+  }
+  return ops;
 }
 
 }  // namespace detail
@@ -242,29 +256,51 @@ template <StorageFloat T>
 /// sample, then the coefficients from the samples (design §3.6). Immutable.
 ///
 /// The points are listed function by function (the functions in C order, the last direction
-/// fastest), each function's `prod(degree + 1)` points as the tensor grid of its per-direction
-/// points, again in C order.
+/// fastest), each function's `block()` points as the tensor grid of its per-direction
+/// points, again in C order. A direction gives every function as many points as the function that
+/// needs most; one that needs fewer lists its last point again, with weight 0.
 ///
 /// Attributes:
-///     space (BsplineSpace<T>): The target space (holds).
-///     directions (std::vector<detail::LlmDirection>): Per direction, points and weights.
+///     space_ (BsplineSpace<T>): The target space (holds).
+///     degrees_ (std::vector<int>): Its degrees.
+///     dirs_ (std::vector<detail::LlmDirection>): Per direction, points and weights.
 template <StorageFloat T>
 class QuasiInterpolation {
  public:
   /// Build the per-direction functionals.
   ///
   /// Raises:
-  ///     value_error: See `detail::llm_direction`.
-  explicit QuasiInterpolation(BsplineSpace<T> space) : space_(std::move(space)) {
-    for (const BsplineSpace1D<T>& s : space_.spaces()) {
-      dirs_.push_back(detail::llm_direction<T>(s));
-    }
+  ///     value_error: A function has no interval of the domain in its support; or the rounding
+  ///         bound of the coefficients (`reproduction_bound`) exceeds `detail::llm_accuracy`, in a
+  ///         message that names the degree past which it does on the space's breakpoints.
+  explicit QuasiInterpolation(BsplineSpace<T> space)
+      : QuasiInterpolation(std::move(space), detail::LlmPolicy::refuse) {}
+
+  /// Build the functionals of a window cut from a larger space, refusing nothing.
+  ///
+  /// A function whose whole support lies in the window gets the functional it has in the larger
+  /// space. One at the window's border has lost part of its support and may have no accurate
+  /// functional; its coefficient is another rank's to compute.
+  ///
+  /// Args:
+  ///     window (BsplineSpace<T>): The window. The caller has built `QuasiInterpolation` of the
+  ///         space it is cut from, which does refuse.
+  [[nodiscard]] static QuasiInterpolation of_window(BsplineSpace<T> window) {
+    return QuasiInterpolation(std::move(window), detail::LlmPolicy::keep);
   }
 
   /// The target space.
   [[nodiscard]] const BsplineSpace<T>& space() const noexcept { return space_; }
 
-  /// The number of points per function, `prod(degree + 1)`.
+  /// The bound on the error of a coefficient of a spline of the space, relative to the spline's
+  /// largest coefficient, when the samples are its values rounded once.
+  ///
+  /// The derivation is in `detail/llm_functional.hpp`. At most `detail::llm_accuracy`, but for a
+  /// window.
+  [[nodiscard]] double reproduction_bound() const { return detail::llm_bound_of(dirs_, degrees_); }
+
+  /// The number of points per function: `prod(degree + 1)` where every function samples one
+  /// interval, more where some direction samples a wider run.
   [[nodiscard]] std::size_t block() const {
     std::size_t b = 1;
     for (const detail::LlmDirection& d : dirs_) {
@@ -362,6 +398,25 @@ class QuasiInterpolation {
   }
 
  private:
+  QuasiInterpolation(BsplineSpace<T> space, detail::LlmPolicy policy) : space_(std::move(space)) {
+    std::vector<detail::LlmAxis> axes;
+    std::vector<std::vector<double>> greville;
+    for (const BsplineSpace1D<T>& s : space_.spaces()) {
+      degrees_.push_back(s.degree());
+      axes.push_back(detail::llm_axis<T>(s));
+      greville.push_back(
+          detail::llm_greville<T>(s.knots(), s.degree(), s.num_basis(), s.periodic(), s.domain()));
+    }
+    dirs_ = detail::llm_directions(axes, greville, degrees_, policy);
+    const double bound = reproduction_bound();
+    if (policy == detail::LlmPolicy::refuse && !(bound <= detail::llm_accuracy)) {
+      const int limit =
+          detail::llm_degree_limit(*std::max_element(degrees_.begin(), degrees_.end()),
+                                   [&](int q) { return detail::llm_accepts_lowered(axes, q); });
+      throw detail::llm_refusal(degrees_, bound, limit);
+    }
+  }
+
   /// Unravel `flat` into C-order indices over extents given per direction.
   template <class Extent>
   void unravel(std::size_t flat, Extent extent, std::vector<std::size_t>& idx) const {
@@ -373,8 +428,40 @@ class QuasiInterpolation {
   }
 
   BsplineSpace<T> space_;
+  std::vector<int> degrees_;
   std::vector<detail::LlmDirection> dirs_;
 };
+
+/// Quasi-interpolate a function with functionals already built.
+///
+/// Args:
+///     qi (const QuasiInterpolation<T>&): The functionals.
+///     f (F&&): As for the overload taking a space.
+///
+/// Returns:
+///     Bspline<T>: A non-rational B-spline, the coefficients rounded to `T`.
+///
+/// Raises:
+///     value_error: `f` returned another number of values.
+template <StorageFloat T, class F>
+  requires std::invocable<F&, mdview<const double, 2>>
+[[nodiscard]] Bspline<T> quasi_interpolate(const QuasiInterpolation<T>& qi, F&& f) {
+  const NdArray<double> pts = qi.points();
+  const NdArray<double> values = f(pts.template view<2>());
+  const std::size_t m = pts.shape()[0];
+  if ((values.rank() != 1 && values.rank() != 2) || values.shape()[0] != m) {
+    throw value_error(
+        "quasi_interpolate: the function returned another number of values than the " +
+        std::to_string(m) + " points.");
+  }
+  const std::size_t rank = values.rank() == 1 ? 1 : values.shape()[1];
+  const NdArray<double> c = qi.coefficients(mdview<const double, 2>(values.data(), m, rank));
+  std::vector<std::size_t> shape(c.shape().begin(), c.shape().end());
+  NdArray<T> cp(std::move(shape), for_overwrite);
+  std::transform(c.data(), c.data() + c.size(), cp.data(),
+                 [](double v) { return static_cast<T>(v); });
+  return Bspline<T>(qi.space(), std::move(cp), false);
+}
 
 /// Quasi-interpolate a function onto a tensor-product space: the convenience form taking a C++
 /// callable.
@@ -392,22 +479,7 @@ class QuasiInterpolation {
 template <StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] Bspline<T> quasi_interpolate(const BsplineSpace<T>& space, F&& f) {
-  const QuasiInterpolation<T> qi(space);
-  const NdArray<double> pts = qi.points();
-  const NdArray<double> values = f(pts.template view<2>());
-  const std::size_t m = pts.shape()[0];
-  if ((values.rank() != 1 && values.rank() != 2) || values.shape()[0] != m) {
-    throw value_error(
-        "quasi_interpolate: the function returned another number of values than the " +
-        std::to_string(m) + " points.");
-  }
-  const std::size_t rank = values.rank() == 1 ? 1 : values.shape()[1];
-  const NdArray<double> c = qi.coefficients(mdview<const double, 2>(values.data(), m, rank));
-  std::vector<std::size_t> shape(c.shape().begin(), c.shape().end());
-  NdArray<T> cp(std::move(shape), for_overwrite);
-  std::transform(c.data(), c.data() + c.size(), cp.data(),
-                 [](double v) { return static_cast<T>(v); });
-  return Bspline<T>(space, std::move(cp), false);
+  return quasi_interpolate(QuasiInterpolation<T>(space), std::forward<F>(f));
 }
 
 }  // namespace pantr::bspline

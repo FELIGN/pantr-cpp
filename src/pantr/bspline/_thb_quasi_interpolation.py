@@ -12,10 +12,11 @@ per-level tensor-product quasi-interpolant,
 
 so ``c[d] = λ^{l}_β(f)`` for the active function ``(l, β)`` of global dof ``d``
 (truncation already lives in the basis).  The per-level functional is the
-Lee-Lyche-Mørken local projector, evaluated on a **level-l active leaf cell** inside
-``supp(B^l_β)``.  On such a cell, truncation zeros every coarser active function's
-component on the active ``B^l_β``, so ``λ^l_β(s) = c_β`` for any THB spline ``s`` and
-``Q_H`` reproduces the THB space exactly.
+Lee-Lyche-Mørken local projector, evaluated on **level-l active leaf cells** inside
+``supp(B^l_β)``: one, or a box of them where one alone would round too much.  On such cells,
+truncation zeros every coarser active function's component on the active ``B^l_β``, so
+``λ^l_β(s) = c_β`` for any THB spline ``s`` and ``Q_H`` reproduces the THB space, up to
+rounding.
 
 The points to sample and the contraction of the samples with the weights are the C++ library's
 (``pantr::thb::THBQuasiInterpolation``, ``include/pantr/thb/quasi_interpolate.hpp``); this module
@@ -48,6 +49,51 @@ _cpp: Any = ext.bspline
 _F32 = np.dtype(np.float32)
 
 
+def _functionals(space: THBSplineSpace, *, window: bool = False) -> Any:  # noqa: ANN401
+    """Build the compiled local functionals of a THB space.
+
+    Args:
+        space (THBSplineSpace): The space.
+        window (bool): Whether ``space`` is a rank's window of a space whose own functionals
+            were built without a refusal.  A function on the window's border has lost part of
+            its support, so a window is not refused.  Defaults to False.
+
+    Returns:
+        Any: The compiled object (untyped: one class per dtype).
+
+    Raises:
+        ValueError: As :func:`quasi_interpolate_thb_spline`.
+        RuntimeError: As :func:`quasi_interpolate_thb_spline`.
+    """
+    space._check_not_stale()
+    f32 = space._root_space.dtype == _F32
+    cls = _cpp.THBQuasiInterpolationF32 if f32 else _cpp.THBQuasiInterpolationF64
+    return cls.of_window(space._h) if window else cls(space._h)
+
+
+def _interpolate(
+    func: Callable[[npt.NDArray[np.float64]], npt.ArrayLike],
+    space: THBSplineSpace,
+    functionals: Any,  # noqa: ANN401
+) -> THBSpline:
+    """Sample a callable at the functionals' points and assemble its quasi-interpolant.
+
+    Args:
+        func (Callable): As :func:`quasi_interpolate_thb_spline`.
+        space (THBSplineSpace): The space.
+        functionals (Any): :func:`_functionals` of it.
+
+    Returns:
+        THBSpline: The quasi-interpolant, scalar when ``func`` is.
+
+    Raises:
+        ValueError: If ``func`` returns an output with an invalid shape.
+    """
+    values, _rank, scalar = _evaluate_func(func, functionals.points())
+    coeffs = np.asarray(functionals.coefficients(np.ascontiguousarray(values)))
+    return THBSpline(space, coeffs[:, 0] if scalar else coeffs)
+
+
 def quasi_interpolate_thb_spline(
     func: Callable[[npt.NDArray[np.float64]], npt.ArrayLike],
     space: THBSplineSpace,
@@ -57,10 +103,18 @@ def quasi_interpolate_thb_spline(
     """Quasi-interpolate a callable onto a THB spline space.
 
     Assembles the Speleers-Manni hierarchical quasi-interpolant: every active dof gets
-    the coefficient of the per-level Lee-Lyche-Mørken local projector, sampled on a
-    level-``l`` active leaf cell inside the function's support.  For the truncated
-    (THB) basis this reproduces any THB spline exactly; for the non-truncated (HB)
-    basis it remains a valid local approximant but is not an exact projector.
+    the coefficient of the per-level Lee-Lyche-Mørken local projector, sampled on
+    level-``l`` active leaf cells inside the function's support.  For the truncated
+    (THB) basis this reproduces any THB spline, up to rounding; for the non-truncated (HB)
+    basis it remains a valid local approximant but is not a projector.
+
+    In floating point, each coefficient of a THB spline of the space comes back to within
+    ``2**-17`` (``get_default(np.float32)`` of :mod:`pantr.tolerance`) times the spline's
+    largest coefficient.  At low degree the error is far smaller.  The rounding of the
+    functionals grows with the degree, and faster for a function with few leaf cells of its
+    own level in its support, so past some degree, which depends on the knots, the refinement
+    and the number of directions, the bound on it exceeds that accuracy and the space is
+    refused.
 
     Args:
         func (Callable): Function to quasi-interpolate.  Called once on an
@@ -75,8 +129,10 @@ def quasi_interpolate_thb_spline(
 
     Raises:
         TypeError: If ``space`` is not a :class:`~pantr.bspline.THBSplineSpace`.
-        ValueError: If ``kind`` is not recognized, or if ``func`` returns an output
-            with an invalid shape (0-D, more than 2-D, or wrong leading dimension).
+        ValueError: If ``kind`` is not recognized, if the degree of ``space`` is too high for
+            the accuracy above (the message names the degree past which it is), or if ``func``
+            returns an output with an invalid shape (0-D, more than 2-D, or wrong leading
+            dimension).
         RuntimeError: If the grid has been modified since ``space`` was constructed,
             or an active dof has no leaf cell at its level (inconsistent space).
 
@@ -89,13 +145,4 @@ def quasi_interpolate_thb_spline(
     if kind not in get_args(QIKind):
         valid = ", ".join(repr(v) for v in get_args(QIKind))
         raise ValueError(f"Unknown kind {kind!r}; expected one of {valid}.")
-    space._check_not_stale()
-
-    f32 = space._root_space.dtype == _F32
-    qi = (_cpp.THBQuasiInterpolationF32 if f32 else _cpp.THBQuasiInterpolationF64)(space._h)
-    # the local functionals are built before func is sampled
-    values, _rank, scalar = _evaluate_func(func, qi.points())
-    coeffs = np.asarray(qi.coefficients(np.ascontiguousarray(values)))
-    if scalar:
-        return THBSpline(space, coeffs[:, 0])
-    return THBSpline(space, coeffs)
+    return _interpolate(func, space, _functionals(space))

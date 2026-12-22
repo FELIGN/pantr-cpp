@@ -5,16 +5,22 @@ that maps a callable ``f`` to a :class:`~pantr.bspline.Bspline`.  It uses the
 Lee-Lyche-Mørken local-spline-interpolation construction: for each basis function
 ``B_β`` the coefficient is a local, point-value functional
 ``λ_β(f) = Σ_k a_{β,k} f(x_{β,k})`` obtained by inverting a small collocation
-matrix on one knot-interval cell inside ``supp(B_β)``.  On a single cell the
-``p+1`` (per direction) nonzero B-splines span the degree-``p`` polynomials, so the
-local interpolation recovers their exact coefficients and the operator is a
-projector onto the spline space (``Q B_β = B_β``).
+matrix on a run of knot intervals inside ``supp(B_β)``.  The B-splines nonzero on the
+run are linearly independent there, so the local interpolation recovers their exact
+coefficients and the operator is a projector onto the spline space (``Q B_β = B_β``).
+
+The run is one interval where the rounding of that functional is small enough, and wider
+where it is not: from one interval the coefficient is an extrapolation, whose rounding
+grows faster than exponentially with the degree.  A space for which no run tried is
+accurate enough is refused (``include/pantr/bspline/detail/llm_functional.hpp`` derives
+the bound).
 
 The tensor-product operator is built and applied in C++
 (``include/pantr/bspline/quasi_interpolate.hpp``): it lists the points to sample, this module
 calls ``f`` on them, and C++ contracts the samples with the weights. :data:`QIKind` and
 :func:`_evaluate_func` are shared with the hierarchical quasi-interpolant in
-``_thb_quasi_interpolation``, which is staged the same way.
+``_thb_quasi_interpolation``, which is staged the same way; :func:`_functionals` and
+:func:`_interpolate` with ``pantr.mpi``.
 
 Main exports:
 
@@ -86,6 +92,56 @@ def _evaluate_func(
 
 
 # ---------------------------------------------------------------------------
+# The two stages, shared with the distributed quasi-interpolant
+# ---------------------------------------------------------------------------
+
+
+def _functionals(space: BsplineSpace, *, window: bool = False) -> Any:  # noqa: ANN401
+    """Build the compiled local functionals of a space.
+
+    Args:
+        space (BsplineSpace): The space.
+        window (bool): Whether ``space`` is a rank's window of a space whose own functionals
+            were built without a refusal.  A function on the window's border has lost part of
+            its support, so a window is not refused.  Defaults to False.
+
+    Returns:
+        Any: The compiled object (untyped: one class per dtype).
+
+    Raises:
+        ValueError: As :func:`quasi_interpolate_bspline`.
+    """
+    if space.dim == 0:
+        # The previous release's message (NumPy's, from stacking no direction's points).
+        raise ValueError("need at least one array to stack")
+    cls = _cpp.QuasiInterpolationF32 if space.dtype == np.float32 else _cpp.QuasiInterpolationF64
+    return cls.of_window(space._h) if window else cls(space._h)
+
+
+def _interpolate(
+    func: Callable[[npt.NDArray[np.float64]], npt.ArrayLike],
+    space: BsplineSpace,
+    functionals: Any,  # noqa: ANN401
+) -> Bspline:
+    """Sample a callable at the functionals' points and assemble its quasi-interpolant.
+
+    Args:
+        func (Callable): As :func:`quasi_interpolate_bspline`.
+        space (BsplineSpace): The space.
+        functionals (Any): :func:`_functionals` of it.
+
+    Returns:
+        Bspline: The quasi-interpolant.
+
+    Raises:
+        ValueError: If ``func`` returns an output with an invalid shape.
+    """
+    values, _rank, _scalar = _evaluate_func(func, functionals.points())
+    coeffs = np.asarray(functionals.coefficients(np.ascontiguousarray(values)))
+    return Bspline(space, coeffs.astype(space.dtype, copy=False))
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -101,6 +157,13 @@ def quasi_interpolate_bspline(
     Builds the Lee-Lyche-Mørken local projector: a local, point-value functional per
     basis function whose weights come from inverting a small collocation block.  The
     operator reproduces the spline space (``Q B_β = B_β``) and is local.
+
+    In floating point, each coefficient of a spline of the space comes back to within
+    ``2**-17`` (``get_default(np.float32)`` of :mod:`pantr.tolerance`) times the spline's
+    largest coefficient, plus the cast to ``space.dtype``.  At low degree the error is far
+    smaller.  The rounding of the functionals grows with the degree, so past some degree,
+    which depends on the knots and falls with the number of directions, the bound on it
+    exceeds that accuracy and the space is refused.
 
     Args:
         func (Callable): Function to quasi-interpolate.  Called once on an
@@ -118,9 +181,10 @@ def quasi_interpolate_bspline(
     Raises:
         TypeError: If ``space`` is not a :class:`~pantr.bspline.BsplineSpace`.
         ValueError: If ``kind`` is not recognized, ``space`` has no direction, a basis
-            function of ``space`` has no knot interval of the domain in its support, or
-            ``func`` returns an output with an invalid shape (0-D, more than 2-D, or
-            wrong leading dimension).
+            function of ``space`` has no knot interval of the domain in its support, the
+            degree of ``space`` is too high for the accuracy above (the message names the
+            degree past which it is), or ``func`` returns an output with an invalid shape
+            (0-D, more than 2-D, or wrong leading dimension).
 
     Note:
         All internal computation uses ``float64``.  The returned control points are
@@ -140,13 +204,4 @@ def quasi_interpolate_bspline(
     if kind not in get_args(QIKind):
         valid = ", ".join(repr(v) for v in get_args(QIKind))
         raise ValueError(f"Unknown kind {kind!r}; expected one of {valid}.")
-    if space.dim == 0:
-        # The previous release's message (NumPy's, from stacking no direction's points).
-        raise ValueError("need at least one array to stack")
-
-    cls = _cpp.QuasiInterpolationF32 if space.dtype == np.float32 else _cpp.QuasiInterpolationF64
-    qi = cls(space._h)  # the local functionals, built before func is sampled
-    values, _rank, _scalar = _evaluate_func(func, qi.points())
-    coeffs = np.asarray(qi.coefficients(np.ascontiguousarray(values)))
-    control_points = coeffs.astype(space.dtype, copy=False)
-    return Bspline(space, control_points)
+    return _interpolate(func, space, _functionals(space))

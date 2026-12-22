@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING, Any, get_args
 import numpy as np
 
 from .._ext import ext
-from ..bspline import Bspline, BsplineSpace, quasi_interpolate_bspline
-from ..bspline._bspline_quasi_interpolation import QIKind
+from ..bspline import Bspline, BsplineSpace
+from ..bspline._bspline_quasi_interpolation import QIKind, _functionals, _interpolate
 from ._comm import as_communicator
 from ._distributed_function import DistributedFunction
 from ._distributed_space import DistributedSpace
@@ -70,8 +70,10 @@ def quasi_interpolate_bspline_distributed(
     Raises:
         TypeError: If ``distributed_space.global_space`` is not a
             :class:`~pantr.bspline.BsplineSpace`.
-        ValueError: If ``kind`` is not recognized, or if ``func`` returns an output
-            with an invalid shape (0-D, more than 2-D, or wrong leading dimension).
+        ValueError: If ``kind`` is not recognized; if the serial quasi-interpolant refuses the
+            global space for its degree, on every rank, before ``func`` is called; or if
+            ``func`` returns an output with an invalid shape (0-D, more than 2-D, or wrong
+            leading dimension).
 
     Note:
         All internal computation uses ``float64``.  The global control points are cast
@@ -105,12 +107,16 @@ def quasi_interpolate_bspline_distributed(
         valid = ", ".join(repr(v) for v in get_args(QIKind))
         raise ValueError(f"Unknown kind {kind!r}; expected one of {valid}.")
 
+    # Refuses a space of too high a degree on every rank alike, before any of them reaches the
+    # collective below. A window cannot tell: its border functions have lost part of their support.
+    _functionals(global_space)
+
     local = distributed_space.local
     if local is not None:
         # local.space is BsplineSpace because global_space is BsplineSpace (checked above).
         assert isinstance(local.space, BsplineSpace)
         # Run serial LLM QI on the windowed local space.
-        local_bspline = quasi_interpolate_bspline(func, local.space, kind=kind)
+        local_bspline = _interpolate(func, local.space, _functionals(local.space, window=True))
         # Flatten control points to (n_local_dofs, rank_dim); shape is (*num_basis, rank_dim).
         cp = np.asarray(local_bspline.control_points, dtype=np.float64)
         cp_flat = np.ascontiguousarray(cp.reshape(local.space.num_total_basis, -1))

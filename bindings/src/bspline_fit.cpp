@@ -321,17 +321,17 @@ void def_qi(nb::module_& m, const char* name) {
       .def(
           "__init__",
           [](QI* self, const bspline::BsplineSpace<T>& space) {
-            // Per function, a local collocation block of `(p + 1)^2` entries is tabulated and
-            // inverted.
-            double ops = 0.0;
-            for (const bspline::BsplineSpace1D<T>& s : space.spaces()) {
-              const double order = static_cast<double>(s.degree()) + 1.0;
-              ops += static_cast<double>(s.num_basis()) * order * order;
-            }
-            const ReleaseIfLong release(ops);
+            const ReleaseIfLong release(bspline::detail::llm_build_ops(space));
             new (self) QI(space);
           },
           nb::arg("space"))
+      .def_static(
+          "of_window",
+          [](const bspline::BsplineSpace<T>& space) {
+            const ReleaseIfLong release(bspline::detail::llm_build_ops(space));
+            return QI::of_window(space);
+          },
+          nb::arg("space"), "The functionals of a rank's window of a space already accepted.")
       .def(
           "points",
           [](const QI& q) {

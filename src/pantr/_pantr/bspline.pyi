@@ -1630,6 +1630,10 @@ class QuasiInterpolationF64:
     """The staged Lee-Lyche-Mørken quasi-interpolant (points, then weights)."""
 
     def __init__(self, space: BsplineSpaceF64) -> None: ...
+    @staticmethod
+    def of_window(space: BsplineSpaceF64) -> QuasiInterpolationF64:
+        """The functionals of a rank's window of a space already accepted."""
+
     def points(self) -> NDArray[numpy.float64]:
         """Every sample point, `(M, dim)` float64."""
 
@@ -1646,6 +1650,10 @@ class QuasiInterpolationF32:
     """The staged Lee-Lyche-Mørken quasi-interpolant (points, then weights)."""
 
     def __init__(self, space: BsplineSpaceF32) -> None: ...
+    @staticmethod
+    def of_window(space: BsplineSpaceF32) -> QuasiInterpolationF32:
+        """The functionals of a rank's window of a space already accepted."""
+
     def points(self) -> NDArray[numpy.float64]:
         """Every sample point, `(M, dim)` float64."""
 
@@ -2064,6 +2072,10 @@ class THBQuasiInterpolationF64:
     def __init__(self, space: THBSplineSpaceF64) -> None:
         """Choose each function's leaf cell and build its points and weights."""
 
+    @staticmethod
+    def of_window(space: THBSplineSpaceF64) -> THBQuasiInterpolationF64:
+        """The same for a rank's window of a space already accepted."""
+
     def points(self) -> NDArray[numpy.float64]:
         """The sample points `(num_functions * block, dim)`."""
 
@@ -2081,6 +2093,10 @@ class THBQuasiInterpolationF32:
 
     def __init__(self, space: THBSplineSpaceF32) -> None:
         """Choose each function's leaf cell and build its points and weights."""
+
+    @staticmethod
+    def of_window(space: THBSplineSpaceF32) -> THBQuasiInterpolationF32:
+        """The same for a rank's window of a space already accepted."""
 
     def points(self) -> NDArray[numpy.float64]:
         """The sample points `(num_functions * block, dim)`."""

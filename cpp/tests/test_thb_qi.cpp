@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -87,7 +88,8 @@ NdArray<double> random_matrix(std::size_t rows, std::size_t cols, std::uint64_t 
 /// `f_max` times the rounding in units of `eps` of
 ///   - the sampled values: `value_error_units` (the samples are values of a spline of `|c| <= 1`
 ///     when `f_max` is the coefficient bound; scaled to `f_max` otherwise),
-///   - the contraction: one sum of `order_k` terms per direction, `sum_k order_k` in all,
+///   - the contraction: one sum of `order_k` terms per direction, `sum_k order_k` in all, where
+///     `order_k = p_k + 1`: every function of these low degrees samples one cell (checked),
 ///   - the weights themselves: an inverse of a local block of `order_k` collocation rows by
 ///     elimination carries a relative error of the order of `order_k^2 kappa eps`, and `kappa` of
 ///     a collocation block of non-negative rows summing to one is its inverse's norm, at least
@@ -105,6 +107,9 @@ double coefficient_bound(const THBSplineSpace<T>& space, const THBQuasiInterpola
                          bool weights_exact = false) {
   const double unit = static_cast<double>(std::numeric_limits<T>::epsilon());
   const std::span<const double> w = qi.weights(dof);
+  REQUIRE(w.size() == static_cast<std::size_t>(
+                          std::accumulate(space.degrees().begin(), space.degrees().end(), 0)) +
+                          space.dim());
   const std::vector<int> degrees(space.degrees().begin(), space.degrees().end());
   double lambda = 1.0;
   double weight_units = 0.0;
@@ -411,6 +416,98 @@ TEST_CASE("THBQuasiInterpolation: the refusals and their messages") {
   THB_THROWS_WITH_AS(qi.weights(static_cast<I64>(qi.num_functions())),
                      ("dof " + std::to_string(qi.num_functions()) + range).c_str(),
                      pantr::index_error);
+}
+
+/// `n` uniform cells of degree `p` in each of `dim` directions, clamped, unrefined.
+Space uniform_space(std::size_t dim, int p, int n) {
+  std::vector<double> knots(static_cast<std::size_t>(p) + 1, 0.0);
+  for (int i = 1; i < n; ++i) {
+    knots.push_back(static_cast<double>(i) / static_cast<double>(n));
+  }
+  knots.insert(knots.end(), static_cast<std::size_t>(p) + 1, 1.0);
+  return thb_test::make_thb_space(std::vector<std::vector<double>>(dim, knots),
+                                  std::vector<int>(dim, p), Ivec(dim, 2), thb_test::Reg(dim), true);
+}
+
+TEST_CASE("THBQuasiInterpolation: a high degree is reproduced within the stated bound") {
+  // Oracle: the defining property, held to the bound the operator derives for itself plus the
+  // rounding of the sampled values, which here come from the library's own evaluation: that is
+  // `value_error_units` where the derivation counts one, and the bound's norm is what they are
+  // multiplied by, so scaling the whole bound by them covers it. Bug caught: a box that leaves
+  // the function's level (the coefficients then come back mixed with the finer level's), or
+  // weights read against the wrong functions.
+  struct Case {
+    Space space;
+    bool wide;
+  };
+  const std::vector<Case> cases = {
+      {uniform_space(1, 14, 16), true},
+      {uniform_space(1, 7, 16).refine_region(0, Ivec{4}, Ivec{12}, std::nullopt), false},
+      {uniform_space(2, 6, 8).refine_region(0, Ivec{2, 2}, Ivec{6, 6}, std::nullopt), true},
+      {uniform_space(2, 7, 8).refine_region(0, Ivec{0, 0}, Ivec{4, 4}, std::nullopt), true}};
+  for (const Case& c : cases) {
+    const Qi qi(c.space);
+    const auto n = static_cast<std::size_t>(c.space.num_total_basis());
+    CAPTURE(n);
+    std::size_t one_cell = 1;
+    for (const int p : c.space.degrees()) {
+      one_cell *= static_cast<std::size_t>(p) + 1;
+    }
+    CHECK((qi.block() > one_cell) == c.wide);
+    CHECK(qi.reproduction_bound() <= pantr::bspline::detail::llm_accuracy);
+    const NdArray<double> coeffs = random_matrix(n, 1, 21);
+    const NdArray<double> pts = qi.points();
+    const NdArray<double> back =
+        qi.coefficients(THBSpline<double>(c.space, coeffs).evaluate(pts.view<2>()).view<2>());
+    double worst = 0.0;
+    for (std::size_t dof = 0; dof < n; ++dof) {
+      worst = (std::max)(worst, std::abs(back.data()[dof] - coeffs.data()[dof]));
+    }
+    CHECK(worst <= value_error_units(c.space) * qi.reproduction_bound());
+    // The defining restriction: a function samples leaf cells of its own level, inside its support.
+    const pantr::grid::HierarchicalGrid grid = c.space.grid();
+    const std::size_t d = c.space.dim();
+    for (std::size_t dof = 0; dof < n; ++dof) {
+      const I64 level = grid.cell_level(qi.leaf_cell(static_cast<I64>(dof)));
+      for (std::size_t kk = 0; kk < qi.block(); ++kk) {
+        const double* x = pts.data() + (dof * qi.block() + kk) * d;
+        const auto cell = grid.locate(std::span<const double>(x, d));
+        REQUIRE(cell.has_value());
+        CHECK(grid.cell_level(*cell) == level);
+        const auto on = c.space.contributions(*cell);
+        CHECK(std::find(on.dofs.begin(), on.dofs.end(), static_cast<I64>(dof)) != on.dofs.end());
+      }
+    }
+  }
+}
+
+TEST_CASE("THBQuasiInterpolation: a refused space names the highest lower degree accepted") {
+  // Oracle: the claim itself, checked by building the same hierarchy at each lower degree by hand.
+  const auto space_at = [](int p) {
+    return uniform_space(1, p, 16).refine_region(0, Ivec{4}, Ivec{12}, std::nullopt);
+  };
+  const int degree = 14;
+  std::string message;
+  try {
+    static_cast<void>(Qi(space_at(degree)));
+  } catch (const pantr::value_error& e) {
+    message = e.what();
+  }
+  INFO(message);
+  const std::string mark = "it cannot past degree ";
+  const std::size_t at = message.find(mark);
+  REQUIRE(at != std::string::npos);
+  CHECK(message.find("a space of degree 14: ") != std::string::npos);
+  const int limit = std::stoi(message.substr(at + mark.size()));
+  CHECK(limit > 0);
+  CHECK(limit < degree);
+  CHECK_NOTHROW(static_cast<void>(Qi(space_at(limit))));
+  for (int q = limit + 1; q < degree; ++q) {
+    CAPTURE(q);
+    CHECK_THROWS_AS(static_cast<void>(Qi(space_at(q))), pantr::value_error);
+  }
+  // A window of an accepted space is not refused, whatever its border functions have lost.
+  CHECK_NOTHROW(static_cast<void>(Qi::of_window(space_at(degree))));
 }
 
 TEST_CASE("THBQuasiInterpolation: one thread and several give bit-identical coefficients") {

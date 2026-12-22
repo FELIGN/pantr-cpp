@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 import pantr.mpi as _pantr_mpi
@@ -24,12 +25,14 @@ from pantr.bspline import (
     quasi_interpolate_thb_spline,
 )
 from pantr.bspline._bspline_quasi_interpolation import QIKind
+from pantr.bspline._thb_quasi_interpolation import _functionals, _interpolate
 from pantr.grid import Partition, partition_grid, tensor_product_grid
 from pantr.mpi import (
     DistributedFunction,
     DistributedSpace,
     quasi_interpolate_thb_spline_distributed,
 )
+from pantr.tolerance import get_default
 
 # ---------------------------------------------------------------------------
 # Fake communicator with allgather
@@ -104,7 +107,7 @@ def _simulate_distributed_qi(
         local = ds.local
         if local is not None:
             assert isinstance(local.space, THBSplineSpace)
-            local_thb = quasi_interpolate_thb_spline(func, local.space, kind=kind)
+            local_thb = _interpolate(func, local.space, _functionals(local.space, window=True))
             coeffs = np.asarray(local_thb.control_points, dtype=np.float64)
             owned_mask = local.owned_dof_mask
             owned_global_dofs = local.local_to_global_dof[owned_mask]
@@ -347,6 +350,50 @@ class TestMultiRankEquivalence:
                 serial.control_points,
                 atol=1e-10,
             )
+
+
+# ---------------------------------------------------------------------------
+# High degree
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("n_parts", [2, 3])
+def test_matches_serial_where_functionals_span_several_cells(n_parts: int) -> None:
+    """At degree 13 a functional samples a run of cells, and a window gives an owned one the same.
+
+    Oracle: the serial operator. Both contract the same samples with the same weights, each to
+    within its rounding bound (at most ``get_default(np.float32)``) times the largest sample, 1.
+    """
+    space = create_thb_space(create_uniform_space([13], [24]))
+    func = lambda p: np.sin(3.0 * p[:, 0])  # noqa: E731
+    serial = quasi_interpolate_thb_spline(func, space)
+    atol = 2.0 * float(get_default(np.float32))
+    for dfn in _simulate_distributed_qi(func, space, n_parts):
+        np.testing.assert_allclose(
+            dfn.global_function.control_points, serial.control_points, rtol=0, atol=atol
+        )
+
+
+def test_refused_degree_raises_on_every_rank_before_the_gather() -> None:
+    """A degree the serial operator refuses is refused alike on every rank, one without cells too.
+
+    A rank that raised alone would leave the others waiting in the gather.
+    """
+    space = create_thb_space(create_uniform_space([40], [6]))
+
+    def func(_points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        raise AssertionError("func was sampled")
+
+    with pytest.raises(ValueError, match=r"past degree \d+") as serial:
+        quasi_interpolate_thb_spline(func, space)
+    owner = np.array([0, 0, 0, 1, 1, 1], dtype=np.int32)
+    assert owner.size == space.grid.num_cells
+    for rank in range(3):
+        # No preset gather result: reaching the gather fails the fake's own assertion.
+        ds = DistributedSpace(space, Partition(owner, 3), _FakeComm(rank, 3))
+        with pytest.raises(ValueError) as distributed:
+            quasi_interpolate_thb_spline_distributed(func, ds)
+        assert str(distributed.value) == str(serial.value)
 
 
 # ---------------------------------------------------------------------------

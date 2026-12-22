@@ -5,6 +5,12 @@
 /// its support, so each rank quasi-interpolates on its windowed local space, keeps the
 /// coefficients of the DOFs it owns, and one `allgather_owned` assembles the global coefficient
 /// field from every rank's `(global DOF, coefficient)` pairs.
+///
+/// The serial operator refuses a space whose functionals round too much. A window cannot tell: its
+/// border functions have lost part of their support. So every rank first builds the functionals of
+/// the global space, which refuses on all of them alike, with no communication, before any rank
+/// reaches the gather; a function a rank owns has its whole support in the window, and there the
+/// functional of the global space.
 /// Design note: design/mpi.md.
 #pragma once
 
@@ -173,14 +179,20 @@ template <Communicator C>
 /// Returns:
 ///     bspline::Bspline<T>: The global quasi-interpolant, identical on every rank; coefficients of
 ///     shape `(*num_basis, rank)`.
+///
+/// Raises:
+///     value_error: The global space is refused, on every rank (see `bspline::QuasiInterpolation`);
+///         `f` returned another number of values; see `gather_owned_coefficients`.
 template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] bspline::Bspline<T> quasi_interpolate_distributed(
     const DistributedSpace<bspline::BsplineSpace<T>>& ds, const C& comm, F&& f) {
+  static_cast<void>(bspline::QuasiInterpolation<T>(ds.global_space()));  // refuses on every rank
   OwnedCoefficients mine{{}, {}, 1, false};
   if (ds.local()) {
     const auto& local = *ds.local();
-    const bspline::Bspline<T> b = bspline::quasi_interpolate(local.space, f);
+    const bspline::Bspline<T> b =
+        bspline::quasi_interpolate(bspline::QuasiInterpolation<T>::of_window(local.space), f);
     const auto cp = b.control_points();
     const std::size_t n_local = local.local_to_global_dof.size();
     std::vector<double> c(cp.size());
@@ -216,15 +228,17 @@ template <Communicator C, StorageFloat T, class F>
 ///     thb::THBSpline<T>: The global quasi-interpolant, identical on every rank.
 ///
 /// Raises:
-///     value_error: `f` returned another number of values; see `gather_owned_coefficients`.
+///     value_error: The global space is refused, on every rank (see `thb::THBQuasiInterpolation`);
+///         `f` returned another number of values; see `gather_owned_coefficients`.
 template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] thb::THBSpline<T> quasi_interpolate_distributed(
     const DistributedSpace<thb::THBSplineSpace<T>>& ds, const C& comm, F&& f) {
+  static_cast<void>(thb::THBQuasiInterpolation<T>(ds.global_space()));  // refuses on every rank
   OwnedCoefficients mine{{}, {}, 1, true};
   if (ds.local()) {
     const auto& local = *ds.local();
-    const thb::THBQuasiInterpolation<T> qi(local.space);
+    const auto qi = thb::THBQuasiInterpolation<T>::of_window(local.space);
     const NdArray<double> pts = qi.points();
     const NdArray<double> values = f(pts.template view<2>());
     const std::size_t m = pts.shape()[0];

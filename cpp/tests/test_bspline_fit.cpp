@@ -2443,6 +2443,7 @@ double local_block_kappa(const bs::BsplineSpace1D<T>& s) {
   const NdArray<double> pts = qi.points();
   const auto p = static_cast<std::size_t>(s.degree());
   const std::size_t order = p + 1;
+  REQUIRE(qi.block() == order);  // every function on one interval; the wider runs have their tests
   const auto n = static_cast<std::size_t>(s.num_basis());
   const std::vector<Rational> u = oracle::exact_knots<T>(s.knots());
   double worst = 1.0;
@@ -2721,17 +2722,19 @@ TEST_CASE("QuasiInterpolation: a periodic space whose ghost knots are not images
 }
 
 TEST_CASE("QuasiInterpolation: a weight row is its block's, and refused outside the block") {
-  // Oracle: the documented precondition of `llm_weight_row`, an index_error for every function
-  // outside the interval's block, and for each function inside it the row of the inverse whose
-  // product with the block's basis values at the points is the unit vector of its position. A
-  // wrong row is another position's unit vector, so the 1/2 threshold below separates the two
-  // outcomes; it is not an accuracy bound. Bug caught: a negative position counted from the end
-  // (the previous release), and the bounds check applied before the periodic wrap.
-  const auto check_block = [](const bs::BsplineSpace1D<double>& dir, double lo, double hi) {
+  // Oracle: the documented precondition of `llm_target`, an index_error for every function outside
+  // the interval's block, and for each function inside it the row of the inverse whose product with
+  // the block's basis values at the points is the unit vector of its position. A wrong row is
+  // another position's unit vector, so the 1/2 threshold below separates the two outcomes; it is
+  // not an accuracy bound. Bug caught: a negative position counted from the end (the previous
+  // release), and the bounds check applied before the periodic wrap.
+  const auto check_block = [](const bs::BsplineSpace1D<double>& dir, std::int64_t cell) {
     const auto order = static_cast<std::size_t>(dir.degree()) + 1;
     const auto n = static_cast<std::int64_t>(dir.num_basis());
+    const bs::detail::LlmAxis axis = bs::detail::llm_axis<double>(dir);
+    const double lo = axis.breaks[static_cast<std::size_t>(cell)];
+    const double hi = axis.breaks[static_cast<std::size_t>(cell) + 1];
     std::vector<double> pts(order);
-    std::vector<double> row(order);
     bs::detail::llm_interval_points(lo, hi, pts);
     const auto [values, firsts] = dir.template tabulate_basis<double>(std::span<const double>(pts));
     const std::int64_t first = firsts.data()[0];
@@ -2740,16 +2743,19 @@ TEST_CASE("QuasiInterpolation: a weight row is its block's, and refused outside 
       INFO("block [" << lo << ", " << hi << "), first " << first << ", function " << j);
       if (position < 0 || position >= static_cast<std::int64_t>(order)) {
         CHECK_THROWS_WITH_AS(
-            bs::detail::llm_weight_row<double>(dir, static_cast<std::size_t>(j), pts, row),
+            static_cast<void>(bs::detail::llm_target(axis, cell, j)),
             doctest::Contains("basis function " + std::to_string(j) + " is not among"),
             pantr::index_error);
         continue;
       }
-      bs::detail::llm_weight_row<double>(dir, static_cast<std::size_t>(j), pts, row);
+      const bs::detail::LlmFunctional f =
+          bs::detail::llm_on_cell(axis, cell, bs::detail::llm_target(axis, cell, j), lo, hi);
+      REQUIRE(f.weights.size() == order);
+      CHECK(f.points == pts);
       for (std::size_t c = 0; c < order; ++c) {
         double dot = 0.0;
         for (std::size_t k = 0; k < order; ++k) {
-          dot += row[k] * values.data()[k * order + c];
+          dot += f.weights[k] * values.data()[k * order + c];
         }
         const double unit = static_cast<std::int64_t>(c) == position ? 1.0 : 0.0;
         CHECK(std::abs(dot - unit) < 0.5);
@@ -2759,13 +2765,208 @@ TEST_CASE("QuasiInterpolation: a weight row is its block's, and refused outside 
   // Quadratic on [0, 1/2, 1]: the block of [0, 1/2) is functions 0 to 2 (function 3 past it), the
   // block of [1/2, 1) functions 1 to 3 (function 0 before it, a negative position).
   const bs::BsplineSpace<double> open = space_of<double>({Dir{clamped(2, {0.5}), 2}});
-  check_block(open.spaces()[0], 0.0, 0.5);
-  check_block(open.spaces()[0], 0.5, 1.0);
+  check_block(open.spaces()[0], 0);
+  check_block(open.spaces()[0], 1);
   // Periodic cubic on the knots i / 8: the block of the last interval numbers its functions past
   // `num_basis`, so some of its functions have a negative unwrapped position.
   const bs::BsplineSpace<double> closed = space_of<double>({periodic_dir()});
-  check_block(closed.spaces()[0], 0.0, 0.125);
-  check_block(closed.spaces()[0], 0.875, 1.0);
+  check_block(closed.spaces()[0], 0);
+  check_block(closed.spaces()[0], 7);
+}
+
+namespace {
+
+// Breaks i / n for 0 < i < n (dyadic for n a power of two), each `multiplicity` times.
+std::vector<double> inner_breaks(int n, int multiplicity = 1) {
+  std::vector<double> out;
+  for (int i = 1; i < n; ++i) {
+    out.insert(out.end(), static_cast<std::size_t>(multiplicity),
+               static_cast<double>(i) / static_cast<double>(n));
+  }
+  return out;
+}
+
+// Whether the space is accepted.
+bool accepted(const bs::BsplineSpace<double>& space) {
+  try {
+    static_cast<void>(bs::QuasiInterpolation<double>(space));
+    return true;
+  } catch (const pantr::value_error&) {
+    return false;
+  }
+}
+
+// The refusal's message; empty when the space is accepted.
+std::string refusal_of(const bs::BsplineSpace<double>& space) {
+  try {
+    static_cast<void>(bs::QuasiInterpolation<double>(space));
+  } catch (const pantr::value_error& e) {
+    return e.what();
+  }
+  return {};
+}
+
+// A spline of the space, sampled exactly and rounded once, comes back within the operator's own
+// bound, which is within the stated accuracy. Returns whether some function needed more than one
+// interval.
+template <class T>
+bool check_within_stated_bound(const std::vector<Dir>& dirs, unsigned seed) {
+  const bs::BsplineSpace<T> space = space_of<T>(dirs);
+  const bs::Bspline<T> truth = make_spline<T>(dirs, 1, false, seed);
+  const bs::QuasiInterpolation<T> qi(space);
+  CHECK(qi.reproduction_bound() <= bs::detail::llm_accuracy);
+  const NdArray<double> pts = qi.points();
+  const std::vector<double> values = exact_values_at<T>(truth, pts);
+  const NdArray<double> c =
+      qi.coefficients(pantr::mdview<const double, 2>(values.data(), values.size(), 1));
+  REQUIRE(c.size() == truth.control_points().size());
+  double c_max = 0.0;
+  double worst = 0.0;
+  for (std::size_t i = 0; i < c.size(); ++i) {
+    const auto want = static_cast<double>(truth.control_points()[i]);
+    c_max = (std::max)(c_max, std::abs(want));
+    worst = (std::max)(worst, std::abs(c.data()[i] - want));
+  }
+  INFO("worst error " << worst << ", bound " << qi.reproduction_bound() << " x " << c_max);
+  CHECK(c_max > 0.1);
+  CHECK(worst <= qi.reproduction_bound() * c_max);
+  std::size_t one_interval = 1;
+  for (const Dir& d : dirs) {
+    one_interval *= static_cast<std::size_t>(d.degree) + 1;
+  }
+  return qi.block() > one_interval;
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("QuasiInterpolation: a high degree is reproduced within the stated bound", T,
+                   float, double) {
+  // Oracle: the invariant Q B = B on a spline sampled in exact arithmetic, held to the bound the
+  // operator derives for itself (`reproduction_bound`). Bug caught: a bound that misses a source of
+  // rounding, and a functional over several intervals built on the wrong functions, points or
+  // images. On one interval the errors are of the order of the coefficients or far above
+  // from about degree 20 on the first space, 12 on uniform knots.
+  SUBCASE("one simple interior knot") {
+    CHECK_FALSE(check_within_stated_bound<T>({Dir{clamped(12, {0.5}), 12}}, 301));
+    CHECK(check_within_stated_bound<T>({Dir{clamped(20, {0.5}), 20}}, 302));
+    CHECK(check_within_stated_bound<T>({Dir{clamped(25, {0.5}), 25}}, 303));
+  }
+  SUBCASE("uniform knots, clamped and periodic") {
+    CHECK(check_within_stated_bound<T>({Dir{clamped(12, inner_breaks(16)), 12}}, 304));
+    CHECK(check_within_stated_bound<T>({Dir{periodic_knots(16, 12), 12, true}}, 305));
+    // A support as long as the period: the box crosses the seam.
+    CHECK(check_within_stated_bound<T>({Dir{periodic_knots(16, 15), 15, true}}, 306));
+  }
+  SUBCASE("graded knots, and multiple knots up to a discontinuity") {
+    CHECK(check_within_stated_bound<T>(
+        {Dir{clamped(14, {0.0078125, 0.015625, 0.03125, 0.0625, 0.125, 0.25, 0.5}), 14}}, 307));
+    CHECK(check_within_stated_bound<T>({Dir{clamped(13, inner_breaks(8, 2)), 13}}, 308));
+    std::vector<double> inner = inner_breaks(8);
+    inner.insert(inner.begin() + 4, 12, 0.5);  // 13 copies of 1/2: a discontinuity at degree 12
+    static_cast<void>(check_within_stated_bound<T>({Dir{clamped(12, inner), 12}}, 309));
+  }
+  SUBCASE("2D, mixed degrees, one direction wide") {
+    CHECK(check_within_stated_bound<T>(
+        {Dir{clamped(12, inner_breaks(8)), 12}, Dir{clamped(2, {0.5}), 2}}, 310));
+  }
+}
+
+TEST_CASE("QuasiInterpolation: a refused space names the highest lower degree that is accepted") {
+  // Oracle: the claim itself, checked by building the same breakpoints at each lower degree by
+  // hand: the degree named is accepted, and every one between it and the degree asked for refused.
+  const auto check = [](const auto& space_at, int degree) {
+    const std::string message = refusal_of(space_at(degree));
+    INFO(message);
+    const std::string mark = "it cannot past degree ";
+    const std::size_t at = message.find(mark);
+    REQUIRE(at != std::string::npos);
+    const int limit = std::stoi(message.substr(at + mark.size()));
+    CHECK(limit > 0);
+    CHECK(limit < degree);
+    CHECK(accepted(space_at(limit)));
+    for (int q = limit + 1; q < degree; ++q) {
+      INFO("degree " << q);
+      CHECK_FALSE(accepted(space_at(q)));
+    }
+  };
+  SUBCASE("clamped") {
+    check([](int p) { return space_of<double>({Dir{clamped(p, {0.5}), p}}); }, 34);
+    check([](int p) { return space_of<double>({Dir{clamped(p, inner_breaks(8, 3)), p}}); }, 34);
+  }
+  SUBCASE("unclamped") {
+    // Knots i / 8 from -40 / 8: the domain at degree 30 is [-10 / 8, 0].
+    check(
+        [](int p) {
+          std::vector<double> knots;
+          for (int i = -10 - p; i <= p; ++i) {
+            knots.push_back(static_cast<double>(i) / 8.0);
+          }
+          return space_of<double>({Dir{knots, p}});
+        },
+        32);
+  }
+  SUBCASE("periodic") {
+    check([](int p) { return space_of<double>({Dir{periodic_knots(32, p), p, true}}); }, 31);
+  }
+  SUBCASE("2D, the other direction's degree kept while it is the lower") {
+    check(
+        [](int p) {
+          return space_of<double>(
+              {Dir{clamped(p, {0.5}), p}, Dir{clamped((std::min)(p, 2), {0.5}), (std::min)(p, 2)}});
+        },
+        34);
+    CHECK(refusal_of(space_of<double>({Dir{clamped(34, {}), 34}, Dir{clamped(2, {}), 2}}))
+              .find("a space of degrees (34, 2): ") != std::string::npos);
+  }
+}
+
+TEST_CASE("QuasiInterpolation: the knots of a lower degree keep the domain and the breakpoints") {
+  // Oracle: closed forms.
+  const auto lowered = [](const Dir& dir, int degree) {
+    const bs::BsplineSpace<double> space = space_of<double>({dir});
+    return bs::detail::llm_lowered_knots(bs::detail::llm_axis<double>(space.spaces()[0]), degree);
+  };
+  // Clamped, a multiplicity above the new degree cut to it, one below kept.
+  CHECK(lowered(Dir{clamped(3, {0.25, 0.5, 0.5, 0.5, 0.75, 0.75}), 3}, 2) ==
+        clamped(2, {0.25, 0.5, 0.5, 0.75, 0.75}));
+  // Degree 0 keeps each break once.
+  CHECK(lowered(Dir{clamped(2, {0.5, 0.5}), 2}, 0) == std::vector<double>{0.0, 0.5, 1.0});
+  // Unclamped: the knots nearest the domain [3/4, 3/2] stay.
+  CHECK(lowered(unclamped_dir(), 1) == std::vector<double>{0.5, 0.75, 1.0, 1.25, 1.5, 1.75});
+  // Periodic, simple knots, then a double seam and double knots.
+  CHECK(lowered(periodic_dir(), 2) == periodic_knots(8, 2));
+  const bs::BsplineSpace1D<double> c0(bs::uniform_periodic_knots<double>(4, 3, 1, 0.0, 1.0), 3,
+                                      true);
+  CHECK(bs::detail::llm_lowered_axis(bs::detail::llm_axis<double>(c0), 2).num_basis == 8);
+  CHECK(bs::detail::llm_lowered_axis(bs::detail::llm_axis<double>(c0), 1).num_basis == 4);
+}
+
+TEST_CASE("QuasiInterpolation: a window's functions of whole support sample as in the full space") {
+  // The same knots and cells give the same functional, bit for bit. A window's border functions may
+  // have no accurate functional, and it is not refused for them, where the space on the same knots
+  // is. Oracle: the full space's points. Bug caught: a box chosen from data a window does not have.
+  const int p = 14;
+  const bs::BsplineSpace<double> full = space_of<double>({Dir{clamped(p, inner_breaks(64)), p}});
+  const std::span<const double> knots = full.spaces()[0].knots();
+  // The knots of functions 20 to 49 and `p` more on each side: those 30 have their whole support in
+  // the window's domain.
+  const std::vector<double> cut(knots.begin() + 20 - p, knots.begin() + 50 + 2 * p + 1);
+  const bs::BsplineSpace<double> window = space_of<double>({Dir{cut, p}});
+  const bs::QuasiInterpolation<double> whole(full);
+  const auto part = bs::QuasiInterpolation<double>::of_window(window);
+  const NdArray<double> a = whole.points();
+  const NdArray<double> b = part.points();
+  std::size_t checked = 0;
+  for (std::size_t j = 20; j < 50; ++j) {
+    const std::size_t local = j - 20 + static_cast<std::size_t>(p);
+    REQUIRE(local < part.num_functions());
+    const std::size_t shared = (std::min)(whole.block(), part.block());
+    for (std::size_t k = 0; k < shared; ++k) {
+      CHECK(a.data()[j * whole.block() + k] == b.data()[local * part.block() + k]);
+    }
+    ++checked;
+  }
+  CHECK(checked == 30);
 }
 
 TEST_CASE_TEMPLATE("QuasiInterpolation: periodic spaces are reproduced", T, float, double) {
