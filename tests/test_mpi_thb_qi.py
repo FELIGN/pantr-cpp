@@ -22,6 +22,7 @@ from pantr.bspline import (
     THBSplineSpace,
     create_thb_space,
     create_uniform_space,
+    get_greville_abscissae,
     quasi_interpolate_thb_spline,
 )
 from pantr.bspline._bspline_quasi_interpolation import QIKind
@@ -31,6 +32,7 @@ from pantr.mpi import (
     DistributedSpace,
     quasi_interpolate_thb_spline_distributed,
 )
+from pantr.tolerance import get_default
 
 # ---------------------------------------------------------------------------
 # Fake communicator with allgather
@@ -348,6 +350,174 @@ class TestMultiRankEquivalence:
                 serial.control_points,
                 atol=1e-10,
             )
+
+
+# ---------------------------------------------------------------------------
+# Tied leaf cells
+# ---------------------------------------------------------------------------
+
+
+class _Sent(Exception):
+    """Carries what a rank would send to the gather."""
+
+    def __init__(self, data: Any) -> None:
+        super().__init__("gather reached")
+        self.data = data
+
+
+class _RecordingComm(_FakeComm):
+    """Stops a rank at its gather."""
+
+    def allgather(self, data: Any) -> list[Any]:
+        raise _Sent(data)
+
+
+def _outside_the_space(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Evaluate a function that no spline space holds, so that two cells give two coefficients."""
+    values: npt.NDArray[np.float64] = np.sin(3 * points[:, 0]) * np.cos(2 * points[:, 1])
+    return values
+
+
+def _assert_ranks_send_the_serial_coefficients(
+    space: THBSplineSpace, part: Partition, label: str
+) -> None:
+    """Assert that the ranks send every serial coefficient once, sampling inside their windows.
+
+    Oracle: the serial operator, to within the two contractions' rounding bounds (each at most
+    ``get_default(np.float32)``) times the largest sample, at most 1.
+    """
+    serial = np.asarray(quasi_interpolate_thb_spline(_outside_the_space, space).control_points)
+    sent: list[int] = []
+    for rank in range(part.n_parts):
+        ds = DistributedSpace(space, part, _RecordingComm(rank, part.n_parts))
+        sampled: list[npt.NDArray[np.float64]] = []
+
+        def func(
+            points: npt.NDArray[np.float64], sampled: list[npt.NDArray[np.float64]] = sampled
+        ) -> npt.NDArray[np.float64]:
+            sampled.append(points)
+            return _outside_the_space(points)
+
+        with pytest.raises(_Sent) as info:
+            quasi_interpolate_thb_spline_distributed(func, ds)
+        dofs, coeffs = info.value.data[:2]
+        sent.extend(int(dof) for dof in dofs)
+        np.testing.assert_allclose(
+            np.asarray(coeffs).reshape(-1),
+            serial[np.asarray(dofs)],
+            rtol=0,
+            atol=2.0 * float(get_default(np.float32)),
+            err_msg=f"{label}, rank {rank}",
+        )
+        if ds.local is not None:
+            assert isinstance(ds.local.space, THBSplineSpace)
+            lower, upper = ds.local.space.grid.collect_cell_bounds()
+            for points in sampled:
+                assert np.all(points >= lower.min(axis=0)), label
+                assert np.all(points <= upper.max(axis=0)), label
+    assert sorted(sent) == list(range(serial.size)), label
+
+
+def _reordered_ties(space: THBSplineSpace, part: Partition) -> int:
+    """Count the owned functions whose tied nearest leaf cells their rank numbers otherwise.
+
+    The rule, restated on the public API: of the leaf cells of the function's own level where it is
+    non-zero, those nearest to its Greville point. Two cells of a dyadic mesh that are mirror
+    images about that point are at exactly the same distance.
+    """
+    grid = space.grid
+    level_of: list[int] = []
+    target: list[npt.NDArray[np.float64]] = []
+    for level in range(space.num_levels):
+        level_space = space.level_space(level)
+        axes = [np.asarray(get_greville_abscissae(s)) for s in level_space.spaces]
+        points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, space.dim)
+        active = space.active_function_indices(level)
+        level_of.extend([level] * active.size)
+        target.extend(points[active])
+    nearest: dict[int, tuple[float, list[int]]] = {}
+    for cell in range(grid.num_cells):
+        centre = 0.5 * np.sum(grid.cell_bounds(cell), axis=0)
+        for dof in space.active_basis(cell):
+            if level_of[int(dof)] != grid.cell_level(cell):
+                continue
+            distance = float(np.sqrt(np.sum((centre - target[int(dof)]) ** 2)))
+            best, cells = nearest.get(int(dof), (np.inf, []))
+            if distance < best:
+                nearest[int(dof)] = (distance, [cell])
+            elif distance == best:
+                cells.append(cell)
+    count = 0
+    for rank in range(part.n_parts):
+        local = DistributedSpace(space, part, _FakeComm(rank, part.n_parts)).local
+        if local is None:
+            continue
+        local_cell = {int(c): i for i, c in enumerate(local.local_to_global_cell)}
+        for dof in local.local_to_global_dof[local.owned_dof_mask]:
+            cells = nearest[int(dof)][1]
+            count += min(cells, key=local_cell.__getitem__) != cells[0]
+    return count
+
+
+@pytest.mark.parametrize("cut", [4 / 8, 5 / 8])
+def test_tied_leaf_cells_are_sampled_as_in_the_serial_operator(cut: float) -> None:
+    """Where two leaf cells are equally near, a rank samples the one the serial operator does.
+
+    The two cells of some functions are numbered the other way round in the window of rank 1.
+    """
+    space = create_thb_space(create_uniform_space([2, 3], [8, 8]))
+    space = space.refine_region(0, [0, 2], [8, 4]).refine_region(0, [0, 0], [2, 2])
+    lower = space.grid.collect_cell_bounds()[0]
+    part = Partition((lower[:, 0] >= cut).astype(np.int32), 2)
+    assert _reordered_ties(space, part) > 0
+    _assert_ranks_send_the_serial_coefficients(space, part, f"cut {cut}")
+
+
+def _random_space_and_partition(
+    rng: np.random.Generator, *, banded: bool
+) -> tuple[THBSplineSpace, Partition]:
+    """Draw a dyadic 2D space with refined boxes, and its cells split among 2 to 4 ranks.
+
+    A banded draw is made for ties: along one direction the middle cells of a function's support are
+    refined all the way across, which leaves its two end cells equally near, and the ranks own slabs
+    across the other direction. The rest is drawn freely, and the owner of each cell too.
+    """
+    degrees = [int(p) for p in rng.integers(1, 4, 2)]
+    axis = int(rng.integers(0, 2))
+    if banded:
+        degrees[axis] = max(degrees[axis], 2)
+    space = create_thb_space(create_uniform_space(degrees, [8, 8]))
+    if banded:
+        width = degrees[axis] - 1
+        lower, upper = [0, 0], [8, 8]
+        lower[axis] = int(rng.integers(1, 8 - width))
+        upper[axis] = lower[axis] + width
+        space = space.refine_region(0, lower, upper)
+    for _ in range(int(rng.integers(1, 3))):
+        level = 0 if banded else int(rng.integers(0, space.num_levels))
+        size = 8 * 2**level
+        lo = rng.integers(0, size - 1, 2)
+        hi = np.minimum(lo + rng.integers(1, size // 2 + 1, 2), size)
+        space = space.refine_region(level, [int(i) for i in lo], [int(i) for i in hi])
+    n_parts = int(rng.integers(2, 5))
+    if banded:
+        corner = space.grid.collect_cell_bounds()[0][:, 1 - axis]
+        owner = np.floor(corner * n_parts).astype(np.int32)
+    else:
+        owner = rng.integers(0, n_parts, space.grid.num_cells).astype(np.int32)
+    return space, Partition(owner, n_parts)
+
+
+def test_random_refinements_and_partitions_give_the_serial_coefficients() -> None:
+    """The ranks send the serial coefficients on 100 random meshes, reordered ties among them."""
+    seed = 225
+    rng = np.random.default_rng(seed)
+    reordered = 0
+    for case in range(100):
+        space, part = _random_space_and_partition(rng, banded=case % 2 == 0)
+        reordered += _reordered_ties(space, part)
+        _assert_ranks_send_the_serial_coefficients(space, part, f"seed {seed}, case {case}")
+    assert reordered > 0, f"seed {seed}"
 
 
 # ---------------------------------------------------------------------------

@@ -3054,6 +3054,31 @@ TEST_CASE("mpi thb quasi_interpolate_distributed equals the serial one where box
                                serial.flat(), 1, space.num_total_basis(), tol);
 }
 
+TEST_CASE("mpi thb quasi_interpolate_distributed samples the serial one of two tied leaf cells") {
+  // Degrees (2, 3) on 8 x 8 dyadic cells, two boxes refined: some functions have two leaf cells at
+  // the same distance, and the window of rank 1 numbers them the other way round. Oracle and
+  // tolerance as `check_thb_qi_against_serial`. Bug caught: a rank that breaks the tie by its own
+  // numbering.
+  const auto knots = [](int degree) {
+    const bs::BsplineSpace<double> line = uniform_line(degree, 8);
+    return std::vector<double>(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end());
+  };
+  const ThbSpace space =
+      thb_test::make_thb_space({knots(2), knots(3)}, {2, 3}, {2, 2}, {std::nullopt, std::nullopt},
+                               true)
+          .refine_region(0, thb_test::Ivec{0, 2}, thb_test::Ivec{8, 4}, std::nullopt)
+          .refine_region(0, thb_test::Ivec{0, 0}, thb_test::Ivec{2, 2}, std::nullopt);
+  const pantr::grid::HierarchicalGrid grid = space.grid();
+  for (const double cut : {4.0 / 8.0, 5.0 / 8.0}) {
+    INFO("cut " << cut);
+    Owners owner;
+    for (I64 c = 0; c < grid.num_cells(); ++c) {
+      owner.push_back(grid.cell_bounds(c).first[0] >= cut ? 1 : 0);
+    }
+    check_thb_qi_against_serial<double>(space, gr::Partition(owner, 2), 2, 1);
+  }
+}
+
 TEST_CASE("mpi thb quasi_interpolate_distributed with a rank that owns no cell") {
   const ThbSpace space = thb_test::refined_2d(true);
   const auto n_cells = static_cast<std::size_t>(space.grid().num_cells());
