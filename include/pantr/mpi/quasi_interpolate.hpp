@@ -2,19 +2,20 @@
 /// @brief Distributed quasi-interpolation onto B-spline and THB spaces. MPI-free.
 ///
 /// A quasi-interpolant's coefficient of a basis function depends only on the function's values on
-/// its support, so each rank quasi-interpolates on its windowed local space, keeps the
-/// coefficients of the DOFs it owns, and one `allgather_owned` assembles the global coefficient
+/// its support, so each rank samples the function inside its windowed local space only, computes
+/// the coefficients of the DOFs it owns, and one `allgather_owned` assembles the global coefficient
 /// field from every rank's `(global DOF, coefficient)` pairs.
 ///
 /// The serial operator refuses a space whose functionals round too much. A window cannot tell: its
 /// border functions have lost part of their support. So every rank first builds the functionals of
 /// the global space, which refuses on all of them alike, with no communication, before any rank
-/// reaches the gather; a function a rank owns has its whole support in the window, and there the
-/// functional of the global space, but for a tie between leaf cells of a THB space
-/// (`thb::THBQuasiInterpolation::of_window`). Ranks that run different builds (another ISA rung)
-/// can round a bound to different sides of the accuracy and then disagree, and a function can throw
-/// on one rank only. So a rank that raises still enters the gather, with a marker
-/// (`announce_failure`), and the others raise there. Design note: design/mpi.md.
+/// reaches the gather. On a tensor-product space a function a rank owns has its whole support in
+/// the window, and there the functional of the global space; on a THB space the rank takes that
+/// functional itself (`thb::THBQuasiInterpolation::of_functions` says why). Ranks that run
+/// different builds (another ISA rung) can round a bound to different sides of the accuracy and
+/// then disagree, and a function can throw on one rank only. So a rank that raises still enters the
+/// gather, with a marker (`announce_failure`), and the others raise there. Design note:
+/// design/mpi.md.
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"
@@ -268,22 +269,26 @@ template <Communicator C, StorageFloat T, class F>
 }
 
 /// Quasi-interpolate a function onto a distributed THB space (Speleers-Manni functionals): each
-/// rank on its local space, then one gather.
+/// rank computes the coefficients of the functions it owns, then one gather.
+///
+/// A rank samples the cells the serial operator samples for those functions, whatever the
+/// partition, so the coefficients of the functions some rank owns agree with the serial ones up to
+/// rounding. A function supported on inactive cells only has no owner, and its coefficient is 0.
 ///
 /// Args:
 ///     ds (const DistributedSpace<thb::THBSplineSpace<T>>&): The distributed space.
 ///     comm (const C&): Its communicator.
-///     f (F&&): Called once per rank that owns cells as `f(points)` on the `(M, dim)` sample points
-///         of its local space (`mdview<const double, 2>`); returns an `NdArray<double>` of `M`
-///         values or `(M, rank)`.
+///     f (F&&): Called once per rank that owns functions as `f(points)` on the `(M, dim)` sample
+///         points of those functions, all in its local space's domain (`mdview<const double, 2>`);
+///         returns an `NdArray<double>` of `M` values or `(M, rank)`.
 ///
 /// Returns:
 ///     thb::THBSpline<T>: The global quasi-interpolant, identical on every rank.
 ///
 /// Raises:
 ///     value_error: The global space is refused (see `thb::THBQuasiInterpolation`);
-///         another rank raised; `f` returned another number of values; see
-///         `gather_owned_coefficients`.
+///         another rank raised; `f` returned another number of values, or values of no components;
+///         see `gather_owned_coefficients`.
 ///     Whatever `f` raises, on the rank where it does.
 template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
@@ -292,9 +297,18 @@ template <Communicator C, StorageFloat T, class F>
   const OwnedCoefficients mine = detail::build_or_announce(comm, [&] {
     const thb::THBQuasiInterpolation<T> whole(ds.global_space());
     OwnedCoefficients out{{}, {}, 1, true};
+    std::vector<std::int64_t> dofs;
     if (ds.local()) {
       const auto& local = *ds.local();
-      const auto qi = thb::THBQuasiInterpolation<T>::of_window(local.space, whole);
+      for (std::size_t i = 0; i < local.local_to_global_dof.size(); ++i) {
+        if (local.owned_dof_mask[i] != 0) {
+          dofs.push_back(local.local_to_global_dof[i]);
+        }
+      }
+    }
+    // A rank can own cells and no function: the first cell of each function there is another's.
+    if (!dofs.empty()) {
+      const auto qi = thb::THBQuasiInterpolation<T>::of_functions(whole, dofs);
       const NdArray<double> pts = qi.points();
       const NdArray<double> values = f(pts.template view<2>());
       const std::size_t m = pts.shape()[0];
@@ -305,9 +319,13 @@ template <Communicator C, StorageFloat T, class F>
             std::to_string(m) + " points.");
       }
       const std::size_t rank = values.rank() == 1 ? 1 : values.shape()[1];
+      if (rank == 0) {
+        throw value_error(
+            "quasi_interpolate: the function returned values of no components, of shape (M, 0).");
+      }
       const NdArray<double> c = qi.coefficients(mdview<const double, 2>(values.data(), m, rank));
-      out = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c.flat(), rank,
-                               values.rank() == 1);
+      const std::vector<std::uint8_t> all(dofs.size(), 1);
+      out = owned_coefficients(dofs, all, c.flat(), rank, values.rank() == 1);
     }
     return out;
   });

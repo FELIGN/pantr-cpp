@@ -1559,6 +1559,16 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`quasi_interpolate_thb_spline_distributed` gives the serial coefficients whatever the
+  partition** (issue #225). Where two leaf cells were equally near a function's target point, a
+  rank could sample another one than `quasi_interpolate_thb_spline` does, so a few coefficients
+  differed from the serial ones by far more than rounding, without an error, and which ones
+  depended on how the cells were split. Each rank now takes the functionals of the DOFs it owns
+  from the global space: the coefficients of every DOF some rank owns agree up to rounding. `func`
+  is called with the sample points of those DOFs only, no longer with those of every DOF of the
+  rank's window, and not at all on a rank that owns cells but no DOF. The serial operator is
+  unchanged. A `func` that returns values of no components, of shape `(M, 0)`, raises on every
+  rank, though the serial operator accepts it.
 - **`quasi_interpolate_bspline` and `quasi_interpolate_thb_spline` reproduce the space at high
   degree, or refuse it** (issue #212). Each coefficient was read from samples in one knot interval,
   an extrapolation whose rounding grows, on uniform knots, faster than exponentially with the

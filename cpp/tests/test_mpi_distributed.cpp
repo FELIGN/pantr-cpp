@@ -2029,6 +2029,7 @@ struct RankResult {
   std::vector<T> coeffs;
   I64Vec owned_dofs;
   std::size_t calls = 0;
+  std::vector<double> points;  // those of the last call, where the runner records them
 };
 
 /// The largest `|a_i - b_i|`; infinity when the lengths differ.
@@ -2916,6 +2917,7 @@ std::vector<RankResult<double>> run_thb_qi(const th::THBSplineSpace<T>& space,
     const th::THBSpline<T> s =
         mp::quasi_interpolate_distributed(ds, comm, [&](pantr::mdview<const double, 2> pts) {
           ++out.calls;
+          out.points.assign(pts.data_handle(), pts.data_handle() + pts.size());
           return block_values(pts, value_rank);
         });
     out.coeffs.assign(s.control_points().begin(), s.control_points().end());
@@ -2925,7 +2927,8 @@ std::vector<RankResult<double>> run_thb_qi(const th::THBSplineSpace<T>& space,
 }
 
 /// Every rank's THB coefficients against the serial `THBQuasiInterpolation`, DOF by DOF with the
-/// bound of that DOF's functional, on all DOFs and on the rank's owned ones.
+/// bound of that DOF's functional, on all DOFs and on the rank's owned ones. The rank samples the
+/// serial points of its owned DOFs, which are copies, and no other.
 template <class T>
 void check_thb_qi_against_serial(const th::THBSplineSpace<T>& space, const gr::Partition& part,
                                  int n, std::size_t value_rank, bool each_owns = true) {
@@ -2969,6 +2972,13 @@ void check_thb_qi_against_serial(const th::THBSplineSpace<T>& space, const gr::P
       }
     }
     CHECK(worst_owned <= 1.0);
+    std::vector<double> expected;
+    const std::size_t row = qi.block() * space.dim();
+    for (const I64 g : ranks[r].owned_dofs) {
+      const double* first = pts.data() + static_cast<std::size_t>(g) * row;
+      expected.insert(expected.end(), first, first + row);
+    }
+    CHECK(ranks[r].points == expected);
     if (each_owns) {
       CHECK_FALSE(ranks[r].owned_dofs.empty());
       CHECK(ranks[r].calls == 1);
@@ -3009,8 +3019,7 @@ TEST_CASE(
     "refused") {
   // Degree 13 on 24 uniform cells in three slabs: a function samples a run of cells, and an end
   // slab's window, built as a space of its own, is refused for its border functions. Oracle and
-  // tolerance as the tensor-product case above. Bug caught: a window built by the constructor, or
-  // one that keeps an owned function on one cell.
+  // tolerance as the tensor-product case above. Bug caught: functionals built on the window.
   const bs::BsplineSpace<double> line = uniform_line(13, 24);
   const std::vector<double> knots(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end());
   const ThbSpace space = thb_test::make_thb_space({knots}, {13}, {2}, {std::nullopt}, true);
@@ -3054,6 +3063,54 @@ TEST_CASE("mpi thb quasi_interpolate_distributed equals the serial one where box
                                serial.flat(), 1, space.num_total_basis(), tol);
 }
 
+TEST_CASE("mpi thb quasi_interpolate_distributed samples the serial one of two tied leaf cells") {
+  // Degrees (2, 3) on 8 x 8 dyadic cells, two boxes refined: some functions have two leaf cells at
+  // the same distance, and the window of rank 1 numbers them the other way round. Oracle and
+  // tolerance as `check_thb_qi_against_serial`. Bug caught: a rank that breaks the tie by its own
+  // numbering.
+  const auto knots = [](int degree) {
+    const bs::BsplineSpace<double> line = uniform_line(degree, 8);
+    return std::vector<double>(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end());
+  };
+  const ThbSpace space =
+      thb_test::make_thb_space({knots(2), knots(3)}, {2, 3}, {2, 2}, {std::nullopt, std::nullopt},
+                               true)
+          .refine_region(0, thb_test::Ivec{0, 2}, thb_test::Ivec{8, 4}, std::nullopt)
+          .refine_region(0, thb_test::Ivec{0, 0}, thb_test::Ivec{2, 2}, std::nullopt);
+  const pantr::grid::HierarchicalGrid grid = space.grid();
+  for (const double cut : {4.0 / 8.0, 5.0 / 8.0}) {
+    INFO("cut " << cut);
+    Owners owner;
+    for (I64 c = 0; c < grid.num_cells(); ++c) {
+      owner.push_back(grid.cell_bounds(c).first[0] >= cut ? 1 : 0);
+    }
+    const gr::Partition part(owner, 2);
+    check_thb_qi_against_serial<double>(space, part, 2, 1);
+    // The premise: functionals built on the window sample another cell for some function rank 1
+    // owns. Two cells' points then differ by a good part of a cell in some coordinate, and the same
+    // cell's by rounding: a quarter of the narrowest cell, 1/16, tells them apart (a heuristic).
+    constexpr double another_cell = 0.25 / 16.0;
+    const std::vector<int> moved = mt::run_ranks<int>(2, [&](mt::HubComm comm) {
+      const auto ds = mp::distribute(space, part, comm);
+      const auto& local = *ds.local();
+      const NdArray<double> a = THBQuasiInterpolation<double>(space).points();
+      const NdArray<double> b = THBQuasiInterpolation<double>(local.space).points();
+      const std::size_t row = a.size() / static_cast<std::size_t>(space.num_total_basis());
+      int count = 0;
+      for (std::size_t i = 0; i < local.local_to_global_dof.size(); ++i) {
+        const double* whole =
+            a.data() + static_cast<std::size_t>(local.local_to_global_dof[i]) * row;
+        count += local.owned_dof_mask[i] != 0 &&
+                 max_diff<double, double>(std::span<const double>(whole, row),
+                                          std::span<const double>(b.data() + i * row, row)) >
+                     another_cell;
+      }
+      return count;
+    });
+    CHECK(moved[1] > 0);
+  }
+}
+
 TEST_CASE("mpi thb quasi_interpolate_distributed with a rank that owns no cell") {
   const ThbSpace space = thb_test::refined_2d(true);
   const auto n_cells = static_cast<std::size_t>(space.grid().num_cells());
@@ -3068,6 +3125,25 @@ TEST_CASE("mpi thb quasi_interpolate_distributed with a rank that owns no cell")
     CHECK(ranks[0].calls == 1);
     CHECK(ranks[1].calls == 1);
   }
+}
+
+TEST_CASE("mpi thb quasi_interpolate_distributed with a rank that owns a cell and no function") {
+  // The upper cell of a refined corner is no function's first cell. Bug caught: the callable called
+  // on no points, or the components of the field read from the empty block, here the first.
+  const ThbSpace space =
+      thb_test::make_thb_space({thb_test::uniform_knots(8), thb_test::uniform_knots(8)}, {2, 2},
+                               {2, 2}, {std::nullopt, std::nullopt}, true)
+          .refine_region(0, thb_test::Ivec{0, 0}, thb_test::Ivec{4, 4}, std::nullopt);
+  const auto lone = space.grid().locate(std::vector<double>{15.0 / 32.0, 15.0 / 32.0});
+  REQUIRE(lone.has_value());
+  Owners owner(static_cast<std::size_t>(space.grid().num_cells()), 1);
+  owner[static_cast<std::size_t>(*lone)] = 0;
+  const gr::Partition part(owner, 2);
+  check_thb_qi_against_serial<double>(space, part, 2, 2, false);
+  const std::vector<RankResult<double>> ranks = run_thb_qi<double>(space, part, 2, 2);
+  CHECK(ranks[0].owned_dofs.empty());
+  CHECK(ranks[0].calls == 0);
+  CHECK(ranks[1].calls == 1);
 }
 
 TEST_CASE("mpi thb quasi_interpolate_distributed returns the coefficients of a THB spline") {
@@ -3170,6 +3246,13 @@ TEST_CASE(
                      value_error);
   THB_THROWS_WITH_AS(mp::quasi_interpolate_distributed(thb_ds, comm, cube), thb_msg.c_str(),
                      value_error);
+  const auto no_components = [](pantr::mdview<const double, 2> pts) {
+    return NdArray<double>(std::vector<std::size_t>{pts.extent(0), 0});
+  };
+  THB_THROWS_WITH_AS(
+      mp::quasi_interpolate_distributed(thb_ds, comm, no_components),
+      "quasi_interpolate: the function returned values of no components, of shape (M, 0).",
+      value_error);
 }
 
 // ---- The distributed algorithms over each route to a communicator -------------------------------

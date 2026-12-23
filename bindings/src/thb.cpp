@@ -428,14 +428,15 @@ void def_quasi_interpolation(nb::module_& m, const char* name) {
             new (self) Q(space);
           },
           nb::arg("space"), "Choose each function's leaf cell and build its points and weights.")
-      .def_static(
-          "of_window",
-          [](const S& space, const Q& whole) {
-            const ReleaseGil release(functionals_release(space));
-            return Q::of_window(space, whole);
+      .def(
+          "of_functions",
+          [](const Q& whole, const I64Vec& dofs) {
+            // A point and a weight copied per direction, at least.
+            const ReleaseIfLong release(dofs.size(),
+                                        2.0 * static_cast<double>(whole.space().dim()));
+            return Q::of_functions(whole, span_of(dofs));
           },
-          nb::arg("space"), nb::arg("whole"),
-          "The same for a rank's window of the space of `whole`.")
+          nb::arg("dofs"), "The functionals of some functions, those a rank owns.")
       .def(
           "points", [](const Q& q) { return to_numpy(q.points()); },
           "The sample points `(num_functions * block, dim)`.")

@@ -2072,11 +2072,13 @@ class THBQuasiInterpolationF64:
     def __init__(self, space: THBSplineSpaceF64) -> None:
         """Choose each function's leaf cell and build its points and weights."""
 
-    @staticmethod
-    def of_window(
-        space: THBSplineSpaceF64, whole: THBQuasiInterpolationF64
+    def of_functions(
+        self,
+        dofs: Annotated[
+            NDArray[numpy.int64], dict(shape=(None,), order="C", device="cpu", writable=False)
+        ],
     ) -> THBQuasiInterpolationF64:
-        """The same for a rank's window of the space of `whole`."""
+        """The functionals of some functions, those a rank owns."""
 
     def points(self) -> NDArray[numpy.float64]:
         """The sample points `(num_functions * block, dim)`."""
@@ -2096,11 +2098,13 @@ class THBQuasiInterpolationF32:
     def __init__(self, space: THBSplineSpaceF32) -> None:
         """Choose each function's leaf cell and build its points and weights."""
 
-    @staticmethod
-    def of_window(
-        space: THBSplineSpaceF32, whole: THBQuasiInterpolationF32
+    def of_functions(
+        self,
+        dofs: Annotated[
+            NDArray[numpy.int64], dict(shape=(None,), order="C", device="cpu", writable=False)
+        ],
     ) -> THBQuasiInterpolationF32:
-        """The same for a rank's window of the space of `whole`."""
+        """The functionals of some functions, those a rank owns."""
 
     def points(self) -> NDArray[numpy.float64]:
         """The sample points `(num_functions * block, dim)`."""

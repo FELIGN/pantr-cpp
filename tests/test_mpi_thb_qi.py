@@ -22,6 +22,7 @@ from pantr.bspline import (
     THBSplineSpace,
     create_thb_space,
     create_uniform_space,
+    get_greville_abscissae,
     quasi_interpolate_thb_spline,
 )
 from pantr.bspline._bspline_quasi_interpolation import QIKind
@@ -31,6 +32,7 @@ from pantr.mpi import (
     DistributedSpace,
     quasi_interpolate_thb_spline_distributed,
 )
+from pantr.tolerance import get_default
 
 # ---------------------------------------------------------------------------
 # Fake communicator with allgather
@@ -73,6 +75,21 @@ class _FakeComm:
         return [data]
 
 
+class _Sent(Exception):
+    """Carries what a rank would send to the gather."""
+
+    def __init__(self, data: Any) -> None:
+        super().__init__("gather reached")
+        self.data = data
+
+
+class _RecordingComm(_FakeComm):
+    """Stops a rank at its gather."""
+
+    def allgather(self, data: Any) -> list[Any]:
+        raise _Sent(data)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -93,27 +110,18 @@ def _simulate_distributed_qi(
 ) -> list[DistributedFunction]:
     """Simulate quasi_interpolate_thb_spline_distributed across n_parts ranks in one process.
 
-    Runs the QI for each rank sequentially, collecting per-rank contributions
-    first, then replays the allgather so each rank assembles the correct global field.
+    Runs the QI for each rank sequentially up to its gather, collecting what it sends, then
+    replays the allgather so each rank assembles the global field from all of it.
     """
     part = partition_grid(space.grid, n_parts)
 
-    # Pass 1: collect what each rank would contribute to the allgather.
-    contributions: list[tuple[Any, Any]] = []
+    # Pass 1: collect what each rank sends to the allgather.
+    contributions: list[Any] = []
     for rank in range(n_parts):
-        ds = DistributedSpace(space, part, _FakeComm(rank, n_parts))
-        local = ds.local
-        if local is not None:
-            assert isinstance(local.space, THBSplineSpace)
-            local_thb = quasi_interpolate_thb_spline(func, local.space, kind=kind)
-            coeffs = np.asarray(local_thb.control_points, dtype=np.float64)
-            owned_mask = local.owned_dof_mask
-            owned_global_dofs = local.local_to_global_dof[owned_mask]
-            owned_coeffs = coeffs[owned_mask]
-        else:
-            owned_global_dofs = np.empty(0, dtype=np.int64)
-            owned_coeffs = np.empty(0, dtype=np.float64)
-        contributions.append((owned_global_dofs, owned_coeffs))
+        ds = DistributedSpace(space, part, _RecordingComm(rank, n_parts))
+        with pytest.raises(_Sent) as info:
+            quasi_interpolate_thb_spline_distributed(func, ds, kind=kind)
+        contributions.append(info.value.data)
 
     # Pass 2: run the distributed QI for each rank with the pre-known allgather.
     results: list[DistributedFunction] = []
@@ -351,6 +359,186 @@ class TestMultiRankEquivalence:
 
 
 # ---------------------------------------------------------------------------
+# Tied leaf cells
+# ---------------------------------------------------------------------------
+
+
+def _outside_the_space(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Evaluate a function that no spline space holds, so that two cells give two coefficients."""
+    values: npt.NDArray[np.float64] = np.sin(3 * points[:, 0]) * np.cos(2 * points[:, 1])
+    return values
+
+
+def _assert_ranks_send_the_serial_coefficients(
+    space: THBSplineSpace, part: Partition, label: str
+) -> None:
+    """Assert that the ranks send every serial coefficient once, from the cells it is serially from.
+
+    Oracle: the serial operator, to within the two contractions' rounding bounds (each at most
+    ``get_default(np.float32)``) times the largest sample, at most 1.
+    """
+    sampled: list[npt.NDArray[np.float64]] = []
+
+    def func(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        sampled.append(points)
+        return _outside_the_space(points)
+
+    serial = np.asarray(quasi_interpolate_thb_spline(func, space).control_points)
+    serial_cells = space.grid.locate_many(sampled.pop()).reshape(serial.size, -1)
+    sent: list[int] = []
+    for rank in range(part.n_parts):
+        ds = DistributedSpace(space, part, _RecordingComm(rank, part.n_parts))
+        with pytest.raises(_Sent) as info:
+            quasi_interpolate_thb_spline_distributed(func, ds)
+        dofs, coeffs = info.value.data[:2]
+        sent.extend(int(dof) for dof in dofs)
+        np.testing.assert_allclose(
+            np.asarray(coeffs).reshape(-1),
+            serial[np.asarray(dofs)],
+            rtol=0,
+            atol=2.0 * float(get_default(np.float32)),
+            err_msg=f"{label}, rank {rank}",
+        )
+        assert len(sampled) == (1 if dofs.size > 0 else 0), label
+        if dofs.size == 0:
+            continue
+        points = sampled.pop()
+        cells = space.grid.locate_many(points).reshape(dofs.size, -1)
+        np.testing.assert_array_equal(cells, serial_cells[dofs], err_msg=f"{label}, rank {rank}")
+        assert ds.local is not None
+        assert isinstance(ds.local.space, THBSplineSpace)
+        lower, upper = ds.local.space.grid.collect_cell_bounds()
+        assert np.all(points >= lower.min(axis=0)), label
+        assert np.all(points <= upper.max(axis=0)), label
+    assert sorted(sent) == list(range(serial.size)), label
+
+
+def _reordered_ties(space: THBSplineSpace, part: Partition) -> int:
+    """Count the owned functions whose tied nearest leaf cells their rank numbers otherwise.
+
+    The rule, restated on the public API: of the leaf cells of the function's own level where it is
+    non-zero, those nearest to its Greville point. Two cells of a dyadic mesh that are mirror
+    images about that point are at exactly the same distance.
+    """
+    grid = space.grid
+    level_of: list[int] = []
+    target: list[npt.NDArray[np.float64]] = []
+    for level in range(space.num_levels):
+        level_space = space.level_space(level)
+        axes = [np.asarray(get_greville_abscissae(s)) for s in level_space.spaces]
+        points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, space.dim)
+        active = space.active_function_indices(level)
+        level_of.extend([level] * active.size)
+        target.extend(points[active])
+    nearest: dict[int, tuple[float, list[int]]] = {}
+    for cell in range(grid.num_cells):
+        centre = 0.5 * np.sum(grid.cell_bounds(cell), axis=0)
+        for dof in space.active_basis(cell):
+            if level_of[int(dof)] != grid.cell_level(cell):
+                continue
+            distance = float(np.sqrt(np.sum((centre - target[int(dof)]) ** 2)))
+            best, cells = nearest.get(int(dof), (np.inf, []))
+            if distance < best:
+                nearest[int(dof)] = (distance, [cell])
+            elif distance == best:
+                cells.append(cell)
+    count = 0
+    for rank in range(part.n_parts):
+        local = DistributedSpace(space, part, _FakeComm(rank, part.n_parts)).local
+        if local is None:
+            continue
+        local_cell = {int(c): i for i, c in enumerate(local.local_to_global_cell)}
+        for dof in local.local_to_global_dof[local.owned_dof_mask]:
+            cells = nearest[int(dof)][1]
+            count += min(cells, key=local_cell.__getitem__) != cells[0]
+    return count
+
+
+@pytest.mark.parametrize("cuts", [(4 / 8,), (5 / 8,), (3 / 8, 5 / 8)])
+def test_tied_leaf_cells_are_sampled_as_in_the_serial_operator(cuts: tuple[float, ...]) -> None:
+    """Where two leaf cells are equally near, a rank samples the one the serial operator does.
+
+    The two cells of some functions are numbered the other way round in the window of the last rank.
+    """
+    space = create_thb_space(create_uniform_space([2, 3], [8, 8]))
+    space = space.refine_region(0, [0, 2], [8, 4]).refine_region(0, [0, 0], [2, 2])
+    lower = space.grid.collect_cell_bounds()[0]
+    part = Partition(np.digitize(lower[:, 0], cuts).astype(np.int32), len(cuts) + 1)
+    assert _reordered_ties(space, part) > 0
+    _assert_ranks_send_the_serial_coefficients(space, part, f"cuts {cuts}")
+
+
+def _random_space_and_partition(
+    rng: np.random.Generator, *, banded: bool
+) -> tuple[THBSplineSpace, Partition]:
+    """Draw a dyadic 2D space with refined boxes, and its cells split among 2 to 4 ranks.
+
+    A banded draw is made for ties: along one direction the middle cells of a function's support are
+    refined all the way across, which leaves its two end cells equally near, and the ranks own slabs
+    across the other direction. The rest is drawn freely, and the owner of each cell too.
+    """
+    degrees = [int(p) for p in rng.integers(1, 4, 2)]
+    axis = int(rng.integers(0, 2))
+    if banded:
+        degrees[axis] = max(degrees[axis], 2)
+    space = create_thb_space(create_uniform_space(degrees, [8, 8]))
+    if banded:
+        width = degrees[axis] - 1
+        lower, upper = [0, 0], [8, 8]
+        lower[axis] = int(rng.integers(1, 8 - width))
+        upper[axis] = lower[axis] + width
+        space = space.refine_region(0, lower, upper)
+    for _ in range(int(rng.integers(1, 3))):
+        level = 0 if banded else int(rng.integers(0, space.num_levels))
+        size = 8 * 2**level
+        lo = rng.integers(0, size - 1, 2)
+        hi = np.minimum(lo + rng.integers(1, size // 2 + 1, 2), size)
+        space = space.refine_region(level, [int(i) for i in lo], [int(i) for i in hi])
+    n_parts = int(rng.integers(2, 5))
+    if banded:
+        corner = space.grid.collect_cell_bounds()[0][:, 1 - axis]
+        owner = np.floor(corner * n_parts).astype(np.int32)
+    else:
+        owner = rng.integers(0, n_parts, space.grid.num_cells).astype(np.int32)
+    return space, Partition(owner, n_parts)
+
+
+def test_random_refinements_and_partitions_give_the_serial_coefficients() -> None:
+    """The ranks send the serial coefficients on 100 random meshes, reordered ties among them."""
+    seed = 225
+    rng = np.random.default_rng(seed)
+    reordered = 0
+    for case in range(100):
+        space, part = _random_space_and_partition(rng, banded=case % 2 == 0)
+        reordered += _reordered_ties(space, part)
+        _assert_ranks_send_the_serial_coefficients(space, part, f"seed {seed}, case {case}")
+    assert reordered > 0, f"seed {seed}"
+
+
+def test_a_rank_that_owns_cells_but_no_dof_does_not_call_func() -> None:
+    """The first cell of every DOF on the last fine cell is elsewhere, so its owner owns no DOF.
+
+    It still enters the gather, and the other rank sends every serial coefficient.
+    """
+    space = _refined_thb_space()
+    lower = space.grid.collect_cell_bounds()[0]
+    owner = np.all(lower == 7 / 16, axis=1).astype(np.int32)
+    assert owner.sum() == 1
+    part = Partition(owner, 2)
+    _assert_ranks_send_the_serial_coefficients(space, part, "one cell")
+    ds = DistributedSpace(space, part, _RecordingComm(1, 2))
+    assert ds.local is not None
+    assert not ds.local.owned_dof_mask.any()
+
+    def func(_points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        raise AssertionError("func was sampled")
+
+    with pytest.raises(_Sent) as info:
+        quasi_interpolate_thb_spline_distributed(func, ds)
+    assert info.value.data[0].size == 0
+
+
+# ---------------------------------------------------------------------------
 # High degree
 # ---------------------------------------------------------------------------
 
@@ -401,6 +589,20 @@ def test_a_refusal_on_another_rank_raises_here() -> None:
     ds = DistributedSpace(accepted, part, _MarkedComm(refusing.sent[0]))
     with pytest.raises(ValueError, match="rank 1 could not compute its coefficients"):
         quasi_interpolate_thb_spline_distributed(lambda p: p[:, 0], ds)
+
+
+def test_a_func_of_no_components_raises_and_enters_the_gather() -> None:
+    """Values of shape ``(M, 0)`` raise on their rank after its gather, and then on the others."""
+    space = create_thb_space(create_uniform_space([2], [6]))
+    part = Partition(np.zeros(6, dtype=np.int32), 2)
+    comm = _MarkedComm()
+    ds = DistributedSpace(space, part, comm)
+    with pytest.raises(ValueError, match="no components"):
+        quasi_interpolate_thb_spline_distributed(lambda p: np.zeros((p.shape[0], 0)), ds)
+    assert len(comm.sent) == 1
+    other = DistributedSpace(space, part, _MarkedComm(comm.sent[0]))
+    with pytest.raises(ValueError, match="rank 1 could not compute its coefficients"):
+        quasi_interpolate_thb_spline_distributed(lambda p: p[:, 0], other)
 
 
 # ---------------------------------------------------------------------------

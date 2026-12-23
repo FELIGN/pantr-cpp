@@ -49,17 +49,11 @@ _cpp: Any = ext.bspline
 _F32 = np.dtype(np.float32)
 
 
-def _functionals(
-    space: THBSplineSpace,
-    whole: Any = None,  # noqa: ANN401
-) -> Any:  # noqa: ANN401
+def _functionals(space: THBSplineSpace) -> Any:  # noqa: ANN401
     """Build the compiled local functionals of a THB space.
 
     Args:
         space (THBSplineSpace): The space.
-        whole (Any): The functionals of the space that ``space`` is a rank's window of.  A
-            function on the window's border has lost part of its support, so a window is not
-            refused.  Defaults to None: ``space`` is no window.
 
     Returns:
         Any: The compiled object (untyped: one class per dtype).
@@ -71,30 +65,29 @@ def _functionals(
     space._check_not_stale()
     f32 = space._root_space.dtype == _F32
     cls = _cpp.THBQuasiInterpolationF32 if f32 else _cpp.THBQuasiInterpolationF64
-    return cls(space._h) if whole is None else cls.of_window(space._h, whole)
+    return cls(space._h)
 
 
-def _interpolate(
+def _coefficients(
     func: Callable[[npt.NDArray[np.float64]], npt.ArrayLike],
-    space: THBSplineSpace,
     functionals: Any,  # noqa: ANN401
-) -> THBSpline:
-    """Sample a callable at the functionals' points and assemble its quasi-interpolant.
+) -> npt.NDArray[np.float64]:
+    """Sample a callable at the functionals' points and compute its coefficients.
 
     Args:
         func (Callable): As :func:`quasi_interpolate_thb_spline`.
-        space (THBSplineSpace): The space.
-        functionals (Any): :func:`_functionals` of it.
+        functionals (Any): :func:`_functionals` of a space, or those of some of its functions.
 
     Returns:
-        THBSpline: The quasi-interpolant, scalar when ``func`` is.
+        npt.NDArray[np.float64]: One coefficient per function, of shape ``(n,)`` when ``func`` is
+        scalar and ``(n, rank)`` otherwise.
 
     Raises:
         ValueError: If ``func`` returns an output with an invalid shape.
     """
     values, _rank, scalar = _evaluate_func(func, functionals.points())
-    coeffs = np.asarray(functionals.coefficients(np.ascontiguousarray(values)))
-    return THBSpline(space, coeffs[:, 0] if scalar else coeffs)
+    coeffs: npt.NDArray[np.float64] = functionals.coefficients(np.ascontiguousarray(values))
+    return coeffs[:, 0] if scalar else coeffs
 
 
 def quasi_interpolate_thb_spline(
@@ -156,4 +149,4 @@ def quasi_interpolate_thb_spline(
     if kind not in get_args(QIKind):
         valid = ", ".join(repr(v) for v in get_args(QIKind))
         raise ValueError(f"Unknown kind {kind!r}; expected one of {valid}.")
-    return _interpolate(func, space, _functionals(space))
+    return THBSpline(space, _coefficients(func, _functionals(space)))

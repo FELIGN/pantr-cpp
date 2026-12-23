@@ -1,15 +1,14 @@
 """Distributed quasi-interpolation onto THB-spline spaces.
 
 Provides :func:`quasi_interpolate_thb_spline_distributed`, the MPI-parallel counterpart
-of :func:`~pantr.bspline.quasi_interpolate_thb_spline`.  Each rank runs the serial
-Speleers-Manni hierarchical quasi-interpolant on its *windowed* local space -- which
-covers every owned active DOF's full support, including the level-``l`` active leaf cells
-on which the per-level functional samples ``func`` -- then keeps only its *owned* DOFs'
-coefficients.  A
-single ``allgather`` collective assembles the full global coefficient field.  The result
-is a :class:`~pantr.mpi.DistributedFunction` whose
-:attr:`~pantr.mpi.DistributedFunction.local` reproduces the serial quasi-interpolant
-exactly over the rank's owned cells.
+of :func:`~pantr.bspline.quasi_interpolate_thb_spline`.  Each rank computes the
+coefficients of the active DOFs it *owns* with the functionals the serial operator uses
+for them, so it samples ``func`` on the same leaf cells whatever the partition.  Those
+cells lie in the support of an owned DOF, which the rank's *windowed* local space covers.
+A single ``allgather`` collective assembles the full global coefficient field.  The
+result is a :class:`~pantr.mpi.DistributedFunction` whose global coefficients agree with
+the serial ones up to rounding, for every DOF some rank owns: a DOF supported on inactive
+cells only has no owner, and its coefficient is 0.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ import numpy as np
 from .._ext import ext
 from ..bspline import THBSpline, THBSplineSpace
 from ..bspline._bspline_quasi_interpolation import QIKind
-from ..bspline._thb_quasi_interpolation import _functionals, _interpolate
+from ..bspline._thb_quasi_interpolation import _coefficients, _functionals
 from ._comm import as_communicator
 from ._distributed_function import DistributedFunction
 from ._distributed_space import DistributedSpace
@@ -45,23 +44,22 @@ def quasi_interpolate_thb_spline_distributed(
     """Quasi-interpolate a callable onto a distributed THB-spline space.
 
     The MPI-parallel counterpart of
-    :func:`~pantr.bspline.quasi_interpolate_thb_spline`.  Each rank runs the serial
-    Speleers-Manni hierarchical quasi-interpolant on its windowed local space and keeps
-    only its *owned* DOFs' coefficients; a single ``allgather`` at the end assembles the
-    global coefficient field.  The returned
-    :class:`~pantr.mpi.DistributedFunction` agrees with the serial quasi-interpolant
-    pointwise over every owned cell.
+    :func:`~pantr.bspline.quasi_interpolate_thb_spline`.  Each rank computes the
+    coefficients of the DOFs it *owns*, sampling ``func`` on the leaf cells the serial
+    routine samples for them, whatever the partition; a single ``allgather`` at the end
+    assembles the global coefficient field.  Its coefficients agree with the serial ones up
+    to rounding, not exactly, for every DOF some rank owns.  A DOF supported only on cells
+    the partition marks inactive has no owner, and its coefficient is 0.
 
-    The windowed local space covers the support closure of every owned DOF, so the
-    per-level functional's level-``l`` active leaf cells -- the ones the serial routine
-    samples ``func`` on -- always lie inside the rank's windowed parametric domain.  No
-    rank ever evaluates ``func`` outside that domain.  Construction requires one MPI
-    collective (``comm.allgather``) after the local computation.
+    The windowed local space covers the support of every owned DOF, so those leaf cells
+    always lie inside the rank's windowed parametric domain.  No rank ever evaluates
+    ``func`` outside that domain.  Construction requires one MPI collective
+    (``comm.allgather``) after the local computation.
 
     Args:
-        func (Callable): Function to quasi-interpolate.  Called on a flat
-            ``(M, dim)`` point array; must return ``(M,)`` (scalar) or ``(M, rank)``
-            (vector-valued).
+        func (Callable): Function to quasi-interpolate.  Called once, on a flat
+            ``(M, dim)`` point array, on each rank that owns a DOF; must return ``(M,)``
+            (scalar) or ``(M, rank)`` (vector-valued).
         distributed_space (DistributedSpace): The distributed space to interpolate onto.
             Its ``global_space`` must be a :class:`~pantr.bspline.THBSplineSpace`.
         kind (QIKind): Quasi-interpolant kind.  Only ``"llm"`` (Lee-Lyche-Mørken) is
@@ -80,7 +78,7 @@ def quasi_interpolate_thb_spline_distributed(
         ValueError: If ``kind`` is not recognized; if the serial quasi-interpolant refuses the
             global space for its degree, before ``func`` is called; if another rank raised, in
             ``func`` say, and this one did not; or if ``func`` returns an output with an
-            invalid shape (0-D, more than 2-D, or wrong leading dimension).
+            invalid shape (0-D, more than 2-D, wrong leading dimension, or no components).
 
     Note:
         Scalar vs. vector kind is preserved (a scalar ``func`` yields a scalar
@@ -121,26 +119,22 @@ def quasi_interpolate_thb_spline_distributed(
     # alone in that: ``func`` is the caller's, and ranks whose builds round differently can disagree
     # on a space near the degree limit.
     try:
-        # Refuses a space of too high a degree. A window cannot tell: its border functions have
-        # lost part of their support.
+        # Refuses a space of too high a degree, on every rank.
         whole = _functionals(global_space)
 
         local = distributed_space.local
+        owned = np.empty(0, dtype=np.int64)
         if local is not None:
-            # local.space is THBSplineSpace because global_space is (checked above).
-            assert isinstance(local.space, THBSplineSpace)
-            # Run serial Speleers-Manni QI on the windowed local space.  THBSpline stores
-            # coefficients per active dof already: (num_total_basis,) scalar or
-            # (num_total_basis, rank) vector.  That rank is kept, so scalar funcs stay scalar,
-            # matching the serial quasi-interpolant.
-            local_thb = _interpolate(func, local.space, _functionals(local.space, whole))
-            cp = np.ascontiguousarray(local_thb.control_points, dtype=np.float64)
-            local_to_global = np.ascontiguousarray(local.local_to_global_dof, dtype=np.int64)
-            owned_mask = np.ascontiguousarray(local.owned_dof_mask, dtype=np.bool_)
-        else:
-            local_to_global = np.empty(0, dtype=np.int64)
-            owned_mask = np.empty(0, dtype=np.bool_)
-            cp = np.empty(0, dtype=np.float64)
+            owned = np.ascontiguousarray(
+                local.local_to_global_dof[local.owned_dof_mask], dtype=np.int64
+            )
+        cp = np.empty(0, dtype=np.float64)
+        # A rank can own cells and no DOF: the first cell of each DOF there is another rank's.
+        if owned.size > 0:
+            # (n,) for a scalar func and (n, rank) otherwise, as the serial quasi-interpolant.
+            cp = np.ascontiguousarray(_coefficients(func, whole.of_functions(owned)))
+            if cp.size == 0:  # `gather_owned` would refuse it before its collective.
+                raise ValueError("func returned values of no components, of shape (M, 0).")
     except Exception:
         _cpp.announce_failure(as_communicator(distributed_space.comm))
         raise
@@ -151,8 +145,8 @@ def quasi_interpolate_thb_spline_distributed(
     global_cp, _ = _cpp.gather_owned(
         as_communicator(distributed_space.comm),
         global_space.num_total_basis,
-        local_to_global,
-        owned_mask,
+        owned,
+        np.ones(owned.size, dtype=np.bool_),
         cp,
     )
     global_thb = THBSpline(global_space, np.asarray(global_cp))
