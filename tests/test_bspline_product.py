@@ -1764,10 +1764,10 @@ class TestLeastSquaresOverflowRaises:
 
     ``Bspline.multiply`` documents ``OverflowError`` where finite control points give a non-finite
     product control point. Each least-squares step rounds its ``double`` solution to ``T``, and on
-    unclamped float32 operands of high degree that solution can be about a decade larger than the
-    values, so the product overflowed there, silently, although ``max f**2`` is below the float32
-    maximum (``3.40e38``). At degree 30 the unclamped conversion overflows (one control point of
-    991 did); at degrees 40 and 64 already the projection onto the minimal knots.
+    unclamped float32 operands of high degree that solution can be larger than the values, so the
+    product overflowed there, silently, although ``max f**2`` is below the float32 maximum
+    (``3.40e38``). At degree 30 the unclamped conversion overflows (one control point of 991 did);
+    at degree 40, and at the issue's degree 64, already the projection onto the minimal knots.
 
     The operands overflow only in a narrow band of scales just below the Bezier product's own
     overflow (at degree 40 with seed 0, for ``e`` from 38.2 to 38.3 in steps of 0.1), which a
@@ -1780,19 +1780,19 @@ class TestLeastSquaresOverflowRaises:
     @pytest.mark.parametrize(
         ("degree", "log10_square"),
         [
-            pytest.param(64, 37.5, marks=pytest.mark.slow, id="p64-37.5"),
             pytest.param(40, 38.3, marks=pytest.mark.slow, id="p40-38.3"),
             pytest.param(30, 38.5, id="p30-38.5"),
         ],
     )
     def test_unclamped_float32_overflow_is_refused(self, degree: int, log10_square: float) -> None:
-        """Three operands of the issue: their products overflowed in a least-squares step.
+        """Two operands like the issue's: their products overflowed in a least-squares step.
 
         The operand's square is scaled to about ``10**log10_square``. A check of the whole
-        product, not of a sample, is what the degree-30 case needs. The degree-40 and degree-64
-        cases are slow before and after the fix: where the projection onto the minimal knots has
-        no finite banded solution, ``lstsq_known_rank_banded`` falls back to a dense SVD, cubic in
-        the system's size.
+        product, not of a sample, is what the degree-30 case needs. The degree-40 case is slow
+        before and after the fix: where the projection onto the minimal knots has no finite banded
+        solution, ``lstsq_known_rank_banded`` falls back to a dense SVD, cubic in the system's
+        size. The issue's degree-64 operand takes that path too, at about twenty times the cost,
+        and pins nothing the degree-40 one does not.
         """
         f = _scaled_float32_unclamped(degree, 10.0 ** (log10_square / 2))
         assert np.isfinite(f.control_points).all()
