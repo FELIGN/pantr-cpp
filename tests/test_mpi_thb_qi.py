@@ -591,6 +591,16 @@ def test_a_refusal_on_another_rank_raises_here() -> None:
         quasi_interpolate_thb_spline_distributed(lambda p: p[:, 0], ds)
 
 
+def test_a_func_of_no_components_raises_and_enters_the_gather() -> None:
+    """Values of shape ``(M, 0)`` raise on their rank after its gather, so no other rank waits."""
+    space = create_thb_space(create_uniform_space([2], [6]))
+    comm = _MarkedComm()
+    ds = DistributedSpace(space, Partition(np.zeros(6, dtype=np.int32), 2), comm)
+    with pytest.raises(ValueError, match="no components"):
+        quasi_interpolate_thb_spline_distributed(lambda p: np.zeros((p.shape[0], 0)), ds)
+    assert len(comm.sent) == 1
+
+
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
