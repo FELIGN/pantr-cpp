@@ -2,7 +2,7 @@
 
 ``reduce_degree`` on a C^2 spline removes one knot copy per breakpoint after the Bezier-form
 reduction, and ``remove_knots`` removes one value per call of the single-knot removal. Each removal
-is local, ``O(degree^2)`` per coordinate, so the whole is linear in the intervals at fixed degree;
+is local, at a cost set by the degree, so the whole is linear in the intervals at fixed degree;
 it was quadratic while every removal classified, copied and shifted the whole knot vector and net.
 """
 

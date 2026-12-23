@@ -1748,12 +1748,12 @@ class GapRows {
 ///
 /// Each call of `remove` is a call of `remove_knot_1d` on the knots and the net the calls before it
 /// left: the same refusals, the same kernel run on the same values, so the same result. What it
-/// does not do is touch the whole spline: the class is found by `locate_knot_class`, the kernel
-/// runs on a window of the knots and rows around the knot (`detail::change_bound_within` says why
-/// its change bound is the whole net's), and the window's result replaces it in place
-/// (`GapRows`). Removing `k` values from `n` knots of `cols` coordinates costs
-/// `O((n + k degree^2) cols)` when the values come in increasing or decreasing order; out of
-/// order, each value costs the rows between it and the one before. That holds for the copies whose
+/// does not do is touch the whole spline each time: the class is found by `locate_knot_class`, the
+/// kernel runs on a window of the knots and rows around the knot (`detail::change_bound_within`
+/// says why its change bound is the whole net's), and the window's result replaces it in place
+/// (`GapRows`). At a fixed degree, removing `k` values from `n` knots of `cols` coordinates costs
+/// `O((n + k) cols)` when the values come in increasing or decreasing order; out of order, each
+/// value costs the rows between it and the one before. That holds for the copies whose
 /// change bound needs the whole net's scale too: the extents of the rows on either side of the
 /// window (`EndExtents`) are kept from one removal to the next, a removal dropping only those its
 /// window's rows enter. The first such copy reads the whole net; without one, no extent is formed.
@@ -1890,11 +1890,12 @@ class KnotRemovalSweep {
 /// control-point scale and the number of stacked points all differ between directions, and the net
 /// is carried forward from the previous one.
 ///
-/// Cost. Each removal reads and writes only the knots and control points near its knot
-/// (`detail::KnotRemovalSweep`), so removing `k` values from a direction of `n` knots costs
-/// `O((n + k degree^2) c)`, `c` the values per row of the flattened net, when the values are in
-/// increasing or decreasing order; out of order, each value also costs the rows between it and the
-/// one before.
+/// Cost. Each removal reads and writes only the knots and control points near its knot, but for the
+/// first copy graded at the scale of the whole net (no `tol`), which reads all of the net once for
+/// the later ones too (`detail::KnotRemovalSweep`). So at a fixed degree, removing `k` values from
+/// a direction of `n` knots costs `O((n + k) c)`, `c` the values per row of the flattened net, when
+/// the values are in increasing or decreasing order; out of order, each value also costs the rows
+/// between it and the one before.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline: non-periodic in every direction.
