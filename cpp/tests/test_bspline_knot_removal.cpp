@@ -1099,6 +1099,165 @@ TEST_CASE_TEMPLATE("knot removal: a sweep's change bound is the whole net's next
   CHECK(removed >= 20);
 }
 
+namespace {
+
+/// The interior knots `i / 32` with, at each of `at`, `copies` copies of the knot and two more
+/// knots `2^-16` past it.
+///
+/// Removing one copy at such a site re-inserts into a row with a blending weight of about `2^-11`:
+/// on a net that needs the knot, the change of the net is that much smaller than A5.8's deviation.
+std::vector<double> paired_interior(const std::vector<double>& at, int copies) {
+  std::vector<double> interior;
+  for (int i = 1; i < 32; ++i) {
+    interior.push_back(i / 32.0);
+  }
+  for (const double x : at) {
+    interior.insert(interior.end(), static_cast<std::size_t>(copies - 1), x);
+    interior.insert(interior.end(), 2, x + 0x1p-16);
+  }
+  std::ranges::sort(interior);
+  return interior;
+}
+
+/// `b`, a curve, with the first coordinate of control point `row` replaced by `value`.
+template <class T>
+bs::Bspline<T> with_coordinate(const bs::Bspline<T>& b, std::size_t row, double value) {
+  std::vector<T> net(b.control_points().begin(), b.control_points().end());
+  net[row * b.cp_size()] = static_cast<T>(value);
+  return bs::Bspline<T>(b.space(), sp(net), false);
+}
+
+}  // namespace
+
+TEST_CASE_TEMPLATE("knot removal: a sweep's change bound is graded at the whole net's scale", T,
+                   double, float) {
+  // Oracle: `remove_knot_1d` on the whole net. One coordinate of one control point is made large.
+  // Away from the knot it enters nothing but the net's scale, whose rounding term it sets to twice
+  // the tolerance (the copy must stay) or to half of it (the copy goes), or to NaN. The window's
+  // own scale accepts the copy in all three: only the rows outside it can decide.
+  constexpr int p = 3;
+  constexpr double tol = 4.0;
+  const bs::Bspline<T> b =
+      make_spline<T>({{clamped(p, paired_interior({0.5}, 2)), p}}, 2, false, 208U);
+  const std::size_t rows = b.control_points().size() / b.cp_size();
+  const double decisive = 2.0 * tol / static_cast<double>(pantr::tolerance::get_strict<T>());
+  const auto verdict = [&](const bs::Bspline<T>& net) {
+    const OneAtATime<T> expected =
+        one_at_a_time<T>(net, {0.5}, 1, tol, bs::RemovalBudget::roundoff_floor);
+    const OneAtATime<T> actual = swept<T>(net, {0.5}, 1, tol, bs::RemovalBudget::roundoff_floor);
+    CHECK(actual.removals == expected.removals);
+    CHECK(actual.knots == expected.knots);
+    REQUIRE(expected.removals.size() == 1);
+    return expected.removals[0];
+  };
+  CHECK(verdict(b) == 1);
+  for (std::size_t row = 0; row < rows; ++row) {
+    CAPTURE(row);
+    const int refused = verdict(with_coordinate<T>(b, row, decisive));
+    const int accepted = verdict(with_coordinate<T>(b, row, decisive / 4.0));
+    const int nan = verdict(with_coordinate<T>(b, row, std::numeric_limits<double>::quiet_NaN()));
+    // Rows on either side of the ones the removal reads, the net's first and last among them.
+    if (row < 8 || row + 8 >= rows) {
+      CHECK(refused == 0);
+      CHECK(accepted == 1);
+      CHECK(nan == 0);
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE(
+    "knot removal: a sweep's change bound sees the rows as earlier removals left "
+    "them",
+    T, double, float) {
+  // Oracle: `remove_knot_1d` on the whole net. A knot inserted halfway between two others spreads a
+  // large control point `m` over two rows of `3/4 m` (degree 2, exact), so removing it raises the
+  // net's largest norm from `3/4 m` to `m`. The tolerance lies between the rounding terms of the
+  // two scales. The first removal, decided at the whole net's scale, reads the rows around that
+  // knot; the second changes them; the third must then be refused, and was accepted on the extent
+  // the first one read. Both ways round, so on both sides of the window.
+  constexpr int p = 2;
+  constexpr double tol = 64.0;
+  const double m = 1.25 * tol / static_cast<double>(pantr::tolerance::get_strict<T>());
+  const bs::Bspline<T> plain =
+      make_spline<T>({{clamped(p, paired_interior({0.25, 0.5, 0.75}, 1)), p}}, 2, false, 209U);
+  const std::size_t rows = plain.control_points().size() / plain.cp_size();
+  for (const bool before : {true, false}) {
+    CAPTURE(before);
+    // The control point over the middle of the span `[4, 5] / 32`, or of its mirror image.
+    const std::size_t row = before ? 5 : rows - 6;
+    const double inserted_at = before ? 4.5 / 32.0 : 27.5 / 32.0;
+    bs::Bspline<T> spiked = plain;
+    for (std::size_t near_row = row - 3; near_row <= row + 3; ++near_row) {
+      spiked = with_coordinate<T>(spiked, near_row, near_row == row ? m : 0.0);
+    }
+    const bs::Bspline<T> net = insert_in<T>(spiked, 0, {inserted_at});
+    REQUIRE(bs::control_point_scale<T>(net.control_points(), 2) < 0.76 * m);
+    const std::vector<double> drop = {before ? 0.75 : 0.25, inserted_at, 0.5};
+    const OneAtATime<T> expected =
+        one_at_a_time<T>(net, drop, 1, tol, bs::RemovalBudget::roundoff_floor);
+    const OneAtATime<T> actual = swept<T>(net, drop, 1, tol, bs::RemovalBudget::roundoff_floor);
+    CHECK(expected.removals == std::vector<int>{1, 1, 0});
+    CHECK(actual.removals == expected.removals);
+    CHECK(actual.knots == expected.knots);
+  }
+}
+
+TEST_CASE_TEMPLATE("knot removal: a sweep over paired knots is the removals one at a time", T,
+                   double, float) {
+  // Oracle: `remove_knot_1d` on the whole net. Every knot of a net of close pairs is inserted once
+  // more, which sends many of the first copies to the change bound at the whole net's scale. A few
+  // control points are larger than the rest, so the scale is set by rows away from most knots, and
+  // the tolerance is from a half to a few times the scale's own rounding term, which then decides
+  // many of the copies. In increasing, decreasing and shuffled order.
+  std::uint32_t state = 0x208208U;
+  int removed = 0;
+  int kept = 0;
+  for (int n = 0; n < 90; ++n) {
+    const int p = 1 + static_cast<int>(draw(state, 5));
+    const double gap = std::ldexp(1.0, -5 - static_cast<int>(draw(state, 8)));
+    CAPTURE(n);
+    CAPTURE(p);
+    CAPTURE(gap);
+    std::vector<double> interior;
+    for (int i = 1; i <= 24; ++i) {
+      interior.push_back(i / 25.0);
+      interior.push_back((i + gap) / 25.0);
+    }
+    bs::Bspline<T> original = bspline_test::scaled<T>(
+        make_spline<T>({{clamped(p, interior), p}}, 2, false, static_cast<unsigned>(n)), 1.0 / 3.0);
+    const std::size_t rows = original.control_points().size() / original.cp_size();
+    for (int spike = 0; spike < 3; ++spike) {
+      const std::size_t row = draw(state, static_cast<std::uint32_t>(rows));
+      original = with_coordinate<T>(original, row, draw(state, 100) / 50.0);
+    }
+    const bs::Bspline<T> inserted = insert_in<T>(original, 0, interior);
+    std::vector<double> drop = interior;
+    if (n % 3 == 1) {
+      std::ranges::reverse(drop);
+    } else if (n % 3 == 2) {
+      for (std::size_t i = drop.size() - 1; i > 0; --i) {
+        std::swap(drop[i], drop[draw(state, static_cast<std::uint32_t>(i + 1))]);
+      }
+    }
+    const double tol = static_cast<double>(pantr::tolerance::get_strict<T>()) *
+                       bs::control_point_scale<T>(inserted.control_points(), 2) *
+                       (0.5 + draw(state, 24) / 8.0);
+    const OneAtATime<T> expected =
+        one_at_a_time<T>(inserted, drop, 1, tol, bs::RemovalBudget::roundoff_floor);
+    const OneAtATime<T> actual =
+        swept<T>(inserted, drop, 1, tol, bs::RemovalBudget::roundoff_floor);
+    CHECK(actual.removals == expected.removals);
+    CHECK(actual.refusal == expected.refusal);
+    CHECK(actual.knots == expected.knots);
+    for (const int count : expected.removals) {
+      ++(count > 0 ? removed : kept);
+    }
+  }
+  // The premise: neither verdict is rare.
+  CHECK(removed >= 100);
+  CHECK(kept >= 100);
+}
+
 TEST_CASE_TEMPLATE("knot removal: an explicit tolerance at the floor removes at high degree", T,
                    double, float) {
   // Oracles. The knot vector before the insertion: every inserted copy is redundant, so an explicit

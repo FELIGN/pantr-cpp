@@ -1032,9 +1032,6 @@ class Bspline:
         removing many values from a direction costs time linear in its number of knots
         (at a fixed degree) when the values are in increasing or decreasing order; out of
         order, each value also costs the control points between it and the one before.
-        With no ``tol``, each first copy whose deviation exceeds the floor but whose move the
-        bound below puts within it reads the whole control net once more, so many such copies
-        cost time quadratic in the number of knots.
 
         Args:
             knot_values (float | npt.ArrayLike | Sequence[npt.ArrayLike | None]):

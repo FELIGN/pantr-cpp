@@ -1662,9 +1662,10 @@
   number of intervals at fixed degree** (issue #195), where each removal used to reclassify and
   copy the whole knot vector and control net, quadratic over many removals. The removals now run
   in place, each reading and writing only the knots and rows near its knot. The removal arithmetic
-  and its tolerances are unchanged, and so are the results. One case stays quadratic: under
-  `tol=None`, each first copy that the change bound accepts still reads the whole net for its
-  scale. Values given out of increasing order also pay for the rows they move across.
+  and its tolerances are unchanged, and so are the results. That includes, under `tol=None`, the
+  first copies decided on the change bound at the scale of the whole net (issue #208), which nets
+  with closely paired knots have many of: the extents of the rows away from the knot are kept from
+  one removal to the next. Values given out of order also pay for the rows they move across.
 - **Converting a spline to periodic form takes time and memory linear in the number of control
   points** (issue #176), and with it `elevate_degree`, `insert_knots` and `subdivide` of a periodic
   direction and `to_periodic`; `reduce_degree` and the derivative of a periodic rational B-spline
