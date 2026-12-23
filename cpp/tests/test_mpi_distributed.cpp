@@ -2029,6 +2029,7 @@ struct RankResult {
   std::vector<T> coeffs;
   I64Vec owned_dofs;
   std::size_t calls = 0;
+  std::vector<double> points;  // those of the last call, where the runner records them
 };
 
 /// The largest `|a_i - b_i|`; infinity when the lengths differ.
@@ -2916,6 +2917,7 @@ std::vector<RankResult<double>> run_thb_qi(const th::THBSplineSpace<T>& space,
     const th::THBSpline<T> s =
         mp::quasi_interpolate_distributed(ds, comm, [&](pantr::mdview<const double, 2> pts) {
           ++out.calls;
+          out.points.assign(pts.data_handle(), pts.data_handle() + pts.size());
           return block_values(pts, value_rank);
         });
     out.coeffs.assign(s.control_points().begin(), s.control_points().end());
@@ -2925,7 +2927,8 @@ std::vector<RankResult<double>> run_thb_qi(const th::THBSplineSpace<T>& space,
 }
 
 /// Every rank's THB coefficients against the serial `THBQuasiInterpolation`, DOF by DOF with the
-/// bound of that DOF's functional, on all DOFs and on the rank's owned ones.
+/// bound of that DOF's functional, on all DOFs and on the rank's owned ones. The rank samples the
+/// serial points of its owned DOFs, which are copies, and no other.
 template <class T>
 void check_thb_qi_against_serial(const th::THBSplineSpace<T>& space, const gr::Partition& part,
                                  int n, std::size_t value_rank, bool each_owns = true) {
@@ -2969,6 +2972,13 @@ void check_thb_qi_against_serial(const th::THBSplineSpace<T>& space, const gr::P
       }
     }
     CHECK(worst_owned <= 1.0);
+    std::vector<double> expected;
+    const std::size_t row = qi.block() * space.dim();
+    for (const I64 g : ranks[r].owned_dofs) {
+      const double* first = pts.data() + static_cast<std::size_t>(g) * row;
+      expected.insert(expected.end(), first, first + row);
+    }
+    CHECK(ranks[r].points == expected);
     if (each_owns) {
       CHECK_FALSE(ranks[r].owned_dofs.empty());
       CHECK(ranks[r].calls == 1);
@@ -3074,7 +3084,27 @@ TEST_CASE("mpi thb quasi_interpolate_distributed samples the serial one of two t
     for (I64 c = 0; c < grid.num_cells(); ++c) {
       owner.push_back(grid.cell_bounds(c).first[0] >= cut ? 1 : 0);
     }
-    check_thb_qi_against_serial<double>(space, gr::Partition(owner, 2), 2, 1);
+    const gr::Partition part(owner, 2);
+    check_thb_qi_against_serial<double>(space, part, 2, 1);
+    // The premise: functionals built on the window sample another cell, 1/16 wide at least, for
+    // some function rank 1 owns.
+    const std::vector<int> moved = mt::run_ranks<int>(2, [&](mt::HubComm comm) {
+      const auto ds = mp::distribute(space, part, comm);
+      const auto& local = *ds.local();
+      const NdArray<double> a = THBQuasiInterpolation<double>(space).points();
+      const NdArray<double> b = THBQuasiInterpolation<double>(local.space).points();
+      const std::size_t row = a.size() / static_cast<std::size_t>(space.num_total_basis());
+      int count = 0;
+      for (std::size_t i = 0; i < local.local_to_global_dof.size(); ++i) {
+        const double* whole =
+            a.data() + static_cast<std::size_t>(local.local_to_global_dof[i]) * row;
+        count += local.owned_dof_mask[i] != 0 &&
+                 max_diff<double, double>(std::span<const double>(whole, row),
+                                          std::span<const double>(b.data() + i * row, row)) > 1e-3;
+      }
+      return count;
+    });
+    CHECK(moved[1] > 0);
   }
 }
 

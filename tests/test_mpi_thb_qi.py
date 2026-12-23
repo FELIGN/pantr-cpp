@@ -454,18 +454,18 @@ def _reordered_ties(space: THBSplineSpace, part: Partition) -> int:
     return count
 
 
-@pytest.mark.parametrize("cut", [4 / 8, 5 / 8])
-def test_tied_leaf_cells_are_sampled_as_in_the_serial_operator(cut: float) -> None:
+@pytest.mark.parametrize("cuts", [(4 / 8,), (5 / 8,), (3 / 8, 5 / 8)])
+def test_tied_leaf_cells_are_sampled_as_in_the_serial_operator(cuts: tuple[float, ...]) -> None:
     """Where two leaf cells are equally near, a rank samples the one the serial operator does.
 
-    The two cells of some functions are numbered the other way round in the window of rank 1.
+    The two cells of some functions are numbered the other way round in the window of the last rank.
     """
     space = create_thb_space(create_uniform_space([2, 3], [8, 8]))
     space = space.refine_region(0, [0, 2], [8, 4]).refine_region(0, [0, 0], [2, 2])
     lower = space.grid.collect_cell_bounds()[0]
-    part = Partition((lower[:, 0] >= cut).astype(np.int32), 2)
+    part = Partition(np.digitize(lower[:, 0], cuts).astype(np.int32), len(cuts) + 1)
     assert _reordered_ties(space, part) > 0
-    _assert_ranks_send_the_serial_coefficients(space, part, f"cut {cut}")
+    _assert_ranks_send_the_serial_coefficients(space, part, f"cuts {cuts}")
 
 
 def _random_space_and_partition(
@@ -592,13 +592,17 @@ def test_a_refusal_on_another_rank_raises_here() -> None:
 
 
 def test_a_func_of_no_components_raises_and_enters_the_gather() -> None:
-    """Values of shape ``(M, 0)`` raise on their rank after its gather, so no other rank waits."""
+    """Values of shape ``(M, 0)`` raise on their rank after its gather, and then on the others."""
     space = create_thb_space(create_uniform_space([2], [6]))
+    part = Partition(np.zeros(6, dtype=np.int32), 2)
     comm = _MarkedComm()
-    ds = DistributedSpace(space, Partition(np.zeros(6, dtype=np.int32), 2), comm)
+    ds = DistributedSpace(space, part, comm)
     with pytest.raises(ValueError, match="no components"):
         quasi_interpolate_thb_spline_distributed(lambda p: np.zeros((p.shape[0], 0)), ds)
     assert len(comm.sent) == 1
+    other = DistributedSpace(space, part, _MarkedComm(comm.sent[0]))
+    with pytest.raises(ValueError, match="rank 1 could not compute its coefficients"):
+        quasi_interpolate_thb_spline_distributed(lambda p: p[:, 0], other)
 
 
 # ---------------------------------------------------------------------------
