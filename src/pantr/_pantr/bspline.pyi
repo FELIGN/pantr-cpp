@@ -2072,7 +2072,7 @@ class THBQuasiInterpolationF64:
     def __init__(self, space: THBSplineSpaceF64) -> None:
         """Choose each function's leaf cell and build its points and weights."""
 
-    def of_window(
+    def of_functions(
         self,
         dofs: Annotated[
             NDArray[numpy.int64], dict(shape=(None,), order="C", device="cpu", writable=False)
@@ -2098,7 +2098,7 @@ class THBQuasiInterpolationF32:
     def __init__(self, space: THBSplineSpaceF32) -> None:
         """Choose each function's leaf cell and build its points and weights."""
 
-    def of_window(
+    def of_functions(
         self,
         dofs: Annotated[
             NDArray[numpy.int64], dict(shape=(None,), order="C", device="cpu", writable=False)

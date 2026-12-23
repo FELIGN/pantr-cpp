@@ -429,12 +429,12 @@ void def_quasi_interpolation(nb::module_& m, const char* name) {
           },
           nb::arg("space"), "Choose each function's leaf cell and build its points and weights.")
       .def(
-          "of_window",
+          "of_functions",
           [](const Q& whole, const I64Vec& dofs) {
             // A point and a weight copied per direction, at least.
             const ReleaseIfLong release(dofs.size(),
                                         2.0 * static_cast<double>(whole.space().dim()));
-            return Q::of_window(whole, span_of(dofs));
+            return Q::of_functions(whole, span_of(dofs));
           },
           nb::arg("dofs"), "The functionals of some functions, those a rank owns.")
       .def(

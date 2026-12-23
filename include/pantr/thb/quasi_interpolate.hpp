@@ -114,7 +114,7 @@ inline void contract_block(const double* values, const double* weights, const st
 /// one direction can make up for another.
 ///
 /// The object holds the functionals of every function of the space, in global dof order, or of the
-/// functions given to `of_window`, in their order; `dof` in its accessors is a position in that
+/// functions given to `of_functions`, in their order; `dof` in its accessors is a position in that
 /// list.
 ///
 /// The points are listed function by function, each function's `block()` points as the tensor grid
@@ -123,7 +123,7 @@ inline void contract_block(const double* values, const double* weights, const st
 /// point again, with weight 0.
 ///
 /// Attributes:
-///     space_ (THBSplineSpace<T>): The target space, whole for `of_window` too.
+///     space_ (THBSplineSpace<T>): The target space, whole for `of_functions` too.
 ///     orders_ (std::vector<std::size_t>): Samples per direction, `degree + 1` where every
 ///         function samples one cell.
 ///     bound_ (double): The rounding bound of the functionals, the largest over the functions.
@@ -179,8 +179,8 @@ class THBQuasiInterpolation {
   ///
   /// Raises:
   ///     index_error: An entry of `dofs` is out of range.
-  [[nodiscard]] static THBQuasiInterpolation of_window(const THBQuasiInterpolation& whole,
-                                                       std::span<const std::int64_t> dofs) {
+  [[nodiscard]] static THBQuasiInterpolation of_functions(const THBQuasiInterpolation& whole,
+                                                          std::span<const std::int64_t> dofs) {
     return THBQuasiInterpolation(whole, dofs);
   }
 
@@ -191,15 +191,14 @@ class THBQuasiInterpolation {
   /// spline's largest coefficient, when the samples are its values rounded once.
   ///
   /// At most `bspline::detail::llm_accuracy`; the derivation is in
-  /// `bspline/detail/llm_functional.hpp`. For the functions of a window (`of_window`), that of the
-  /// whole space.
+  /// `bspline/detail/llm_functional.hpp`. With `of_functions`, that of the whole space.
   [[nodiscard]] double reproduction_bound() const noexcept { return bound_; }
 
   /// Get the number of samples per function: `prod(degree + 1)` where every function samples one
   /// cell, more where some box is wider.
   [[nodiscard]] std::size_t block() const noexcept { return block_; }
 
-  /// Get the number of functions: `space().num_total_basis()`, or those given to `of_window`.
+  /// Get the number of functions: `space().num_total_basis()`, or those given to `of_functions`.
   [[nodiscard]] std::size_t num_functions() const noexcept { return leaf_.size(); }
 
   /// Get the leaf cell the box of function `dof` grows from, the one it samples when that is
@@ -473,7 +472,7 @@ class THBQuasiInterpolation {
     }
   }
 
-  // The work of `of_window`.
+  // The work of `of_functions`.
   THBQuasiInterpolation(const THBQuasiInterpolation& whole, std::span<const std::int64_t> dofs)
       : space_(whole.space_),
         orders_(whole.orders_),

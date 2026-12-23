@@ -7,7 +7,8 @@ for them, so it samples ``func`` on the same leaf cells whatever the partition. 
 cells lie in the support of an owned DOF, which the rank's *windowed* local space covers.
 A single ``allgather`` collective assembles the full global coefficient field.  The
 result is a :class:`~pantr.mpi.DistributedFunction` whose global coefficients agree with
-the serial ones up to rounding.
+the serial ones up to rounding, for every DOF some rank owns: a DOF supported on inactive
+cells only has no owner, and its coefficient is 0.
 """
 
 from __future__ import annotations
@@ -47,7 +48,8 @@ def quasi_interpolate_thb_spline_distributed(
     coefficients of the DOFs it *owns*, sampling ``func`` on the leaf cells the serial
     routine samples for them, whatever the partition; a single ``allgather`` at the end
     assembles the global coefficient field.  Its coefficients agree with the serial ones up
-    to rounding, not exactly.
+    to rounding, not exactly, for every DOF some rank owns.  A DOF supported only on cells
+    the partition marks inactive has no owner, and its coefficient is 0.
 
     The windowed local space covers the support of every owned DOF, so those leaf cells
     always lie inside the rank's windowed parametric domain.  No rank ever evaluates
@@ -130,7 +132,7 @@ def quasi_interpolate_thb_spline_distributed(
         # A rank can own cells and no DOF: the first cell of each DOF there is another rank's.
         if owned.size > 0:
             # (n,) for a scalar func and (n, rank) otherwise, as the serial quasi-interpolant.
-            cp = np.ascontiguousarray(_coefficients(func, whole.of_window(owned)))
+            cp = np.ascontiguousarray(_coefficients(func, whole.of_functions(owned)))
             if cp.size == 0:  # `gather_owned` would refuse it before its collective.
                 raise ValueError("func returned values of no components, of shape (M, 0).")
     except Exception:

@@ -11,9 +11,9 @@
 /// the global space, which refuses on all of them alike, with no communication, before any rank
 /// reaches the gather. On a tensor-product space a function a rank owns has its whole support in
 /// the window, and there the functional of the global space; on a THB space the rank takes that
-/// functional itself (`thb::THBQuasiInterpolation::of_window` says why). Ranks that run different
-/// builds (another ISA rung) can round a bound to different sides of the accuracy and then
-/// disagree, and a function can throw on one rank only. So a rank that raises still enters the
+/// functional itself (`thb::THBQuasiInterpolation::of_functions` says why). Ranks that run
+/// different builds (another ISA rung) can round a bound to different sides of the accuracy and
+/// then disagree, and a function can throw on one rank only. So a rank that raises still enters the
 /// gather, with a marker (`announce_failure`), and the others raise there. Design note:
 /// design/mpi.md.
 #pragma once
@@ -272,7 +272,8 @@ template <Communicator C, StorageFloat T, class F>
 /// rank computes the coefficients of the functions it owns, then one gather.
 ///
 /// A rank samples the cells the serial operator samples for those functions, whatever the
-/// partition, so the coefficients agree with the serial ones up to rounding.
+/// partition, so the coefficients of the functions some rank owns agree with the serial ones up to
+/// rounding. A function supported on inactive cells only has no owner, and its coefficient is 0.
 ///
 /// Args:
 ///     ds (const DistributedSpace<thb::THBSplineSpace<T>>&): The distributed space.
@@ -286,8 +287,8 @@ template <Communicator C, StorageFloat T, class F>
 ///
 /// Raises:
 ///     value_error: The global space is refused (see `thb::THBQuasiInterpolation`);
-///         another rank raised; `f` returned another number of values; see
-///         `gather_owned_coefficients`.
+///         another rank raised; `f` returned another number of values, or values of no components;
+///         see `gather_owned_coefficients`.
 ///     Whatever `f` raises, on the rank where it does.
 template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
@@ -307,7 +308,7 @@ template <Communicator C, StorageFloat T, class F>
     }
     // A rank can own cells and no function: the first cell of each function there is another's.
     if (!dofs.empty()) {
-      const auto qi = thb::THBQuasiInterpolation<T>::of_window(whole, dofs);
+      const auto qi = thb::THBQuasiInterpolation<T>::of_functions(whole, dofs);
       const NdArray<double> pts = qi.points();
       const NdArray<double> values = f(pts.template view<2>());
       const std::size_t m = pts.shape()[0];
@@ -318,6 +319,10 @@ template <Communicator C, StorageFloat T, class F>
             std::to_string(m) + " points.");
       }
       const std::size_t rank = values.rank() == 1 ? 1 : values.shape()[1];
+      if (rank == 0) {
+        throw value_error(
+            "quasi_interpolate: the function returned values of no components, of shape (M, 0).");
+      }
       const NdArray<double> c = qi.coefficients(mdview<const double, 2>(values.data(), m, rank));
       const std::vector<std::uint8_t> all(dofs.size(), 1);
       out = owned_coefficients(dofs, all, c.flat(), rank, values.rank() == 1);

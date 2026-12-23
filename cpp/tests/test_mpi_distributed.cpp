@@ -3086,8 +3086,10 @@ TEST_CASE("mpi thb quasi_interpolate_distributed samples the serial one of two t
     }
     const gr::Partition part(owner, 2);
     check_thb_qi_against_serial<double>(space, part, 2, 1);
-    // The premise: functionals built on the window sample another cell, 1/16 wide at least, for
-    // some function rank 1 owns.
+    // The premise: functionals built on the window sample another cell for some function rank 1
+    // owns. Two cells' points then differ by a good part of a cell in some coordinate, and the same
+    // cell's by rounding: a quarter of the narrowest cell, 1/16, tells them apart (a heuristic).
+    constexpr double another_cell = 0.25 / 16.0;
     const std::vector<int> moved = mt::run_ranks<int>(2, [&](mt::HubComm comm) {
       const auto ds = mp::distribute(space, part, comm);
       const auto& local = *ds.local();
@@ -3100,7 +3102,8 @@ TEST_CASE("mpi thb quasi_interpolate_distributed samples the serial one of two t
             a.data() + static_cast<std::size_t>(local.local_to_global_dof[i]) * row;
         count += local.owned_dof_mask[i] != 0 &&
                  max_diff<double, double>(std::span<const double>(whole, row),
-                                          std::span<const double>(b.data() + i * row, row)) > 1e-3;
+                                          std::span<const double>(b.data() + i * row, row)) >
+                     another_cell;
       }
       return count;
     });
@@ -3243,6 +3246,13 @@ TEST_CASE(
                      value_error);
   THB_THROWS_WITH_AS(mp::quasi_interpolate_distributed(thb_ds, comm, cube), thb_msg.c_str(),
                      value_error);
+  const auto no_components = [](pantr::mdview<const double, 2> pts) {
+    return NdArray<double>(std::vector<std::size_t>{pts.extent(0), 0});
+  };
+  THB_THROWS_WITH_AS(
+      mp::quasi_interpolate_distributed(thb_ds, comm, no_components),
+      "quasi_interpolate: the function returned values of no components, of shape (M, 0).",
+      value_error);
 }
 
 // ---- The distributed algorithms over each route to a communicator -------------------------------

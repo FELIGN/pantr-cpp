@@ -488,12 +488,12 @@ TEST_CASE("THBQuasiInterpolation: a high degree is reproduced within the stated 
 }
 
 TEST_CASE("THBQuasiInterpolation: a window's functions sample as in the full space") {
-  // Oracle: the full space's functionals, which `of_window` copies. Bug caught: a function given
+  // Oracle: the full space's functionals, which `of_functions` copies. Bug caught: a function given
   // another's row or numbered in the order of the full space rather than that of the list.
   const Qi whole(uniform_space(1, 16, 64));
   REQUIRE(whole.block() > 17);
   const std::vector<I64> dofs = {49, 20, 0, 21, whole.space().num_total_basis() - 1};
-  const Qi part = Qi::of_window(whole, dofs);
+  const Qi part = Qi::of_functions(whole, dofs);
   REQUIRE(part.num_functions() == dofs.size());
   REQUIRE(part.block() == whole.block());
   CHECK(part.reproduction_bound() == whole.reproduction_bound());
@@ -510,9 +510,9 @@ TEST_CASE("THBQuasiInterpolation: a window's functions sample as in the full spa
             b.data()[j * whole.block() + k]);
     }
   }
-  CHECK(Qi::of_window(whole, std::vector<I64>{}).points().shape()[0] == 0);
+  CHECK(Qi::of_functions(whole, std::vector<I64>{}).points().shape()[0] == 0);
   for (const I64 bad : {I64{-1}, whole.space().num_total_basis()}) {
-    CHECK_THROWS_WITH_AS(static_cast<void>(Qi::of_window(whole, std::vector<I64>{0, bad})),
+    CHECK_THROWS_WITH_AS(static_cast<void>(Qi::of_functions(whole, std::vector<I64>{0, bad})),
                          doctest::Contains("is out of range"), pantr::index_error);
   }
 }
