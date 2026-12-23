@@ -1566,7 +1566,8 @@
   cells were split. Each rank now takes the functionals of the DOFs it owns from the global space:
   the coefficients agree up to rounding. `func` is called with the sample points of those DOFs only,
   no longer with those of every DOF of the rank's window, and not at all on a rank that owns cells
-  but no DOF. The serial operator is unchanged.
+  but no DOF. The serial operator is unchanged. A `func` that returns values of no components, of
+  shape `(M, 0)`, now raises on every rank; the ranks where it did not raise used to wait for good.
 - **`quasi_interpolate_bspline` and `quasi_interpolate_thb_spline` reproduce the space at high
   degree, or refuse it** (issue #212). Each coefficient was read from samples in one knot interval,
   an extrapolation whose rounding grows, on uniform knots, faster than exponentially with the

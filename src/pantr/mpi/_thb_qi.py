@@ -76,7 +76,7 @@ def quasi_interpolate_thb_spline_distributed(
         ValueError: If ``kind`` is not recognized; if the serial quasi-interpolant refuses the
             global space for its degree, before ``func`` is called; if another rank raised, in
             ``func`` say, and this one did not; or if ``func`` returns an output with an
-            invalid shape (0-D, more than 2-D, or wrong leading dimension).
+            invalid shape (0-D, more than 2-D, wrong leading dimension, or no components).
 
     Note:
         Scalar vs. vector kind is preserved (a scalar ``func`` yields a scalar
@@ -131,6 +131,8 @@ def quasi_interpolate_thb_spline_distributed(
         if owned.size > 0:
             # (n,) for a scalar func and (n, rank) otherwise, as the serial quasi-interpolant.
             cp = np.ascontiguousarray(_coefficients(func, whole.of_window(owned)))
+            if cp.size == 0:  # `gather_owned` would refuse it before its collective.
+                raise ValueError("func returned values of no components, of shape (M, 0).")
     except Exception:
         _cpp.announce_failure(as_communicator(distributed_space.comm))
         raise
