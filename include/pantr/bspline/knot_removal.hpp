@@ -187,7 +187,12 @@ class ControlPointExtent {
   }
 
  private:
-  /// Widen the range of coordinate `c` to hold `[lo, hi]`, both NaN or neither.
+  /// Widen the range of one coordinate, a NaN of either range staying.
+  ///
+  /// Args:
+  ///     c (std::size_t): The coordinate.
+  ///     lo (double): The least value to take in, NaN exactly when `hi` is.
+  ///     hi (double): The largest one.
   void widen(std::size_t c, double lo, double hi) {
     if (std::isnan(lo) || std::isnan(lo_[c])) {
       lo_[c] = std::numeric_limits<double>::quiet_NaN();
@@ -198,7 +203,10 @@ class ControlPointExtent {
     }
   }
 
-  /// Raise the largest row norm to `norm`, a NaN of either staying.
+  /// Raise the largest row norm, a NaN of either staying.
+  ///
+  /// Args:
+  ///     norm (double): The norm to take in.
   void raise(double norm) {
     if (!std::isnan(magnitude_)) {
       magnitude_ = std::isnan(norm) ? norm : (std::max)(magnitude_, norm);
@@ -275,7 +283,15 @@ class EndExtents {
   }
 
  private:
-  /// Get the `count` values of `run` that follow the `skip` nearest the end.
+  /// Get the values of a run that follow the ones nearest the end.
+  ///
+  /// Args:
+  ///     run (std::span<const T>): The run.
+  ///     skip (std::size_t): The values nearest the end to pass over.
+  ///     count (std::size_t): The values to get.
+  ///
+  /// Returns:
+  ///     std::span<const T>: The values, in the net's order.
   [[nodiscard]] std::span<const T> from_end(std::span<const T> run, std::size_t skip,
                                             std::size_t count) const {
     return end_ == NetEnd::first ? run.subspan(skip, count)
@@ -1841,9 +1857,16 @@ class KnotRemovalSweep {
   }
 
  private:
-  /// Get the rows between two marks of the kept extents: fewer than a window holds, so the rows
-  /// read past a mark cost no more than the window's own, and enough that the marks of a net take
-  /// memory of the order of the net's.
+  /// Get the rows between two marks of the kept extents.
+  ///
+  /// Fewer than a window holds, so the rows read past a mark cost no more than the window's own,
+  /// and enough that the marks of a net take memory of the order of the net's.
+  ///
+  /// Args:
+  ///     degree (int): Polynomial degree.
+  ///
+  /// Returns:
+  ///     std::size_t: The rows, at least 2.
   [[nodiscard]] static std::size_t mark_stride(int degree) noexcept {
     return 2 * (static_cast<std::size_t>(degree) + 1);
   }

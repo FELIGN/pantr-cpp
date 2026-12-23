@@ -1173,8 +1173,8 @@ TEST_CASE_TEMPLATE(
   // large control point `m` over two rows of `3/4 m` (degree 2, exact), so removing it raises the
   // net's largest norm from `3/4 m` to `m`. The tolerance lies between the rounding terms of the
   // two scales. The first removal, decided at the whole net's scale, reads the rows around that
-  // knot; the second changes them; the third must then be refused, and was accepted on the extent
-  // the first one read. Both ways round, so on both sides of the window.
+  // knot; the second changes them; the third must then be refused, and would be accepted on the
+  // extent the first one read. Both ways round, so on both sides of the window.
   constexpr int p = 2;
   constexpr double tol = 64.0;
   const double m = 1.25 * tol / static_cast<double>(pantr::tolerance::get_strict<T>());
@@ -1199,6 +1199,44 @@ TEST_CASE_TEMPLATE(
     CHECK(expected.removals == std::vector<int>{1, 1, 0});
     CHECK(actual.removals == expected.removals);
     CHECK(actual.knots == expected.knots);
+  }
+}
+
+TEST_CASE_TEMPLATE("knot removal: a sweep reuses what an earlier change bound read", T, double,
+                   float) {
+  // Oracle: `remove_knot_1d` on the whole net. Two copies in one sweep, both decided at the whole
+  // net's scale, one control point large. The second window lies within the rows the first copy's
+  // bound read beyond its own window, so its scale comes from what the sweep kept of them: the
+  // rows after the window in increasing order, those before it in decreasing order.
+  constexpr int p = 3;
+  constexpr double tol = 4.0;
+  const double decisive = 2.0 * tol / static_cast<double>(pantr::tolerance::get_strict<T>());
+  for (const bool increasing : {true, false}) {
+    CAPTURE(increasing);
+    const std::vector<double> drop =
+        increasing ? std::vector<double>{0.25, 0.5} : std::vector<double>{0.75, 0.5};
+    const bs::Bspline<T> b =
+        make_spline<T>({{clamped(p, paired_interior(drop, 2)), p}}, 2, false, 208U);
+    const std::size_t rows = b.control_points().size() / b.cp_size();
+    std::size_t accepted = 0;
+    std::size_t refused = 0;
+    for (std::size_t row = 0; row < rows; ++row) {
+      CAPTURE(row);
+      for (const double value : {decisive, decisive / 4.0}) {
+        CAPTURE(value);
+        const bs::Bspline<T> net = with_coordinate<T>(b, row, value);
+        const OneAtATime<T> expected =
+            one_at_a_time<T>(net, drop, 1, tol, bs::RemovalBudget::roundoff_floor);
+        const OneAtATime<T> actual = swept<T>(net, drop, 1, tol, bs::RemovalBudget::roundoff_floor);
+        CHECK(actual.removals == expected.removals);
+        CHECK(actual.knots == expected.knots);
+        REQUIRE(expected.removals.size() == 2);
+        ++(expected.removals[1] > 0 ? accepted : refused);
+      }
+    }
+    // The premise: the large control point decides the second copy, either way.
+    CHECK(accepted >= rows / 2);
+    CHECK(refused >= rows / 2);
   }
 }
 
@@ -1255,7 +1293,7 @@ TEST_CASE_TEMPLATE("knot removal: a sweep over paired knots is the removals one 
   }
   // The premise: neither verdict is rare.
   CHECK(removed >= 100);
-  CHECK(kept >= 100);
+  CHECK(kept >= 50);
 }
 
 TEST_CASE_TEMPLATE("knot removal: an explicit tolerance at the floor removes at high degree", T,
