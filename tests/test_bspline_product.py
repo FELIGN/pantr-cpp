@@ -1773,14 +1773,21 @@ class TestConversionOverflowRaises:
 
     @pytest.mark.parametrize(
         ("degree", "log10_square"),
-        [(64, 37.5), (64, 37.9), (40, 38.3), (30, 38.5)],
-        ids=["p64-37.5", "p64-37.9", "p40-38.3", "p30-38.5"],
+        [
+            pytest.param(64, 37.5, marks=pytest.mark.slow, id="p64-37.5"),
+            pytest.param(64, 37.9, marks=pytest.mark.slow, id="p64-37.9"),
+            pytest.param(40, 38.3, marks=pytest.mark.slow, id="p40-38.3"),
+            pytest.param(30, 38.5, id="p30-38.5"),
+        ],
     )
     def test_unclamped_float32_overflow_raises(self, degree: int, log10_square: float) -> None:
         """The issue's four operands: all or some converted control points overflowed silently.
 
         At degree 30 only one of the 991 control points overflowed, so a check of the whole
-        product, not of a sample, is what the case needs.
+        product, not of a sample, is what the case needs. The degree-40 and degree-64 cases are
+        slow before and after the fix: where the projection onto the minimal knots has no finite
+        banded solution, ``lstsq_known_rank_banded`` falls back to a dense SVD, cubic in the
+        system's size.
         """
         f = _scaled_float32_unclamped(degree, log10_square)
         assert np.isfinite(f.control_points).all()
