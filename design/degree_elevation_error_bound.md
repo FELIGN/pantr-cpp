@@ -82,7 +82,7 @@ every point.
 ## Periodic directions
 
 A periodic direction is elevated through its open form
-(`include/pantr/bspline/degree.hpp:1212-1236`): `to_open_1d`, the kernel bounded above,
+(`include/pantr/bspline/degree.hpp:1214-1238`): `to_open_1d`, the kernel bounded above,
 `to_periodic_1d`. The last one inverts a change of basis by a QR factorization, so its error is
 amplified by the conditioning of one small matrix, the *seam block*. The bound below covers the
 three together, against the exact elevation of the stored spline.
@@ -183,7 +183,7 @@ factors, `6p + 1 + f` in all. The exact rows are nonnegative with unit sum, so e
 point is within `a1 M` of the exact one.
 
 **4. Elevation.** The exact open control points are within `M` in magnitude, the computed ones
-within `(1 + a1) M`. The kernel (`include/pantr/bspline/degree.hpp:1222-1223`) adds at most
+within `(1 + a1) M`. The kernel (`include/pantr/bspline/degree.hpp:1224-1225`) adds at most
 `a2 (1 + a1) M`, by the bound for one open direction, whose term for a subnormal result **Range**
 removes; its exact operator, nonnegative with unit row sums, passes the `a1 M` on unamplified. So
 the computed clamped control points `b^` are within `a M` of the exact ones, `b`.

@@ -1138,7 +1138,9 @@ namespace detail {
 /// directions composes those bounds, each step's exact map being nonnegative with unit row sums; a
 /// `float` result pays its rounding once per direction elevated. A rational B-spline stores
 /// homogeneous control points, which the bound is on. A periodic direction is elevated through its
-/// open form, whose conversions back and forth are not covered by this bound.
+/// open form, whose conversions back and forth are not covered by this bound;
+/// `design/degree_elevation_error_bound.md`, "Periodic directions", bounds the three steps
+/// together, assuming among other things periodic knots that repeat exactly.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline.

@@ -723,7 +723,9 @@ class Bspline:
         and the bound is on those. Elevating several directions composes the bounds, the exact
         elevation being an average with nonnegative weights; a ``float32`` result pays its rounding
         once per direction elevated. A periodic direction is elevated through its open form, whose
-        conversions are outside this bound.
+        conversions are outside this bound; the section "Periodic directions" of
+        ``design/degree_elevation_error_bound.md`` bounds the three steps together, assuming among
+        other things periodic knots that repeat exactly.
 
         The bound assumes finite data, ``(1 + gamma_K) M`` finite, ``M >= 2**(k - 1022)`` with
         ``k`` the least integer such that ``2**k >= p + t``, and gradual underflow. The last is an
