@@ -1741,62 +1741,71 @@ class TestNonFiniteControlPoints:
         )
 
 
-def _scaled_float32_unclamped(degree: int, log10_square: float) -> Bspline:
-    """Return a float32 operand on uniform unclamped knots whose square peaks near ``10**e``.
+def _scaled_float32_unclamped(degree: int, scale: float) -> Bspline:
+    """Return the uniform unclamped operand of :func:`_uniform_converted_bspline`, scaled, float32.
 
-    Degree ``degree`` over ``degree + 1`` intervals, control points standard normal from seed 0
-    scaled by ``10 ** (log10_square / 2)``: the reproduction of issue #224.
+    The float64 coefficients are scaled before the cast, so a scale near the float32 range keeps
+    the digits the draw has.
 
     Args:
-        degree (int): The degree.
-        log10_square (float): The decimal exponent ``e`` of the scale of the operand's square.
+        degree (int): The degree, over ``degree + 1`` intervals.
+        scale (float): The factor of the coefficients.
 
     Returns:
         Bspline: The scalar operand, float32.
     """
-    knots = create_uniform_periodic_knots(degree + 1, degree).astype(np.float32)
-    space = BsplineSpace1D(knots, degree)
-    rng = np.random.default_rng(0)
-    ctrl = rng.standard_normal((space.num_basis, 1)) * 10.0 ** (log10_square / 2)
-    return Bspline(BsplineSpace([space]), ctrl.astype(np.float32))
+    space = _uniform_converted_bspline(degree, periodic=False, dtype=np.float32).space
+    draw = _uniform_converted_bspline(degree, periodic=False).control_points
+    return Bspline(space, (draw * scale).astype(np.float32))
 
 
-class TestConversionOverflowRaises:
-    """Issue #224: finite operands whose converted product overflows raise ``OverflowError``.
+class TestLeastSquaresOverflowRaises:
+    """Issue #224: finite operands whose least-squares step overflows raise ``OverflowError``.
 
     ``Bspline.multiply`` documents ``OverflowError`` where finite control points give a non-finite
-    product control point. An unclamped direction's conversion rounds its ``double`` solution to
-    ``T`` and its coefficients grow far past the values at high degree, so a float32 product can
-    overflow there although ``max f**2`` is below the float32 maximum (``3.40e38``). The oracle is
-    the documented contract: either the call raises, or every control point is finite.
+    product control point. Each least-squares step rounds its ``double`` solution to ``T``, and on
+    unclamped float32 operands of high degree that solution can be about a decade larger than the
+    values, so the product overflowed there, silently, although ``max f**2`` is below the float32
+    maximum (``3.40e38``). At degree 30 the unclamped conversion overflows (one control point of
+    991 did); at degrees 40 and 64 already the projection onto the minimal knots.
+
+    The operands overflow only in a narrow band of scales just below the Bezier product's own
+    overflow (at degree 40 with seed 0, for ``e`` from 38.2 to 38.3 in steps of 0.1), which a
+    rounding difference between ISA rungs can move. So the oracle is the documented contract
+    itself: the call raises the least-squares refusal, or every control point is finite. The old
+    code met neither. The refusal is pinned without that dependence by the C++ test of
+    ``solve_finite_columns``.
     """
 
     @pytest.mark.parametrize(
         ("degree", "log10_square"),
         [
             pytest.param(64, 37.5, marks=pytest.mark.slow, id="p64-37.5"),
-            pytest.param(64, 37.9, marks=pytest.mark.slow, id="p64-37.9"),
             pytest.param(40, 38.3, marks=pytest.mark.slow, id="p40-38.3"),
             pytest.param(30, 38.5, id="p30-38.5"),
         ],
     )
-    def test_unclamped_float32_overflow_raises(self, degree: int, log10_square: float) -> None:
-        """The issue's four operands: all or some converted control points overflowed silently.
+    def test_unclamped_float32_overflow_is_refused(self, degree: int, log10_square: float) -> None:
+        """Three operands of the issue: their products overflowed in a least-squares step.
 
-        At degree 30 only one of the 991 control points overflowed, so a check of the whole
-        product, not of a sample, is what the case needs. The degree-40 and degree-64 cases are
-        slow before and after the fix: where the projection onto the minimal knots has no finite
-        banded solution, ``lstsq_known_rank_banded`` falls back to a dense SVD, cubic in the
-        system's size.
+        The operand's square is scaled to about ``10**log10_square``. A check of the whole
+        product, not of a sample, is what the degree-30 case needs. The degree-40 and degree-64
+        cases are slow before and after the fix: where the projection onto the minimal knots has
+        no finite banded solution, ``lstsq_known_rank_banded`` falls back to a dense SVD, cubic in
+        the system's size.
         """
-        f = _scaled_float32_unclamped(degree, log10_square)
+        f = _scaled_float32_unclamped(degree, 10.0 ** (log10_square / 2))
         assert np.isfinite(f.control_points).all()
-        with pytest.raises(OverflowError):
-            f.multiply(f)
+        try:
+            h = f.multiply(f)
+        except OverflowError as error:
+            assert "least-squares" in str(error), error
+        else:
+            assert np.isfinite(h.control_points).all(), "non-finite control points, no error"
 
     def test_unclamped_float32_below_the_overflow_is_finite(self) -> None:
-        """The same degree-64 operand at a square of ``1e30`` gives a finite product, no error."""
-        f = _scaled_float32_unclamped(64, 30.0)
+        """The degree-64 operand at a square of ``1e30`` gives a finite product, no error."""
+        f = _scaled_float32_unclamped(64, 1e15)
         assert np.isfinite(f.multiply(f).control_points).all()
 
 

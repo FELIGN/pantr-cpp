@@ -3195,6 +3195,48 @@ TEST_CASE_TEMPLATE("product: an unclamped end block that is not finite is refuse
       "SVD did not converge", pantr::value_error);
 }
 
+TEST_CASE_TEMPLATE("product: a least-squares step whose finite column overflows is refused", T,
+                   double, float) {
+  // Issue #224: the projection onto the minimal knots and the periodic and unclamped conversions
+  // all solve through `solve_finite_columns`, and a solution rounded to `T` can overflow where its
+  // right-hand side is finite. The solver is a stub returning `scale` times its right-hand side,
+  // so the case does not depend on how close a real system's solution comes to the range. Oracle:
+  // the documented refusal, and the NaN policy of a non-finite column.
+  const auto times = [](T scale) {
+    return [scale](const la::RowMatrix<T>& b) {
+      pantr::NdArray<T> x({static_cast<std::size_t>(b.rows()), static_cast<std::size_t>(b.cols())},
+                          pantr::for_overwrite);
+      Eigen::Map<la::RowMatrix<T>>(x.data(), b.rows(), b.cols()) = b * scale;
+      return x;
+    };
+  };
+  const T huge = std::numeric_limits<T>::max();
+  la::RowMatrix<T> rhs(3, 2);
+  rhs << T(1), T(2), T(3), T(4), T(5), T(6);
+  SUBCASE("a finite right-hand side whose solution overflows") {
+    CHECK_THROWS_AS(static_cast<void>(bs::detail::solve_finite_columns<T>(rhs, 3, times(huge))),
+                    std::overflow_error);
+  }
+  SUBCASE("a finite right-hand side whose solution is finite") {
+    const pantr::NdArray<T> x = bs::detail::solve_finite_columns<T>(rhs, 3, times(T(2)));
+    for (std::size_t i = 0; i < 6; ++i) {
+      CHECK(x.data()[i] == T(2) * rhs.data()[i]);
+    }
+  }
+  rhs(1, 0) = std::numeric_limits<T>::quiet_NaN();
+  SUBCASE("a NaN column stays NaN and its finite sibling is solved") {
+    const pantr::NdArray<T> x = bs::detail::solve_finite_columns<T>(rhs, 3, times(T(2)));
+    for (std::size_t i = 0; i < 3; ++i) {
+      CHECK(std::isnan(x.data()[2 * i]));
+      CHECK(x.data()[2 * i + 1] == T(2) * rhs(static_cast<Eigen::Index>(i), 1));
+    }
+  }
+  SUBCASE("a finite sibling of a NaN column that overflows is refused") {
+    CHECK_THROWS_AS(static_cast<void>(bs::detail::solve_finite_columns<T>(rhs, 3, times(huge))),
+                    std::overflow_error);
+  }
+}
+
 TEST_CASE_TEMPLATE("product: an operand clamped at one end converts with an empty end block", T,
                    double, float) {
   // Issue #190: a clamped end gives an empty end block. Oracle: exact-rational evaluation of f, g
