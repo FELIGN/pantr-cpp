@@ -13,8 +13,9 @@
 // of the two curves; a `float` result is rounded once more. The nets of `values()` are multiples of
 // 1/64, which dyadic knots keep exact through an insertion, so the cases meant to exercise
 // round-off scale the net by 1/3 or put the knots on thirds and tenths. A periodic direction,
-// elevated through its open form, whose conversions are not in `K`, keeps the conservative tier of
-// `pantr::tolerance` times the control-point scale.
+// elevated through its open form, is held to the bound derived for the three steps together
+// (`bspline_test::periodic_elevation_error_bound`, the same document), and each such comparison is
+// also shown to fail on a net shifted by twice that bound.
 #include <doctest/doctest.h>
 
 #include "bspline_degree_test_support.hpp"
@@ -23,9 +24,9 @@
 #include <pantr/bspline/bspline.hpp>
 #include <pantr/bspline/degree.hpp>
 #include <pantr/core/errors.hpp>
-#include <pantr/tolerance.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -42,6 +43,7 @@ using bspline_degree_test::Case1D;
 using bspline_degree_test::elevate;
 using bspline_degree_test::kCases;
 using bspline_degree_test::multiplicities;
+using bspline_test::affine;
 using bspline_test::cast_all;
 using bspline_test::clamped;
 using bspline_test::clamped_runs;
@@ -53,11 +55,11 @@ using bspline_test::make_spline;
 using bspline_test::max_difference;
 using bspline_test::message_of;
 using bspline_test::near_one;
+using bspline_test::periodic_elevation_error_bound;
 using bspline_test::periodic_knots;
 using bspline_test::same_space;
 using bspline_test::scaled;
 using bspline_test::sp;
-using bspline_test::tier_tolerance;
 using bspline_test::values;
 
 namespace {
@@ -110,6 +112,19 @@ void check_same_mapping(const Case1D& c, bool rational) {
     const double error = exact_difference<T>(b, e);
     CHECK(error <= bound);
   }
+}
+
+/// Hold `e`, the elevation of `b` by `increment` in direction 0 alone, periodic with simple uniform
+/// knots, to its derived bound, and check that the comparison fails once every control point of `e`
+/// is shifted by twice the bound: the basis being a partition of unity, the shift moves the curve
+/// by as much at every point, where one shifted control point need not show.
+template <class T>
+void check_periodic_elevation(const bs::Bspline<T>& b, const bs::Bspline<T>& e,
+                              long long increment) {
+  const double bound = periodic_elevation_error_bound<T>(
+      b.space().spaces()[0].degree(), 1, increment, oracle::max_abs_control_point<T>(b));
+  CHECK(exact_difference<T>(b, e) <= bound);
+  CHECK(exact_difference<T>(b, affine<T>(e, 1.0, 2.0 * bound)) > bound);
 }
 
 }  // namespace
@@ -286,7 +301,8 @@ TEST_CASE_TEMPLATE("degree elevation: a periodic direction is elevated through i
       CAPTURE(degree);
       CAPTURE(inc);
       const std::vector<Dir> dirs = {{periodic_knots(4, degree), degree, true}};
-      const bs::Bspline<T> b = make_spline<T>(dirs, 2, false, 17U + static_cast<unsigned>(degree));
+      const bs::Bspline<T> b =
+          scaled<T>(make_spline<T>(dirs, 2, false, 17U + static_cast<unsigned>(degree)), 1.0 / 3.0);
       const bs::Bspline<T> e = elevate<T>(b, {inc});
       const auto space = e.space().spaces()[0];
       CHECK(space.periodic());
@@ -298,16 +314,45 @@ TEST_CASE_TEMPLATE("degree elevation: a periodic direction is elevated through i
       for (std::size_t i = 0; i < before.size(); ++i) {
         CHECK(after[i] == before[i] + inc);
       }
-      CHECK(exact_difference<T>(b, e) <= tier_tolerance(b));
+      check_periodic_elevation<T>(b, e, inc);
     }
   }
   // A mixed surface: the periodic direction elevated, the open one left alone.
   const std::vector<Dir> mixed = {{periodic_knots(4, 2), 2, true}, {clamped(2, {0.5}), 2}};
-  const bs::Bspline<T> b = make_spline<T>(mixed, 1, true, 23U);
+  const bs::Bspline<T> b = scaled<T>(make_spline<T>(mixed, 1, true, 23U), 1.0 / 3.0);
   const bs::Bspline<T> e = elevate<T>(b, {1, 0});
   CHECK(e.space().spaces()[0].periodic());
+  CHECK(e.space().spaces()[0].degree() == 3);
   CHECK(same_space(e.space().spaces()[1], b.space().spaces()[1]));
-  CHECK(exact_difference<T>(b, e) <= tier_tolerance(b));
+  check_periodic_elevation<T>(b, e, 1);
+}
+
+TEST_CASE("degree elevation: the periodic bound is the one the Python suite computes exactly") {
+  // The shifted nets scale with the bound, so they cannot see one that is too large. Oracle:
+  // `_periodic_bound` of tests/_degree_elevation_support.py, the same statement in rational
+  // arithmetic. It is made of positive terms (the document's "Using the bound"), so it is off
+  // by a small multiple of `u`; 100 of them is a heuristic allowance for its operations.
+  struct Pin {
+    int degree;
+    long long increment;
+    double in_double;
+    double in_float;
+  };
+  constexpr std::array<Pin, 4> pins = {{
+      {2, 1, 4.835304933405823e-14, 3.260001688871175e-06},
+      {2, 2, 5.3160456050017427e-14, 3.776198146452e-06},
+      {3, 1, 1.584518597549367e-13, 7.569848503022198e-06},
+      {3, 2, 1.6877693388395245e-13, 8.463939571229628e-06},
+  }};
+  constexpr double rtol = 100.0 * 0.5 * std::numeric_limits<double>::epsilon();
+  for (const Pin& pin : pins) {
+    CAPTURE(pin.degree);
+    CAPTURE(pin.increment);
+    const double d = periodic_elevation_error_bound<double>(pin.degree, 1, pin.increment, 1.0);
+    const double f = periodic_elevation_error_bound<float>(pin.degree, 1, pin.increment, 1.0);
+    CHECK(std::abs(d - pin.in_double) <= rtol * pin.in_double);
+    CHECK(std::abs(f - pin.in_float) <= rtol * pin.in_float);
+  }
 }
 
 TEST_CASE("degree elevation: the largest degree it accepts, and one past it") {

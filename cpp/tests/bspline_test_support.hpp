@@ -13,6 +13,7 @@
 #include <pantr/tolerance.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -219,6 +220,12 @@ struct ElevationStep {
   long long increment;
 };
 
+/// `gamma_k = k u / (1 - k u)` for the unit roundoff `u`.
+inline double rounding_gamma(double k, double u) { return k * u / (1.0 - k * u); }
+
+/// `K = 6 p t + 3 t^2 - t`, the roundings counted for an open direction raised from `p` by `t`.
+inline double elevation_roundings(double p, double t) { return 6.0 * p * t + 3.0 * t * t - t; }
+
 /// The derived bound on how far each stored control point of an elevated spline lies from the
 /// exact elevation of the stored control points of the original, and with it, since the elevated
 /// basis is a partition of unity, on the exact difference of the two curves (`exact_difference`).
@@ -263,8 +270,7 @@ double elevation_error_bound(std::span<const ElevationStep> steps, double magnit
     }
     const auto p = static_cast<double>(s.degree);
     const auto t = static_cast<double>(s.increment);
-    const double k = 6.0 * p * t + 3.0 * t * t - t;
-    const double gamma = k * u / (1.0 - k * u);
+    const double gamma = rounding_gamma(elevation_roundings(p, t), u);
     if constexpr (rounds_again) {
       error += (gamma * (1.0 + u_storage) + u_storage) * (magnitude + error) + subnormal_error;
     } else {
@@ -292,6 +298,63 @@ double elevation_error_bound(const bs::Bspline<T>& b, std::span<const long long>
   }
   return elevation_error_bound<T>(std::span<const ElevationStep>(steps),
                                   oracle::max_abs_control_point<T>(b));
+}
+
+/// The derived bound `B M` on how far each stored control point of the elevation of a periodic
+/// direction, taken through its open form, lies from the exact elevation of the stored periodic
+/// spline, and with it on the exact difference of the two curves.
+///
+/// The Statement of "Periodic directions" in `design/degree_elevation_error_bound.md`, evaluated in
+/// `double`, `a` as `a1 + a2 + a1 a2`, which does not cancel. The caller must meet its hypotheses,
+/// which nothing here checks: among them, the stored knots of the space and of the result repeat
+/// exactly, and the breakpoints are uniform, every one of the given multiplicity.
+///
+/// Args:
+///     degree (int): The original degree `p`, at least 1.
+///     multiplicity (int): The multiplicity `m` of every breakpoint, in `[1, p]`.
+///     increment (long long): The increment `t`, at least 1.
+///     magnitude (double): `M`, the largest magnitude of a stored control point of the original.
+///
+/// Returns:
+///     double: The bound on the error of every stored coordinate, in the units of the coordinate.
+///
+/// Note:
+///     The test case fails where `g = p + 1 - m` is not 1, 2 or 3, or `t < p - 2 m`: the
+///     document's table of the seam block is stated for the others only.
+template <class T>
+double periodic_elevation_error_bound(int degree, int multiplicity, long long increment,
+                                      double magnitude) {
+  const int ghosts = degree + 1 - multiplicity;
+  REQUIRE(ghosts >= 1);
+  REQUIRE(ghosts <= 3);
+  REQUIRE(increment >= degree - 2LL * multiplicity);
+  // `S^2` of the seam block for `g = 1, 2, 3`.
+  constexpr std::array<double, 3> seam_s_squared = {0.5, 0.75, 1.5};
+  const double s = std::sqrt(seam_s_squared[static_cast<std::size_t>(ghosts - 1)]);
+
+  constexpr double u = 0.5 * std::numeric_limits<double>::epsilon();
+  constexpr bool rounds_again =
+      std::numeric_limits<T>::digits < std::numeric_limits<double>::digits;
+  const double u_storage = 0.5 * static_cast<double>(std::numeric_limits<T>::epsilon());
+  // The rounding of a `double` result to a narrower storage type, absent in `double`.
+  const double u_again = rounds_again ? u_storage : 0.0;
+  const double f = rounds_again ? 1.0 : 0.0;
+
+  const auto p = static_cast<double>(degree);
+  const auto t = static_cast<double>(increment);
+  const auto g = static_cast<double>(ghosts);
+  const double a1 = rounding_gamma(6.0 * p + 1.0 + f, u_storage);
+  const double a2 = rounding_gamma(elevation_roundings(p, t), u) * (1.0 + u_again) + u_again;
+  const double a = a1 + a2 + a1 * a2;
+  const double alpha = rounding_gamma(5.0 * (p + t) + f, u_storage);
+  const double q = g * (15.0 * g + 55.0) / 2.0;
+  const double solve = rounding_gamma(q + g + 1.0, u) * (1.0 + alpha);
+  const double s_row = s * std::sqrt(2.0) * g;
+  const double s_col = s * std::sqrt(2.0 * g);
+  const double d = s_row * (alpha + solve);
+  const double b0 =
+      (s_col * (a + alpha + rounding_gamma(q, u) * (1.0 + a)) + s_row * solve) / (1.0 - d);
+  return (b0 * (1.0 + u_again) + u_again) * magnitude;
 }
 
 /// Eight sample points of one direction, `lo + (hi - lo) n / 800` for the `n` below.

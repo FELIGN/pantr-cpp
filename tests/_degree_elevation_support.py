@@ -5,12 +5,13 @@ check that holds a computed elevation to its derived bound against it, used by
 ``tests/test_degree_elevation_accuracy.py`` (the bound per knot family),
 ``tests/test_degree_elevation_oracle_guard.py`` (the oracle is the elevation, and a disagreement is
 blamed on the right side) and ``tests/test_degree_elevation_range.py`` (the ends of the floating
-point range); ``tests/test_degree_elevation.py`` takes the bound's count from it. The names keep
-the leading underscore they had as one module's helpers.
+point range); ``tests/test_degree_elevation.py`` takes from it the bound's count and the bound of a
+periodic direction. The names keep the leading underscore they had as one module's helpers.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -41,6 +42,13 @@ F32_HALF_SUBNORMAL_SPACING: Final = Fraction(1, 2**150)
 
 Below its smallest normal number a correctly rounded ``float32`` errs by at most this, an absolute
 amount, where above it the error is relative to the value (``U32``).
+"""
+
+
+SEAM_S_SQUARED: Final = {1: Fraction(1, 2), 2: Fraction(3, 4), 3: Fraction(3, 2)}
+"""``S**2`` of the seam block of a uniform periodic vector, per ``g = p + 1 - m``.
+
+The table of "The seam block of a uniform vector" in ``design/degree_elevation_error_bound.md``.
 """
 
 
@@ -127,16 +135,73 @@ def _roundings(degree: int, increment: int) -> int:
     return 6 * degree * increment + 3 * increment**2 - increment
 
 
-def _gamma(k: int) -> Fraction:
-    """Get ``gamma_k = k u / (1 - k u)`` for ``double``.
+def _gamma(k: int, unit: Fraction = U64) -> Fraction:
+    """Get ``gamma_k = k u / (1 - k u)``.
 
     Args:
         k (int): The number of roundings.
+        unit (Fraction): The unit roundoff ``u``. Defaults to that of ``double``.
 
     Returns:
         Fraction: ``gamma_k``.
     """
-    return k * U64 / (1 - k * U64)
+    return k * unit / (1 - k * unit)
+
+
+def _sqrt_up(x: Fraction) -> Fraction:
+    """Get a rational above ``sqrt(x)``, within ``2**-63`` of it.
+
+    Args:
+        x (Fraction): A nonnegative number.
+
+    Returns:
+        Fraction: The rounded-up square root.
+    """
+    return Fraction(math.isqrt(math.ceil(x * 4**64)) + 1, 2**64)
+
+
+def _periodic_bound(
+    degree: int, multiplicity: int, increment: int, dtype: type[np.floating]
+) -> Fraction:
+    """Get ``B``: a periodic direction's elevation is within ``B M`` of the exact one.
+
+    The Statement of "Periodic directions" in ``design/degree_elevation_error_bound.md``, the
+    square roots rounded up. The caller must meet its hypotheses, which nothing here checks: among
+    them, the stored knots of the space and of the result repeat exactly, and the breakpoints are
+    uniform, every one of multiplicity ``m``.
+
+    Args:
+        degree (int): The original degree ``p``, at least 1.
+        multiplicity (int): The multiplicity ``m`` of every breakpoint, in ``[1, p]``.
+        increment (int): The increment ``t``, at least 1.
+        dtype (type[np.floating]): The storage type.
+
+    Returns:
+        Fraction: ``B``.
+
+    Raises:
+        ValueError: If ``g = p + 1 - m`` is not 1, 2 or 3, or ``t < p - 2 m``: the document's table
+            of the seam block is stated for the others only.
+    """
+    p, m, t = degree, multiplicity, increment
+    g = p + 1 - m
+    if g not in SEAM_S_SQUARED or t < p - 2 * m:
+        raise ValueError(f"no S**2 in the table of the seam block for p={p}, m={m}, t={t} (g={g})")
+    single = dtype is np.float32
+    f, u_t = (1, U32) if single else (0, U64)
+    a1 = _gamma(6 * p + 1 + f, u_t)
+    a2 = _gamma(_roundings(p, t))
+    if single:
+        a2 = a2 * (1 + u_t) + u_t
+    a = a1 + a2 + a1 * a2
+    alpha = _gamma(5 * (p + t) + f, u_t)
+    q = g * (15 * g + 55) // 2
+    solve = _gamma(q + g + 1) * (1 + alpha)
+    s_row = g * _sqrt_up(2 * SEAM_S_SQUARED[g])  # S sqrt(2) g
+    s_col = _sqrt_up(2 * g * SEAM_S_SQUARED[g])  # S sqrt(2 g)
+    d = s_row * (alpha + solve)
+    b0 = (s_col * (a + alpha + _gamma(q) * (1 + a)) + s_row * solve) / (1 - d)
+    return b0 * (1 + u_t) + u_t if single else b0
 
 
 def _allowed(
