@@ -85,11 +85,10 @@
 /// so a seam stored past them was undercounted, and a knot at the tolerance rounded to `float` was
 /// counted as a copy of the end, though the space keeps it apart), an unclamped conversion
 /// gives each end its own multiplicity (see `convert_product_boundary`; it gave both ends the
-/// smaller), and it truncates each of its end blocks at a cutoff of its own, numpy's for the
-/// block's size rather than for the whole system's, and never below `eps(T)` relative (see
-/// `unclamped_end_cutoff`; it truncated the whole system at `eps(double)` times its size, which
-/// grows with the number of intervals, so it dropped directions the block's cutoff keeps, and in
-/// `float` kept directions below `eps(float)` relative, which the floor drops).
+/// smaller), and it truncates each of its end blocks at numpy's cutoff for the whole system's
+/// size, never below `eps(T)` relative (see `unclamped_end_cutoff`; it truncated the whole system
+/// at that cutoff with no floor, so in `float` it kept directions below `eps(float)` relative,
+/// which the floor drops).
 #pragma once
 
 #include "pantr/bezier/product.hpp"
@@ -620,20 +619,26 @@ template <StorageFloat T, std::invocable<const linalg::RowMatrix<T>&> Solve>
   return out;
 }
 
-/// The relative cutoff of the singular values of one end block of the unclamped conversion
-/// (`solve_unclamped_conversion`): a singular value `s` of the `k` by `k` block is kept where
-/// `s > max(lstsq_rcond(k, k), eps(T)) s_max`, `s_max` the block's largest.
+/// The relative cutoff of the singular values of the end blocks of the unclamped conversion
+/// (`solve_unclamped_conversion`): a singular value `s` of an end block is kept where
+/// `s > max(lstsq_rcond(n, n), eps(T)) s_max`, `n` the size of the whole system and `s_max` the
+/// block's largest.
 ///
-/// `lstsq_rcond(k, k)` is numpy's rank cutoff for the block's size. The previous release applied
-/// `lstsq_rcond(n, n)` to the whole system of `n` columns, a cutoff that grows with the number of
-/// intervals, which says nothing about the blocks. The whole system's singular values and
-/// directions are those of `U_L`, `I` and `U_R`, so at one absolute cutoff the blocks drop the
-/// directions an SVD of the whole system drops; numpy's cutoff for the block is the smaller
-/// (`k < n`), so it keeps those whose singular values fall between the two. Keeping them is a trade
-/// between inputs, observed rather than derived: in `double`, where the floor never binds
-/// (`lstsq_rcond(k, k) >= eps(double)`), the values come closer to the exact product's than with
-/// the whole system's cutoff on uniform operands of high degree over many intervals, and go farther
-/// on operands whose exterior knots cluster at an end.
+/// `lstsq_rcond(n, n)` is numpy's rank cutoff for the whole system, the cutoff the previous
+/// release applied to it. The system's singular values and directions are those of `U_L`, `I` and
+/// `U_R`, so truncating the blocks at it drops what an SVD of the whole system drops (relative to
+/// the block's largest singular value rather than the system's, which were equal on the operands
+/// measured). Issue #190 truncated each block at numpy's cutoff for the block's size,
+/// `lstsq_rcond(k, k)`, smaller since `k < n`, keeping the directions whose singular values fall
+/// between the two. In one converted direction that brought the values of uniform operands of
+/// high degree over many intervals closer to the exact product's (issue #190), and the whole
+/// system's cutoff gives that up. In two converted directions it cost them: `double` products
+/// unclamped in both directions of high degree missed the suite's `multiply` tolerance, with far
+/// larger coefficients, where the whole system's cutoff meets it, as the previous release did, up
+/// to the degree issue #223 records; past that degree neither does (observed). That the loss is
+/// the rounding of the right-hand side amplified along a pair of kept directions by the product
+/// of their two singular values' reciprocals, one from each direction, is inferred. On those
+/// operands a singular value lay close enough above the cutoff that another SVD may drop it.
 ///
 /// The floor `eps(T)` binds in `float`, and is a heuristic that serves one class of operands at
 /// the cost of another (issue #190), observed rather than derived. A direction kept at singular
@@ -652,13 +657,13 @@ template <StorageFloat T, std::invocable<const linalg::RowMatrix<T>&> Solve>
 /// (#221).
 ///
 /// Args:
-///     k (Eigen::Index): The size of the block.
+///     n (Eigen::Index): The size of the whole system.
 ///
 /// Returns:
 ///     double: The cutoff relative to the block's largest singular value.
 template <StorageFloat T>
-[[nodiscard]] double unclamped_end_cutoff(Eigen::Index k) {
-  return (std::max)(linalg::lstsq_rcond(k, k),
+[[nodiscard]] double unclamped_end_cutoff(Eigen::Index n) {
+  return (std::max)(linalg::lstsq_rcond(n, n),
                     static_cast<double>(std::numeric_limits<T>::epsilon()));
 }
 
@@ -702,7 +707,9 @@ template <StorageFloat T>
   NdArray<T> out({static_cast<std::size_t>(n), static_cast<std::size_t>(cols)}, for_overwrite);
   Eigen::Map<linalg::RowMatrix<T>> x(out.data(), n, cols);
   x = rhs;
-  const auto solve_block = [&chain, &rhs, &x, width, cols](Eigen::Index first, Eigen::Index k) {
+  const double cutoff = unclamped_end_cutoff<T>(n);
+  const auto solve_block = [&chain, &rhs, &x, width, cols, cutoff](Eigen::Index first,
+                                                                   Eigen::Index k) {
     // An end of the target clamped like the open product's (`k = 0`) has an empty block, which
     // `truncated_svd_solve` answers with no rows.
     MatD block = MatD::Zero(k, k);
@@ -719,7 +726,7 @@ template <StorageFloat T>
       }
     }
     const MatD b = rhs.middleRows(first, k).template cast<double>();
-    const NdArray<double> y = truncated_svd_solve<double>(block, b, unclamped_end_cutoff<T>(k));
+    const NdArray<double> y = truncated_svd_solve<double>(block, b, cutoff);
     x.middleRows(first, k) = Eigen::Map<const MatD>(y.data(), k, cols).template cast<T>();
   };
   solve_block(0, static_cast<Eigen::Index>(degree) + 1 - ends.start);
