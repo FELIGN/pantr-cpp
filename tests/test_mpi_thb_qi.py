@@ -75,6 +75,21 @@ class _FakeComm:
         return [data]
 
 
+class _Sent(Exception):
+    """Carries what a rank would send to the gather."""
+
+    def __init__(self, data: Any) -> None:
+        super().__init__("gather reached")
+        self.data = data
+
+
+class _RecordingComm(_FakeComm):
+    """Stops a rank at its gather."""
+
+    def allgather(self, data: Any) -> list[Any]:
+        raise _Sent(data)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -95,27 +110,18 @@ def _simulate_distributed_qi(
 ) -> list[DistributedFunction]:
     """Simulate quasi_interpolate_thb_spline_distributed across n_parts ranks in one process.
 
-    Runs the QI for each rank sequentially, collecting per-rank contributions
-    first, then replays the allgather so each rank assembles the correct global field.
+    Runs the QI for each rank sequentially up to its gather, collecting what it sends, then
+    replays the allgather so each rank assembles the global field from all of it.
     """
     part = partition_grid(space.grid, n_parts)
 
-    # Pass 1: collect what each rank would contribute to the allgather.
-    contributions: list[tuple[Any, Any]] = []
+    # Pass 1: collect what each rank sends to the allgather.
+    contributions: list[Any] = []
     for rank in range(n_parts):
-        ds = DistributedSpace(space, part, _FakeComm(rank, n_parts))
-        local = ds.local
-        if local is not None:
-            assert isinstance(local.space, THBSplineSpace)
-            local_thb = quasi_interpolate_thb_spline(func, local.space, kind=kind)
-            coeffs = np.asarray(local_thb.control_points, dtype=np.float64)
-            owned_mask = local.owned_dof_mask
-            owned_global_dofs = local.local_to_global_dof[owned_mask]
-            owned_coeffs = coeffs[owned_mask]
-        else:
-            owned_global_dofs = np.empty(0, dtype=np.int64)
-            owned_coeffs = np.empty(0, dtype=np.float64)
-        contributions.append((owned_global_dofs, owned_coeffs))
+        ds = DistributedSpace(space, part, _RecordingComm(rank, n_parts))
+        with pytest.raises(_Sent) as info:
+            quasi_interpolate_thb_spline_distributed(func, ds, kind=kind)
+        contributions.append(info.value.data)
 
     # Pass 2: run the distributed QI for each rank with the pre-known allgather.
     results: list[DistributedFunction] = []
@@ -357,21 +363,6 @@ class TestMultiRankEquivalence:
 # ---------------------------------------------------------------------------
 
 
-class _Sent(Exception):
-    """Carries what a rank would send to the gather."""
-
-    def __init__(self, data: Any) -> None:
-        super().__init__("gather reached")
-        self.data = data
-
-
-class _RecordingComm(_FakeComm):
-    """Stops a rank at its gather."""
-
-    def allgather(self, data: Any) -> list[Any]:
-        raise _Sent(data)
-
-
 def _outside_the_space(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     """Evaluate a function that no spline space holds, so that two cells give two coefficients."""
     values: npt.NDArray[np.float64] = np.sin(3 * points[:, 0]) * np.cos(2 * points[:, 1])
@@ -381,23 +372,22 @@ def _outside_the_space(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float6
 def _assert_ranks_send_the_serial_coefficients(
     space: THBSplineSpace, part: Partition, label: str
 ) -> None:
-    """Assert that the ranks send every serial coefficient once, sampling inside their windows.
+    """Assert that the ranks send every serial coefficient once, from the cells it is serially from.
 
     Oracle: the serial operator, to within the two contractions' rounding bounds (each at most
     ``get_default(np.float32)``) times the largest sample, at most 1.
     """
-    serial = np.asarray(quasi_interpolate_thb_spline(_outside_the_space, space).control_points)
+    sampled: list[npt.NDArray[np.float64]] = []
+
+    def func(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        sampled.append(points)
+        return _outside_the_space(points)
+
+    serial = np.asarray(quasi_interpolate_thb_spline(func, space).control_points)
+    serial_cells = space.grid.locate_many(sampled.pop()).reshape(serial.size, -1)
     sent: list[int] = []
     for rank in range(part.n_parts):
         ds = DistributedSpace(space, part, _RecordingComm(rank, part.n_parts))
-        sampled: list[npt.NDArray[np.float64]] = []
-
-        def func(
-            points: npt.NDArray[np.float64], sampled: list[npt.NDArray[np.float64]] = sampled
-        ) -> npt.NDArray[np.float64]:
-            sampled.append(points)
-            return _outside_the_space(points)
-
         with pytest.raises(_Sent) as info:
             quasi_interpolate_thb_spline_distributed(func, ds)
         dofs, coeffs = info.value.data[:2]
@@ -409,12 +399,17 @@ def _assert_ranks_send_the_serial_coefficients(
             atol=2.0 * float(get_default(np.float32)),
             err_msg=f"{label}, rank {rank}",
         )
-        if ds.local is not None:
-            assert isinstance(ds.local.space, THBSplineSpace)
-            lower, upper = ds.local.space.grid.collect_cell_bounds()
-            for points in sampled:
-                assert np.all(points >= lower.min(axis=0)), label
-                assert np.all(points <= upper.max(axis=0)), label
+        assert len(sampled) == (1 if dofs.size > 0 else 0), label
+        if dofs.size == 0:
+            continue
+        points = sampled.pop()
+        cells = space.grid.locate_many(points).reshape(dofs.size, -1)
+        np.testing.assert_array_equal(cells, serial_cells[dofs], err_msg=f"{label}, rank {rank}")
+        assert ds.local is not None
+        assert isinstance(ds.local.space, THBSplineSpace)
+        lower, upper = ds.local.space.grid.collect_cell_bounds()
+        assert np.all(points >= lower.min(axis=0)), label
+        assert np.all(points <= upper.max(axis=0)), label
     assert sorted(sent) == list(range(serial.size)), label
 
 
@@ -518,6 +513,29 @@ def test_random_refinements_and_partitions_give_the_serial_coefficients() -> Non
         reordered += _reordered_ties(space, part)
         _assert_ranks_send_the_serial_coefficients(space, part, f"seed {seed}, case {case}")
     assert reordered > 0, f"seed {seed}"
+
+
+def test_a_rank_that_owns_cells_but_no_dof_does_not_call_func() -> None:
+    """The first cell of every DOF on the last fine cell is elsewhere, so its owner owns no DOF.
+
+    It still enters the gather, and the other rank sends every serial coefficient.
+    """
+    space = _refined_thb_space()
+    lower = space.grid.collect_cell_bounds()[0]
+    owner = np.all(lower == 7 / 16, axis=1).astype(np.int32)
+    assert owner.sum() == 1
+    part = Partition(owner, 2)
+    _assert_ranks_send_the_serial_coefficients(space, part, "one cell")
+    ds = DistributedSpace(space, part, _RecordingComm(1, 2))
+    assert ds.local is not None
+    assert not ds.local.owned_dof_mask.any()
+
+    def func(_points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        raise AssertionError("func was sampled")
+
+    with pytest.raises(_Sent) as info:
+        quasi_interpolate_thb_spline_distributed(func, ds)
+    assert info.value.data[0].size == 0
 
 
 # ---------------------------------------------------------------------------

@@ -3009,8 +3009,7 @@ TEST_CASE(
     "refused") {
   // Degree 13 on 24 uniform cells in three slabs: a function samples a run of cells, and an end
   // slab's window, built as a space of its own, is refused for its border functions. Oracle and
-  // tolerance as the tensor-product case above. Bug caught: a window built by the constructor, or
-  // one that keeps an owned function on one cell.
+  // tolerance as the tensor-product case above. Bug caught: functionals built on the window.
   const bs::BsplineSpace<double> line = uniform_line(13, 24);
   const std::vector<double> knots(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end());
   const ThbSpace space = thb_test::make_thb_space({knots}, {13}, {2}, {std::nullopt}, true);
@@ -3093,6 +3092,25 @@ TEST_CASE("mpi thb quasi_interpolate_distributed with a rank that owns no cell")
     CHECK(ranks[0].calls == 1);
     CHECK(ranks[1].calls == 1);
   }
+}
+
+TEST_CASE("mpi thb quasi_interpolate_distributed with a rank that owns a cell and no function") {
+  // The upper cell of a refined corner is no function's first cell. Bug caught: the callable called
+  // on no points, or the components of the field read from the empty block, here the first.
+  const ThbSpace space =
+      thb_test::make_thb_space({thb_test::uniform_knots(8), thb_test::uniform_knots(8)}, {2, 2},
+                               {2, 2}, {std::nullopt, std::nullopt}, true)
+          .refine_region(0, thb_test::Ivec{0, 0}, thb_test::Ivec{4, 4}, std::nullopt);
+  const auto lone = space.grid().locate(std::vector<double>{15.0 / 32.0, 15.0 / 32.0});
+  REQUIRE(lone.has_value());
+  Owners owner(static_cast<std::size_t>(space.grid().num_cells()), 1);
+  owner[static_cast<std::size_t>(*lone)] = 0;
+  const gr::Partition part(owner, 2);
+  check_thb_qi_against_serial<double>(space, part, 2, 2, false);
+  const std::vector<RankResult<double>> ranks = run_thb_qi<double>(space, part, 2, 2);
+  CHECK(ranks[0].owned_dofs.empty());
+  CHECK(ranks[0].calls == 0);
+  CHECK(ranks[1].calls == 1);
 }
 
 TEST_CASE("mpi thb quasi_interpolate_distributed returns the coefficients of a THB spline") {
