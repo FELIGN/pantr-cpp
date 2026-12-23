@@ -1,8 +1,8 @@
-"""Removing many knots costs time linear in the number of intervals (issue #195).
+"""Removing many knots costs time linear in the number of intervals (issues #195 and #208).
 
 ``reduce_degree`` on a C^2 spline removes one knot copy per breakpoint after the Bezier-form
 reduction, and ``remove_knots`` removes one value per call of the single-knot removal. Each removal
-is local, ``O(degree^2)`` per coordinate, so the whole is linear in the intervals at fixed degree;
+is local, at a cost set by the degree, so the whole is linear in the intervals at fixed degree;
 it was quadratic while every removal classified, copied and shifted the whole knot vector and net.
 """
 
@@ -107,6 +107,30 @@ def _remove_every_interior_knot(f: Bspline, tol: float | None = None) -> Callabl
     return lambda: f.remove_knots(interior, num=1, tol=tol)
 
 
+def _remove_inserted_paired_knots(n: int) -> Callable[[], object]:
+    """Return a call removing, by default, one copy of each knot of a net of close pairs.
+
+    An open cubic of about ``n`` intervals whose interior knots come in pairs ``1e-4`` of a cell
+    apart, each inserted once more. About half the inserted copies are decided at the scale of the
+    whole net (issue #208), which was read again for each. ``snap_knots=False`` keeps the knots as
+    built.
+    """
+    degree = 3
+    pairs = n // 2
+    h = 1.0 / (pairs + 1)
+    left = np.arange(1, pairs + 1) * h
+    interior = np.sort(np.concatenate([left, left + 1.0e-4 * h]))
+    knots = np.concatenate([np.zeros(degree + 1), interior, np.ones(degree + 1)])
+    num_basis = knots.size - degree - 1
+    greville = np.array([knots[i + 1 : i + degree + 1].mean() for i in range(num_basis)])
+    ctrl = np.stack(
+        [np.cos(3.0 * greville + k) + 0.5 * greville * (k + 1) for k in range(3)], axis=1
+    )
+    space = BsplineSpace([BsplineSpace1D(knots, degree, snap_knots=False)])
+    f = Bspline(space, ctrl).insert_knots(interior)
+    return lambda: f.remove_knots(interior, num=1)
+
+
 def _reduce_degree(f: Bspline) -> Callable[[], object]:
     """Return a call reducing the degree of ``f`` by one: a copy goes at every breakpoint."""
     return lambda: f.reduce_degree(1)
@@ -119,6 +143,7 @@ _CASES: dict[str, Callable[[int], Callable[[], object]]] = {
     "remove_knots_explicit_tol": lambda n: _remove_every_interior_knot(
         _c2_cubic(n, periodic=False), tol=1.0e-9
     ),
+    "remove_knots_paired": _remove_inserted_paired_knots,
 }
 """For each operation, a factory from the interval count to the call to time."""
 

@@ -1028,13 +1028,11 @@ class Bspline:
         Removing a knot at the cost of a geometric error is a trade only the caller can
         price, so it has to be asked for by passing a ``tol``.
 
-        Each removal reads and writes only the knots and control points near its knot, so
-        removing many values from a direction costs time linear in its number of knots
-        (at a fixed degree) when the values are in increasing or decreasing order; out of
-        order, each value also costs the control points between it and the one before.
-        With no ``tol``, each first copy whose deviation exceeds the floor but whose move the
-        bound below puts within it reads the whole control net once more, so many such copies
-        cost time quadratic in the number of knots.
+        Each removal reads and writes only the knots and control points near its knot (with
+        no ``tol``, the first that needs the scale of the net reads all of it), so removing
+        many values from a direction costs time linear in its number of knots (at a fixed
+        degree) when the values are in increasing or decreasing order; out of order, each
+        value also costs the control points between it and the one before.
 
         Args:
             knot_values (float | npt.ArrayLike | Sequence[npt.ArrayLike | None]):

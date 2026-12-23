@@ -114,9 +114,11 @@ namespace detail {
 /// The reductions `control_point_scale` takes over the rows of a control net, fed a run of rows at
 /// a time.
 ///
-/// Feeding the rows in runs, in order, is the computation one run over all of them makes. Knot
-/// removal feeds the rows around a removal apart from the rest of the net
-/// (`detail::change_bound_within`).
+/// Each reduction is a minimum or a maximum that a NaN takes over, so nothing is rounded across
+/// rows and the scale is the same, bit for bit, however the rows are grouped into runs and in
+/// whatever order the runs are fed. (The order can decide the sign of a zero extreme, which
+/// `scale` squares away.) Knot removal feeds the rows around a removal apart from the rest of the
+/// net (`detail::change_bound_within`).
 ///
 /// Attributes:
 ///     lo_ (std::vector<double>): The least value of each coordinate so far, NaN once one was NaN.
@@ -139,32 +141,32 @@ class ControlPointExtent {
   ///     ctrl (std::span<const T>): Control points, flat; every `cols` consecutive values are one
   ///         control point.
   void add(std::span<const T> ctrl) {
-    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
     const std::size_t cols = lo_.size();
     const std::size_t rows = ctrl.size() / cols;
     for (std::size_t r = 0; r < rows; ++r) {
       double sq = 0.0;
       for (std::size_t c = 0; c < cols; ++c) {
         const auto x = static_cast<double>(ctrl[r * cols + c]);
-        if (std::isnan(x) || std::isnan(lo_[c])) {
-          lo_[c] = nan;
-          hi_[c] = nan;
-        } else {
-          lo_[c] = (std::min)(lo_[c], x);
-          hi_[c] = (std::max)(hi_[c], x);
-        }
+        widen(c, x, x);
         // A statement of its own, so no multiply-add is contracted: the budget compares against a
         // distance of a few units of round-off, and a fused rung would round it differently from
         // the others.
         const double square = x * x;
         sq += square;
       }
-      const double norm = std::sqrt(sq);
-      if (std::isnan(magnitude_)) {
-        continue;
-      }
-      magnitude_ = std::isnan(norm) ? norm : (std::max)(magnitude_, norm);
+      raise(std::sqrt(sq));
     }
+  }
+
+  /// Take in the rows another extent took in.
+  ///
+  /// Args:
+  ///     other (const ControlPointExtent&): An extent of the same coordinates per control point.
+  void add(const ControlPointExtent& other) {
+    for (std::size_t c = 0; c < lo_.size(); ++c) {
+      widen(c, other.lo_[c], other.hi_[c]);
+    }
+    raise(other.magnitude_);
   }
 
   /// Get the scale of the rows taken in: see `control_point_scale`.
@@ -185,9 +187,121 @@ class ControlPointExtent {
   }
 
  private:
+  /// Widen the range of one coordinate, a NaN of either range staying.
+  ///
+  /// Args:
+  ///     c (std::size_t): The coordinate.
+  ///     lo (double): The least value to take in, NaN exactly when `hi` is.
+  ///     hi (double): The largest one.
+  void widen(std::size_t c, double lo, double hi) {
+    if (std::isnan(lo) || std::isnan(lo_[c])) {
+      lo_[c] = std::numeric_limits<double>::quiet_NaN();
+      hi_[c] = std::numeric_limits<double>::quiet_NaN();
+    } else {
+      lo_[c] = (std::min)(lo_[c], lo);
+      hi_[c] = (std::max)(hi_[c], hi);
+    }
+  }
+
+  /// Raise the largest row norm, a NaN of either staying.
+  ///
+  /// Args:
+  ///     norm (double): The norm to take in.
+  void raise(double norm) {
+    if (!std::isnan(magnitude_)) {
+      magnitude_ = std::isnan(norm) ? norm : (std::max)(magnitude_, norm);
+    }
+  }
+
   std::vector<double> lo_;
   std::vector<double> hi_;
   double magnitude_ = 0.0;
+};
+
+/// The end of a net a run of its rows starts from.
+enum class NetEnd : std::uint8_t {
+  /// The run holds the net's first rows.
+  first,
+  /// The run holds the net's last rows.
+  last,
+};
+
+/// The extents of runs of rows at one end of a net, kept from one run to the next.
+///
+/// Mark `k` is the extent of the `(k + 1) stride` rows nearest the end. The extent of a run is the
+/// one of the longest marked run inside it plus the fewer than `stride` rows left over. So a run
+/// costs `O(stride)` rows, and each row past the marks once, when the marks first reach it; they
+/// stay until `keep` drops them because the rows under them changed.
+///
+/// Attributes:
+///     end_ (NetEnd): The end the runs start from.
+///     cols_ (std::size_t): The coordinates per control point.
+///     stride_ (std::size_t): The rows from one mark to the next.
+///     marks_ (std::vector<ControlPointExtent<T>>): The marks, the shortest run first.
+template <StorageFloat T>
+class EndExtents {
+ public:
+  /// Start with no marks.
+  ///
+  /// Args:
+  ///     end (NetEnd): The end of the net the runs start from.
+  ///     cols (std::size_t): The coordinates per control point, at least 1.
+  ///     stride (std::size_t): The rows from one mark to the next, at least 1.
+  EndExtents(NetEnd end, std::size_t cols, std::size_t stride)
+      : end_(end), cols_(cols), stride_(stride) {}
+
+  /// Take a run of rows into an extent, marking the rows it passes for the runs to come.
+  ///
+  /// Args:
+  ///     run (std::span<const T>): The rows from this end of the net on, flat, in the net's order.
+  ///     extent (ControlPointExtent<T>&): The extent that takes them in.
+  ///
+  /// Note:
+  ///     Inputs are assumed to be correct (no validation performed): the rows under the marks are
+  ///     those the marks were made of.
+  void add_to(std::span<const T> run, ControlPointExtent<T>& extent) {
+    const std::size_t step = stride_ * cols_;
+    const std::size_t marked = run.size() / step;
+    while (marks_.size() < marked) {
+      ControlPointExtent<T> next = marks_.empty() ? ControlPointExtent<T>(cols_) : marks_.back();
+      next.add(from_end(run, marks_.size() * step, step));
+      marks_.push_back(std::move(next));
+    }
+    if (marked > 0) {
+      extent.add(marks_[marked - 1]);
+    }
+    extent.add(from_end(run, marked * step, run.size() - marked * step));
+  }
+
+  /// Keep only the marks of the `rows` rows nearest the end, the others having changed.
+  ///
+  /// Args:
+  ///     rows (std::size_t): The rows from this end on that still stand.
+  void keep(std::size_t rows) {
+    const std::size_t marked = (std::min)(marks_.size(), rows / stride_);
+    marks_.erase(marks_.begin() + static_cast<std::ptrdiff_t>(marked), marks_.end());
+  }
+
+ private:
+  /// Get the values of a run that follow the ones nearest the end.
+  ///
+  /// Args:
+  ///     run (std::span<const T>): The run.
+  ///     skip (std::size_t): The values nearest the end to pass over.
+  ///     count (std::size_t): The values to get.
+  ///
+  /// Returns:
+  ///     std::span<const T>: The values, in the net's order.
+  [[nodiscard]] std::span<const T> from_end(std::span<const T> run, std::size_t skip,
+                                            std::size_t count) const {
+    return end_ == NetEnd::first ? run.subspan(skip, count)
+                                 : run.subspan(run.size() - skip - count, count);
+  }
+
+  NetEnd end_;
+  std::size_t cols_;
+  std::size_t stride_;
+  std::vector<ControlPointExtent<T>> marks_;
 };
 
 }  // namespace detail
@@ -792,10 +906,15 @@ template <StorageFloat T>
 /// Attributes:
 ///     before (std::span<const T>): The rows before the window, flat, in order.
 ///     after (std::span<const T>): The rows after it.
+///     before_extents (EndExtents<T>*): What gives the extent of `before` without reading all of
+///         it, updated when asked; null only when `before` and `after` are both empty.
+///     after_extents (EndExtents<T>*): The same for `after`.
 template <StorageFloat T>
 struct NetOutside {
   std::span<const T> before;
   std::span<const T> after;
+  EndExtents<T>* before_extents = nullptr;
+  EndExtents<T>* after_extents = nullptr;
 };
 
 /// Get whether a first copy's change bound, with the rounding of its re-insertion, is within `tol`.
@@ -817,12 +936,13 @@ struct NetOutside {
 /// the removal changes, so the whole net reproduces them exactly, but the window's re-insertion
 /// does not, its knots ending there as if the domain did (a repeated knot straddling the cut is
 /// clamped onto the window's last span, and the row comes back as zero). The scale is the whole
-/// coarse net's, its rows taken in order (`ControlPointExtent`). It is at least the window's, each
+/// coarse net's, bit for bit (`ControlPointExtent`), the rows outside the window entering through
+/// the extents the sweep keeps of them (`EndExtents`). It is at least the window's, each
 /// of its reductions being monotone in the rows, so a bound the window's scale refuses is refused
-/// without reading the rest of the net. A NaN row outside the window, which makes the whole net's
-/// bound NaN, makes the whole scale NaN, and the copy is refused either way; an infinite one makes
-/// the whole scale infinite, refused against a finite `tol`, and an infinite `tol` accepts a finite
-/// window's deviation before this test.
+/// without asking for the rest of the net. A NaN row outside the window, which makes the whole
+/// net's bound NaN, makes the whole scale NaN, and the copy is refused either way; an infinite one
+/// makes the whole scale infinite, refused against a finite `tol`, and an infinite `tol` accepts a
+/// finite window's deviation before this test.
 ///
 /// Args:
 ///     degree (int): Polynomial degree.
@@ -853,17 +973,15 @@ template <StorageFloat T>
         static_cast<double>(tolerance::get_strict<T>()) * extent.scale();
     return bound + insertion_rounding <= tol;
   };
-  ControlPointExtent<T> window_only(rank);
-  window_only.add(window);
-  const bool window_within = within(window_only);
+  ControlPointExtent<T> extent(rank);
+  extent.add(window);
+  const bool window_within = within(extent);
   if (!window_within || (outside.before.empty() && outside.after.empty())) {
     return window_within;
   }
-  ControlPointExtent<T> whole(rank);
-  whole.add(outside.before);
-  whole.add(window);
-  whole.add(outside.after);
-  return within(whole);
+  outside.before_extents->add_to(outside.before, extent);
+  outside.after_extents->add_to(outside.after, extent);
+  return within(extent);
 }
 
 /// One copy of a knot removed by `remove_one_copy`.
@@ -1630,21 +1748,23 @@ class GapRows {
 ///
 /// Each call of `remove` is a call of `remove_knot_1d` on the knots and the net the calls before it
 /// left: the same refusals, the same kernel run on the same values, so the same result. What it
-/// does not do is touch the whole spline: the class is found by `locate_knot_class`, the kernel
-/// runs on a window of the knots and rows around the knot (`detail::change_bound_within` says why
-/// its change bound is the whole net's), and the window's result replaces it in place
-/// (`GapRows`). Removing `k` values from `n` knots of `cols` coordinates costs
-/// `O((n + k degree^2) cols)` when the values come in increasing or decreasing order; out of
-/// order, each value costs the rows between it and the one before. Each first copy whose deviation
-/// exceeds the round-off floor but whose change bound, with the rounding of the window's own
-/// scale, is within it reads the whole net once more for the whole scale, so a net with many such
-/// copies costs up to `O(k n cols)`.
+/// does not do is touch the whole spline each time: the class is found by `locate_knot_class`, the
+/// kernel runs on a window of the knots and rows around the knot (`detail::change_bound_within`
+/// says why its change bound is the whole net's), and the window's result replaces it in place
+/// (`GapRows`). At a fixed degree, removing `k` values from `n` knots of `cols` coordinates costs
+/// `O((n + k) cols)` when the values come in increasing or decreasing order; out of order, each
+/// value costs the rows between it and the one before. That holds for the copies whose
+/// change bound needs the whole net's scale too: the extents of the rows on either side of the
+/// window (`EndExtents`) are kept from one removal to the next, a removal dropping only those its
+/// window's rows enter. The first such copy reads the whole net; without one, none is kept.
 ///
 /// Attributes:
 ///     degree_ (int): Polynomial degree.
 ///     knots_ (GapRows<T>): The knots, one to a row.
 ///     rows_ (GapRows<T>): The control points, `rank_` to a row.
 ///     rank_ (std::size_t): The coordinates per control point.
+///     before_extents_ (EndExtents<T>): The extents of the rows before a window.
+///     after_extents_ (EndExtents<T>): The extents of the rows after a window.
 ///     removals_ (int): The removals made so far.
 template <StorageFloat T>
 class KnotRemovalSweep {
@@ -1662,7 +1782,9 @@ class KnotRemovalSweep {
       : degree_(degree),
         knots_(std::move(knots), 1),
         rows_(std::vector<T>(ctrl.data_handle(), ctrl.data_handle() + ctrl.size()), ctrl.extent(1)),
-        rank_(ctrl.extent(1)) {
+        rank_(ctrl.extent(1)),
+        before_extents_(NetEnd::first, rank_, mark_stride(degree)),
+        after_extents_(NetEnd::last, rank_, mark_stride(degree)) {
     check_net_matches("remove_knots", ctrl.extent(0), knots_.size(), degree);
   }
 
@@ -1704,7 +1826,10 @@ class KnotRemovalSweep {
     const std::span<const T> window_knots = knots_.before_gap().subspan(lo);
     const std::span<const T> all_rows = rows_.before_gap();
     const mdview<const T, 2> window_ctrl(all_rows.data() + lo * rank_, rows_end - lo, rank_);
-    const NetOutside<T> outside{.before = all_rows.first(lo * rank_), .after = rows_.after_gap()};
+    const NetOutside<T> outside{.before = all_rows.first(lo * rank_),
+                                .after = rows_.after_gap(),
+                                .before_extents = &before_extents_,
+                                .after_extents = &after_extents_};
 
     RemovalResult<T> removed =
         remove_knot_kernel<T>(degree_, window_knots, window_ctrl, knot_value, r - lo,
@@ -1712,6 +1837,8 @@ class KnotRemovalSweep {
     if (removed.removals > 0) {
       knots_.replace_before_gap(lo, std::span<const T>(removed.knots));
       rows_.replace_before_gap(lo, std::span<const T>(removed.ctrl.data(), removed.ctrl.size()));
+      before_extents_.keep(lo);
+      after_extents_.keep(outside.after.size() / rank_);
       removals_ += removed.removals;
     }
     return removed.removals;
@@ -1730,10 +1857,26 @@ class KnotRemovalSweep {
   }
 
  private:
+  /// Get the rows between two marks of the kept extents.
+  ///
+  /// Fewer than a window holds, so the rows read past a mark cost no more than the window's own,
+  /// and enough that the marks of a net take memory of the order of the net's.
+  ///
+  /// Args:
+  ///     degree (int): Polynomial degree.
+  ///
+  /// Returns:
+  ///     std::size_t: The rows, at least 2.
+  [[nodiscard]] static std::size_t mark_stride(int degree) noexcept {
+    return 2 * (static_cast<std::size_t>(degree) + 1);
+  }
+
   int degree_;
   GapRows<T> knots_;
   GapRows<T> rows_;
   std::size_t rank_;
+  EndExtents<T> before_extents_;
+  EndExtents<T> after_extents_;
   int removals_ = 0;
 };
 
@@ -1747,13 +1890,12 @@ class KnotRemovalSweep {
 /// control-point scale and the number of stacked points all differ between directions, and the net
 /// is carried forward from the previous one.
 ///
-/// Cost. Each removal reads and writes only the knots and control points near its knot
-/// (`detail::KnotRemovalSweep`), so removing `k` values from a direction of `n` knots costs
-/// `O((n + k degree^2) c)`, `c` the values per row of the flattened net, when the values are in
-/// increasing or decreasing order; out of order, each value also costs the rows between it and the
-/// one before. Under the default budget, each first copy whose deviation exceeds the floor but
-/// whose change bound, with the rounding of the window's own scale, is within it reads the whole
-/// net once more (`detail::change_bound_within`), so many such copies cost up to `O(k n c)`.
+/// Cost. Each removal reads and writes only the knots and control points near its knot, but for the
+/// first one that needs the scale of the whole net (only without a `tol`), which reads all of the
+/// net and keeps what the later ones need of it (`detail::KnotRemovalSweep`). So at a fixed degree,
+/// removing `k` values from a direction of `n` knots costs `O((n + k) c)`, `c` the values per row
+/// of the flattened net, when the values are in increasing or decreasing order; out of order, each
+/// value also costs the rows between it and the one before.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline: non-periodic in every direction.
