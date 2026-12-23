@@ -1616,6 +1616,33 @@ class TestUnclampedConversionSolvesItsEndBlocks:
             pytest.fail("premise: the largest value lies between 0.1 and 1")
         np.testing.assert_allclose(h.evaluate(pts), square, rtol=0.0, atol=1e-5)
 
+    @pytest.mark.parametrize("seed", [0, 1, 200])
+    def test_float64_product_unclamped_in_two_directions_of_degree_48(self, seed: int) -> None:
+        """Issue #223: a ``float64`` product unclamped in two directions of degree 48 holds 1e-11.
+
+        Each direction over 12 uniform intervals, coefficients standard normal draws from
+        ``seed``; the issue's operand has 49 intervals and costs far more. With each end block
+        truncated at numpy's cutoff for the block's size, the product kept singular directions the
+        whole system's cutoff drops, and in two directions their amplified rounding missed
+        ``f(x)^2`` past the bar at these seeds, as it did on the issue's operand, which the code
+        before issue #190 met. The oracle is the operand evaluated and squared on a 21 by 21
+        lattice, a route through neither the product's Bezier form nor its conversion; the bar is
+        the suite's ``multiply`` tolerance, absolute, each product's largest value asserted below 1
+        so that it is also at most that relative to the values.
+        """
+        degree = 48
+        space = BsplineSpace1D(create_uniform_periodic_knots(12, degree), degree)
+        assert not space.has_left_end_open() and not space.has_right_end_open()
+        ctrl = np.random.default_rng(seed).standard_normal((space.num_basis**2, 1))
+        f = Bspline(BsplineSpace([space, space]), ctrl)
+        h = f.multiply(f)
+        assert not any(s.periodic for s in h.space.spaces)
+        grid = np.linspace(0.0, 1.0, 21)
+        pts = np.stack(np.meshgrid(grid, grid, indexing="ij"), axis=-1).reshape(-1, 2)
+        square = f.evaluate(pts) ** 2
+        assert np.max(square) < 1.0, seed
+        np.testing.assert_allclose(h.evaluate(pts), square, rtol=0.0, atol=1e-11)
+
     def test_both_ends_clamped_by_the_product_convert_as_the_identity(self) -> None:
         """A periodic degree-0 operand times an unclamped cubic: both end blocks are empty.
 
