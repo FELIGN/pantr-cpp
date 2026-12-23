@@ -1029,7 +1029,7 @@ class Bspline:
         price, so it has to be asked for by passing a ``tol``.
 
         Each removal reads and writes only the knots and control points near its knot (with
-        no ``tol``, the control net may be read whole once, for all of them), so removing
+        no ``tol``, the first that needs the scale of the net reads all of it), so removing
         many values from a direction costs time linear in its number of knots (at a fixed
         degree) when the values are in increasing or decreasing order; out of order, each
         value also costs the control points between it and the one before.

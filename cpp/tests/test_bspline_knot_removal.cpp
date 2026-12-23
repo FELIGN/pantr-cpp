@@ -1193,6 +1193,13 @@ TEST_CASE_TEMPLATE(
     const bs::Bspline<T> net = insert_in<T>(spiked, 0, {inserted_at});
     REQUIRE(bs::control_point_scale<T>(net.control_points(), 2) < 0.76 * m);
     const std::vector<double> drop = {before ? 0.75 : 0.25, inserted_at, 0.5};
+    // The premise: the first removal is decided at the whole net's scale, so a NaN in a row it does
+    // not otherwise read refuses it.
+    const bs::Bspline<T> far_nan =
+        with_coordinate<T>(net, before ? 0 : rows, std::numeric_limits<double>::quiet_NaN());
+    REQUIRE(
+        one_at_a_time<T>(far_nan, {drop[0]}, 1, tol, bs::RemovalBudget::roundoff_floor).removals ==
+        std::vector<int>{0});
     const OneAtATime<T> expected =
         one_at_a_time<T>(net, drop, 1, tol, bs::RemovalBudget::roundoff_floor);
     const OneAtATime<T> actual = swept<T>(net, drop, 1, tol, bs::RemovalBudget::roundoff_floor);

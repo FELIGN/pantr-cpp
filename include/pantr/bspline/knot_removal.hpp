@@ -1756,7 +1756,7 @@ class GapRows {
 /// value costs the rows between it and the one before. That holds for the copies whose
 /// change bound needs the whole net's scale too: the extents of the rows on either side of the
 /// window (`EndExtents`) are kept from one removal to the next, a removal dropping only those its
-/// window's rows enter. The first such copy reads the whole net; without one, no extent is formed.
+/// window's rows enter. The first such copy reads the whole net; without one, none is kept.
 ///
 /// Attributes:
 ///     degree_ (int): Polynomial degree.
@@ -1891,11 +1891,11 @@ class KnotRemovalSweep {
 /// is carried forward from the previous one.
 ///
 /// Cost. Each removal reads and writes only the knots and control points near its knot, but for the
-/// first copy graded at the scale of the whole net (no `tol`), which reads all of the net once for
-/// the later ones too (`detail::KnotRemovalSweep`). So at a fixed degree, removing `k` values from
-/// a direction of `n` knots costs `O((n + k) c)`, `c` the values per row of the flattened net, when
-/// the values are in increasing or decreasing order; out of order, each value also costs the rows
-/// between it and the one before.
+/// first one that needs the scale of the whole net (only without a `tol`), which reads all of the
+/// net and keeps what the later ones need of it (`detail::KnotRemovalSweep`). So at a fixed degree,
+/// removing `k` values from a direction of `n` knots costs `O((n + k) c)`, `c` the values per row
+/// of the flattened net, when the values are in increasing or decreasing order; out of order, each
+/// value also costs the rows between it and the one before.
 ///
 /// Args:
 ///     b (const Bspline<T>&): The B-spline: non-periodic in every direction.
