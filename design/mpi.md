@@ -42,8 +42,11 @@ Architecture: `design/port_design.md` §5.
   This costs no collective when nothing fails.
 - **Every rank builds the quasi-interpolant of the global space**, for its verdict and its limits: a
   window cannot tell a refused space from one whose border functions it cut. For a tensor product
-  that is a table per direction. For a THB space it is a functional per global function, so that
-  part of the setup, in time and memory, does not shrink as ranks are added.
+  that is a table per direction, and the rank then builds its window's. For a THB space it is a
+  functional per global function, so that part of the setup, in time and memory, does not shrink as
+  ranks are added; the rank takes from it the functionals of the functions it owns. One built on the
+  window could sample another leaf cell: of two cells at the same distance the smaller id wins, and
+  the window numbers its cells anew.
 - **Threads and MPI**: collectives run only on the calling thread, outside any `parallel_for`, so
   `MPI_THREAD_FUNNELED` suffices; `make_mpi_table` refuses a lower level, and under `FUNNELED` a
   collective from another thread than MPI's main thread is refused. The Python bindings hold the

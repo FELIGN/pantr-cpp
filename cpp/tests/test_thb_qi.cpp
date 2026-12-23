@@ -487,39 +487,34 @@ TEST_CASE("THBQuasiInterpolation: a high degree is reproduced within the stated 
   }
 }
 
-TEST_CASE(
-    "THBQuasiInterpolation: a window's functions of whole support sample as in the full space") {
-  // Oracle: the full space's functionals; the window holds the same knots and cells, so an owned
-  // function has the same points and weights. Bug caught: a window that keeps an owned function on
-  // one cell, or reverts the widest ones, or lets a border function widen every block.
-  const int p = 16;
-  const Space full = uniform_space(1, p, 64);
-  const std::span<const double> knots = full.root_space().spaces()[0].knots();
-  // The knots of functions 20 to 49 and `p` more on each side, as the tensor-product test cuts
-  // them.
-  const std::vector<double> cut(knots.begin() + 20 - p, knots.begin() + 50 + 2 * p + 1);
-  const Space window = thb_test::make_thb_space({cut}, {p}, Ivec(1, 2), thb_test::Reg(1), true);
-  const Qi whole(full);
-  const Qi part = Qi::of_window(window, whole);
-  REQUIRE(whole.block() > static_cast<std::size_t>(p) + 1);
+TEST_CASE("THBQuasiInterpolation: a window's functions sample as in the full space") {
+  // Oracle: the full space's functionals, which `of_window` copies. Bug caught: a function given
+  // another's row or numbered in the order of the full space rather than that of the list.
+  const Qi whole(uniform_space(1, 16, 64));
+  REQUIRE(whole.block() > 17);
+  const std::vector<I64> dofs = {49, 20, 0, 21, whole.space().num_total_basis() - 1};
+  const Qi part = Qi::of_window(whole, dofs);
+  REQUIRE(part.num_functions() == dofs.size());
   REQUIRE(part.block() == whole.block());
+  CHECK(part.reproduction_bound() == whole.reproduction_bound());
   const NdArray<double> a = whole.points();
   const NdArray<double> b = part.points();
-  std::size_t checked = 0;
-  for (std::size_t j = 20; j < 50; ++j) {
-    const std::size_t local = j - 20 + static_cast<std::size_t>(p);
-    REQUIRE(local < part.num_functions());
-    const std::span<const double> wa = whole.weights(static_cast<I64>(j));
-    const std::span<const double> wb = part.weights(static_cast<I64>(local));
+  for (std::size_t j = 0; j < dofs.size(); ++j) {
+    const auto local = static_cast<I64>(j);
+    CHECK(part.leaf_cell(local) == whole.leaf_cell(dofs[j]));
+    const std::span<const double> wa = whole.weights(dofs[j]);
+    const std::span<const double> wb = part.weights(local);
     CHECK(std::equal(wa.begin(), wa.end(), wb.begin(), wb.end()));
     for (std::size_t k = 0; k < whole.block(); ++k) {
-      CHECK(a.data()[j * whole.block() + k] == b.data()[local * whole.block() + k]);
+      CHECK(a.data()[static_cast<std::size_t>(dofs[j]) * whole.block() + k] ==
+            b.data()[j * whole.block() + k]);
     }
-    ++checked;
   }
-  CHECK(checked == 30);
-  CHECK_THROWS_WITH_AS(static_cast<void>(Qi::of_window(uniform_space(2, p, 2), whole)),
-                       doctest::Contains("differ in degrees"), pantr::value_error);
+  CHECK(Qi::of_window(whole, std::vector<I64>{}).points().shape()[0] == 0);
+  for (const I64 bad : {I64{-1}, whole.space().num_total_basis()}) {
+    CHECK_THROWS_WITH_AS(static_cast<void>(Qi::of_window(whole, std::vector<I64>{0, bad})),
+                         doctest::Contains("is out of range"), pantr::index_error);
+  }
 }
 
 TEST_CASE("THBQuasiInterpolation: a refused space with a stated regularity names its limit") {
