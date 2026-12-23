@@ -238,7 +238,8 @@ residual tests (`:923-942`, `:1014-1037`) refuse or pass, and change no value.
   other `y`.
 
 By **Small seam** and **Arithmetic** the `g` reflections, of lengths `2g .. g+1`, are applied one at
-a time, to the block (`Eigen/src/QR/HouseholderQR.h:374-385`) and to the right-hand side
+a time, to the block (`Eigen/src/QR/HouseholderQR.h:374-385`, which the blocked driver at
+`:444-465` calls once, `g` being below its block size) and to the right-hand side
 (`Eigen/src/Householder/HouseholderSequence.h:357-371`). Their counts `5k + 25` add up to `q`. The
 exact reflections are orthogonal, so with `Q` their product, `Q R^ = A^ + D2` and
 `c^ = Q^T (b^ + h)`, where a column of `D2` is within `gamma_q` times that of `A^` and

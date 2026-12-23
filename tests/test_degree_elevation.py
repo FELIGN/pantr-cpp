@@ -19,8 +19,14 @@ import pytest
 
 from pantr._testing import degree_elevate_1d
 from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D, create_uniform_periodic_knots
-from tests._degree_elevation_support import _gamma, _periodic_bound, _roundings
+from tests._degree_elevation_support import (
+    SEAM_S_SQUARED,
+    _gamma,
+    _periodic_bound,
+    _roundings,
+)
 from tests.oracles.bspline_exact import exact, homogeneous
+from tests.oracles.knot_insertion_exact import oslo_matrix
 
 
 def _elevation_factor(degrees: Sequence[int], increments: Sequence[int]) -> Fraction:
@@ -117,6 +123,59 @@ def _assert_periodic_mapping(
     )
     with pytest.raises(AssertionError, match="exact difference"):
         _assert_same_mapping(original, moved, pts, factor)
+
+
+def _exact_inverse(matrix: Sequence[Sequence[Fraction]]) -> list[list[Fraction]]:
+    """Get the inverse of a small nonsingular matrix by exact Gauss-Jordan elimination.
+
+    Args:
+        matrix (Sequence[Sequence[Fraction]]): A square matrix, by rows.
+
+    Returns:
+        list[list[Fraction]]: Its inverse, by rows.
+    """
+    n = len(matrix)
+    work = [[*row, *(Fraction(int(i == j)) for j in range(n))] for i, row in enumerate(matrix)]
+    for c in range(n):
+        pivot = next(r for r in range(c, n) if work[r][c] != 0)
+        work[c], work[pivot] = work[pivot], work[c]
+        lead = work[c][c]
+        work[c] = [x / lead for x in work[c]]
+        for r in range(n):
+            if r != c:
+                factor = work[r][c]
+                work[r] = [x - factor * y for x, y in zip(work[r], work[c], strict=True)]
+    return [row[n:] for row in work]
+
+
+@pytest.mark.parametrize(
+    ("degree", "multiplicity", "increment"),
+    [(2, 1, 1), (2, 1, 2), (2, 2, 1), (3, 1, 1), (3, 1, 2), (3, 2, 1), (3, 3, 1)],
+)
+def test_seam_block_table_is_that_of_the_exact_conversion(
+    degree: int, multiplicity: int, increment: int
+) -> None:
+    """The tabled ``S**2`` is that of the exact matrix from the periodic net to the clamped one.
+
+    The shifted nets scale with the bound, so they cannot see a table entry that is too large.
+    Oracle: exact knot insertion at both ends of an elevated uniform periodic vector.
+    """
+    intervals = 4
+    p, copies = degree + increment, multiplicity + increment
+    g = p + 1 - copies
+    repeated = [float(b) for b in range(-g, intervals + g + 1) for _ in range(copies)]
+    first, last = repeated.index(0.0), repeated.index(float(intervals)) + copies
+    clamping = [0.0] * g + [float(intervals)] * g
+    matrix = oslo_matrix(repeated[first - g : last + g], p, clamping)
+
+    # The clamped functions lie between the g rows at either end; columns repeat with period n.
+    n = intervals * copies
+    clamped = [[sum(row[j::n], Fraction(0)) for j in range(g)] for row in matrix[g:-g]]
+    assert len(clamped) == n + g
+    block = clamped[:g] + clamped[-g:]
+    gram = [[sum((r[i] * r[j] for r in block), Fraction(0)) for j in range(g)] for i in range(g)]
+    inverse = _exact_inverse(gram)
+    assert max(inverse[i][i] for i in range(g)) == SEAM_S_SQUARED[g]
 
 
 def test_degree_elevation_1d_linear_to_quadratic() -> None:

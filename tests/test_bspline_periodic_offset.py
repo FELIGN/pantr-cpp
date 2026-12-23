@@ -12,8 +12,8 @@ Oracle: :mod:`tests.oracles.bspline_exact`, the Cox-de Boor recursion over the s
 exact rational arithmetic. It gives the two end values of the input exactly, so the size of the
 input's own seam defect is a measurement of the input, not of the code under test. A refined or
 elevated result is exactly periodic, so it cannot agree with the input at both ends better than
-that defect; the agreement asserted is the ``atol=1e-12`` the existing refinement and elevation
-tests assert, plus that defect.
+that defect; the agreement asserted is the ``atol=1e-12`` the existing refinement tests
+assert, plus that defect.
 
 ``reduce_degree`` and the derivative of a rational spline convert back the same way and are held
 to the same statement. A reduction is an approximation, so its oracle is a metamorphic relation:
@@ -31,7 +31,7 @@ from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D, create_uniform_
 from tests.oracles import bspline_exact
 
 _ATOL = 1e-12
-"""The tolerance of the existing periodic refinement and elevation tests."""
+"""The tolerance of the existing periodic refinement tests."""
 
 _INTERVALS = 11
 _DEGREE = 2

@@ -26,6 +26,7 @@
 #include <pantr/core/errors.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -321,8 +322,37 @@ TEST_CASE_TEMPLATE("degree elevation: a periodic direction is elevated through i
   const bs::Bspline<T> b = scaled<T>(make_spline<T>(mixed, 1, true, 23U), 1.0 / 3.0);
   const bs::Bspline<T> e = elevate<T>(b, {1, 0});
   CHECK(e.space().spaces()[0].periodic());
+  CHECK(e.space().spaces()[0].degree() == 3);
   CHECK(same_space(e.space().spaces()[1], b.space().spaces()[1]));
   check_periodic_elevation<T>(b, e, 1);
+}
+
+TEST_CASE("degree elevation: the periodic bound is the one the Python suite computes exactly") {
+  // The shifted nets scale with the bound, so they cannot see one that is too large. Oracle:
+  // `_periodic_bound` of tests/_degree_elevation_support.py, the same statement in rational
+  // arithmetic. It is made of positive terms (the document's "Using the bound"), so it is off
+  // by a small multiple of `u`; 100 of them is a heuristic allowance for its operations.
+  struct Pin {
+    int degree;
+    long long increment;
+    double in_double;
+    double in_float;
+  };
+  constexpr std::array<Pin, 4> pins = {{
+      {2, 1, 4.835304933405823e-14, 3.260001688871175e-06},
+      {2, 2, 5.3160456050017427e-14, 3.776198146452e-06},
+      {3, 1, 1.584518597549367e-13, 7.569848503022198e-06},
+      {3, 2, 1.6877693388395245e-13, 8.463939571229628e-06},
+  }};
+  constexpr double rtol = 100.0 * 0.5 * std::numeric_limits<double>::epsilon();
+  for (const Pin& pin : pins) {
+    CAPTURE(pin.degree);
+    CAPTURE(pin.increment);
+    const double d = periodic_elevation_error_bound<double>(pin.degree, 1, pin.increment, 1.0);
+    const double f = periodic_elevation_error_bound<float>(pin.degree, 1, pin.increment, 1.0);
+    CHECK(std::abs(d - pin.in_double) <= rtol * pin.in_double);
+    CHECK(std::abs(f - pin.in_float) <= rtol * pin.in_float);
+  }
 }
 
 TEST_CASE("degree elevation: the largest degree it accepts, and one past it") {
