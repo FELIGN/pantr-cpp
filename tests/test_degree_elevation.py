@@ -3,14 +3,15 @@
 A "same mapping" check evaluates the original and the elevated spline exactly
 (:func:`tests.oracles.bspline_exact.homogeneous`) and holds their difference to the derived
 rounding bound of the elevation (``design/degree_elevation_error_bound.md``): exact evaluation
-leaves the elevation's own rounding as the only error, which the bound covers at every point.
+leaves the elevation's own rounding as the only error, which the bound covers at every point. A
+periodic direction is held to the bound of its elevation through the open form, and each such
+assertion is also shown to fail on a shifted net.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from fractions import Fraction
-from typing import Final
 
 import numpy as np
 import numpy.typing as npt
@@ -18,17 +19,8 @@ import pytest
 
 from pantr._testing import degree_elevate_1d
 from pantr.bspline import Bspline, BsplineSpace, BsplineSpace1D, create_uniform_periodic_knots
-from pantr.tolerance import get_conservative
-from tests._degree_elevation_support import _gamma, _roundings
+from tests._degree_elevation_support import _gamma, _periodic_bound, _roundings
 from tests.oracles.bspline_exact import exact, homogeneous
-
-PERIODIC_FACTOR: Final = exact(get_conservative(np.float64))
-"""The allowance, in units of ``M``, for a periodic direction: a heuristic tier, not derived.
-
-A periodic direction is elevated through its open form and back, conversions the derived bound
-does not count (``K``), and the comparison goes through ``to_open_bspline`` on both sides. The
-conservative tier of :mod:`pantr.tolerance` is what the C++ suite holds the same case to.
-"""
 
 
 def _elevation_factor(degrees: Sequence[int], increments: Sequence[int]) -> Fraction:
@@ -51,6 +43,19 @@ def _elevation_factor(degrees: Sequence[int], increments: Sequence[int]) -> Frac
     return growth - 1
 
 
+def _coordinate_scales(spline: Bspline) -> list[Fraction]:
+    """Get ``M`` of each coordinate: its largest magnitude among the stored control points.
+
+    Args:
+        spline (Bspline): The spline.
+
+    Returns:
+        list[Fraction]: One ``M`` per coordinate, the weight included for a rational spline.
+    """
+    ctrl = np.asarray(spline.control_points)
+    return [max(abs(exact(v)) for v in ctrl[..., j].ravel()) for j in range(ctrl.shape[-1])]
+
+
 def _assert_same_mapping(
     original: Bspline, elevated: Bspline, pts: npt.NDArray[np.float64], factor: Fraction
 ) -> None:
@@ -61,16 +66,17 @@ def _assert_same_mapping(
     The elevated basis is a nonnegative partition of unity, so a control point error within
     ``factor M`` bounds the difference of the curves at every point.
 
+    A periodic direction is evaluated as it is stored, its control points read modulo their number.
+
     Args:
-        original (Bspline): The spline before elevation, open in every direction.
-        elevated (Bspline): Its elevation, open in every direction.
+        original (Bspline): The spline before elevation, open or periodic per direction.
+        elevated (Bspline): Its elevation, open or periodic as ``original``.
         pts (npt.NDArray[np.float64]): The points, ``(n,)`` or ``(n, dim)``.
         factor (Fraction): The allowance in units of ``M``.
     """
     dim = len(original.degree)
     points = np.asarray(pts, dtype=np.float64).reshape(-1, dim)
-    ctrl = np.asarray(original.control_points)
-    scales = [max(abs(exact(v)) for v in ctrl[..., j].ravel()) for j in range(ctrl.shape[-1])]
+    scales = _coordinate_scales(original)
 
     def at(spline: Bspline, x: Sequence[float]) -> list[Fraction]:
         knots = [space.knots for space in spline.space.spaces]
@@ -84,6 +90,33 @@ def _assert_same_mapping(
                 f"coordinate {j} at {x}: exact difference {float(abs(g - w)):.3e} exceeds "
                 f"{float(factor * scales[j]):.3e}"
             )
+
+
+def _assert_periodic_mapping(
+    original: Bspline, elevated: Bspline, pts: npt.NDArray[np.float64], factor: Fraction
+) -> None:
+    """Hold an elevation with a periodic direction to ``factor M``, and check that it bites.
+
+    Every control point of ``elevated`` shifted by ``2 factor M`` shifts the curve by as much, its
+    basis being a partition of unity, so the same assertion must fail on that net. One shifted
+    control point need not show (``design/degree_elevation_error_bound.md``).
+
+    Args:
+        original (Bspline): The spline before elevation.
+        elevated (Bspline): Its elevation.
+        pts (npt.NDArray[np.float64]): The points, ``(n,)`` or ``(n, dim)``.
+        factor (Fraction): The allowance in units of ``M``.
+    """
+    _assert_same_mapping(original, elevated, pts, factor)
+
+    shift = np.array([float(2 * factor * scale) for scale in _coordinate_scales(original)])
+    moved = Bspline(
+        elevated.space,
+        np.asarray(elevated.control_points) + shift,
+        is_rational=elevated.is_rational,
+    )
+    with pytest.raises(AssertionError, match="exact difference"):
+        _assert_same_mapping(original, moved, pts, factor)
 
 
 def test_degree_elevation_1d_linear_to_quadratic() -> None:
@@ -385,10 +418,10 @@ class TestPeriodicBsplineElevateDegree:
         bsp = _make_periodic_bspline(4, degree, continuity)
         elevated = bsp.elevate_degree((inc,))
 
+        multiplicity = 1 if continuity is None else degree - continuity
         pts = np.linspace(0.01, 0.99, 50)
-        _assert_same_mapping(
-            bsp.to_open_bspline(), elevated.to_open_bspline(), pts, PERIODIC_FACTOR
-        )
+        factor = _periodic_bound(degree, multiplicity, inc, np.float64)
+        _assert_periodic_mapping(bsp, elevated, pts, factor)
 
     def test_elevate_degree_multidim_mixed_periodic_open(self) -> None:
         """elevate_degree preserves periodicity for mixed periodic/open 2D splines."""
@@ -412,9 +445,10 @@ class TestPeriodicBsplineElevateDegree:
 
         pts = rng.random((30, 2))
         pts[:, 0] = pts[:, 0] * 0.98 + 0.01
-        _assert_same_mapping(
-            bsp.to_open_bspline(), elevated.to_open_bspline(), pts, PERIODIC_FACTOR
-        )
+        # The periodic direction's bound composed with the open one's, as for two open directions.
+        periodic = _periodic_bound(2, 1, 1, np.float64)
+        factor = (1 + periodic) * (1 + _elevation_factor([2], [1])) - 1
+        _assert_periodic_mapping(bsp, elevated, pts, factor)
 
     def test_elevate_degree_rational_periodic(self) -> None:
         """elevate_degree preserves periodic NURBS geometry."""
@@ -435,9 +469,7 @@ class TestPeriodicBsplineElevateDegree:
         assert elevated.space.spaces[0].degree == expected_degree
 
         pts = np.linspace(0.01, 0.99, 50)
-        _assert_same_mapping(
-            bsp.to_open_bspline(), elevated.to_open_bspline(), pts, PERIODIC_FACTOR
-        )
+        _assert_periodic_mapping(bsp, elevated, pts, _periodic_bound(3, 1, 1, np.float64))
 
 
 # ---------------------------------------------------------------------------

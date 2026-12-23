@@ -3,7 +3,10 @@
 The derivation of the bound that `elevate_degree_1d` (`include/pantr/bspline/degree.hpp`) documents
 and the tests hold it to: `tests/test_degree_elevation_accuracy.py` against an exact elevation, per
 knot family; `tests/test_degree_elevation_range.py` at the ends of the floating-point range;
-`elevation_error_bound` in `cpp/tests/bspline_test_support.hpp` for the C++ suite.
+`elevation_error_bound` in `cpp/tests/bspline_test_support.hpp` for the C++ suite. A periodic
+direction has its own bound ("Periodic directions"), which `tests/test_degree_elevation.py` holds it
+to, and `cpp/tests/test_bspline_degree.cpp` through `periodic_elevation_error_bound` of the same
+support header.
 
 ## The bound
 
