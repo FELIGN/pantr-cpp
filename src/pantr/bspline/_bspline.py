@@ -661,7 +661,8 @@ class Bspline:
                 end runs to lack.
             OverflowError: For a rational B-spline of degree above 514 in some
                 direction: the quotient rule multiplies operands of its degrees, and
-                :meth:`multiply` raises past a product degree of 1029.
+                :meth:`multiply` raises past a product degree of 1029. Or, as
+                :meth:`multiply`, if finite control points give a non-finite product.
             ValueError: If the call re-elevates and the differentiated direction has
                 an interior knot of multiplicity ``degree + 1`` (a ``C^-1`` knot): the
                 hodograph then repeats that knot more than its own degree allows, and
@@ -1528,7 +1529,12 @@ class Bspline:
                 the call refuses before it builds one, naming the direction and the
                 operand degrees; multiply the :meth:`to_open_bspline` forms instead.
             OverflowError: If finite control points give a non-finite product
-                control point (see :meth:`pantr.bezier.Bezier.multiply`).
+                control point: in the Bernstein product (see
+                :meth:`pantr.bezier.Bezier.multiply`), or in a least-squares step (the
+                projection onto the minimal knots, the conversion to periodic or
+                unclamped form), whose ``float32`` solution at high degree can be about
+                a decade larger than the values. A coordinate whose control points
+                already hold a NaN or an infinity gives NaN there instead.
             OverflowError: If a direction's product degree exceeds 1029, past which
                 its binomial coefficients overflow a float.
 

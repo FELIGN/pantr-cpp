@@ -137,7 +137,8 @@ template <StorageFloat T>
 ///         distinct from an end within `tol` of it).
 ///     std::overflow_error: As `multiply`, whose binomial coefficients of the product degree
 ///         leave the `double` range past a product degree of 1029: a degree above 514 in any
-///         direction, since the quotient rule multiplies operands of `b`'s degrees.
+///         direction, since the quotient rule multiplies operands of `b`'s degrees. Or, as
+///         `multiply`, finite control points give a non-finite product control point.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> derivative_rational(const Bspline<T>& b, long long direction) {
   if (!b.rational()) {
