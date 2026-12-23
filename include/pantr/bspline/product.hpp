@@ -45,7 +45,8 @@
 ///
 /// A column of a least-squares step's right-hand side (one coordinate at one index of the other
 /// directions) that holds a NaN or an infinity is not solved: its solution is NaN throughout
-/// (`solve_finite_columns`).
+/// (`solve_finite_columns`). A finite column whose solution is not finite overflowed `T`, and is
+/// refused with `std::overflow_error`, as the Bézier product refuses one.
 ///
 /// The arithmetic follows the Python implementation this replaces step by step, including where it
 /// rounded in the storage type `T` (knot arithmetic on `float32` arrays) and where in `double`
@@ -117,6 +118,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -555,6 +557,11 @@ template <StorageFloat T>
 /// finite columns are unaffected by the split: the factorization reads the matrix alone, and each
 /// column of the solution its own right-hand side.
 ///
+/// A finite column whose solution is not finite overflowed `T`: the solution can be many orders
+/// larger than the right-hand side (the unclamped conversion's coefficients at high degree, issue
+/// #224), and the solvers round a `double` solution to `T`. That is refused rather than returned,
+/// one pass over the solution.
+///
 /// Args:
 ///     rhs (const linalg::RowMatrix<T>&): The right-hand side, extents `(m, cols)`.
 ///     n (std::size_t): Rows of the solution.
@@ -564,13 +571,27 @@ template <StorageFloat T>
 /// Returns:
 ///     NdArray<T>: Extents `(n, cols)`.
 ///
+/// Raises:
+///     std::overflow_error: The solution of a finite column is not finite.
+///
 /// Note:
 ///     Inputs are assumed to be correct (no validation performed): `solve` returns `n` rows.
 template <StorageFloat T, std::invocable<const linalg::RowMatrix<T>&> Solve>
 [[nodiscard]] NdArray<T> solve_finite_columns(const linalg::RowMatrix<T>& rhs, std::size_t n,
                                               const Solve& solve) {
+  const auto solve_checked = [&solve](const linalg::RowMatrix<T>& b) {
+    NdArray<T> x = solve(b);
+    const auto finite = [](T v) { return std::isfinite(v); };
+    if (!std::all_of(x.flat().begin(), x.flat().end(), finite)) {
+      throw std::overflow_error(
+          "The product of these finite control points overflows the range of its dtype in its "
+          "least-squares re-expression (the conversion to periodic or unclamped form, or the "
+          "projection onto the minimal knots)");
+    }
+    return x;
+  };
   if (rhs.allFinite()) {
-    return solve(rhs);
+    return solve_checked(rhs);
   }
   const Eigen::Index cols = rhs.cols();
   std::vector<Eigen::Index> finite;
@@ -589,7 +610,7 @@ template <StorageFloat T, std::invocable<const linalg::RowMatrix<T>&> Solve>
   for (Eigen::Index k = 0; k < n_finite; ++k) {
     sub.col(k) = rhs.col(finite[static_cast<std::size_t>(k)]);
   }
-  const NdArray<T> x = solve(sub);
+  const NdArray<T> x = solve_checked(sub);
   const auto ucols = static_cast<std::size_t>(cols);
   for (std::size_t i = 0; i < n; ++i) {
     for (std::size_t k = 0; k < finite.size(); ++k) {
@@ -1214,6 +1235,9 @@ template <StorageFloat T>
 ///         of degree 0 in one and positive in the other: the product's seam would repeat more than
 ///         its degree, which no periodic space holds, and the call refuses before forming
 ///         anything, naming the direction and the operand degrees.
+///     std::overflow_error: Finite control points give a non-finite product control point: in the
+///         Bézier product, or in a least-squares re-expression of a direction, whose solution can
+///         be many orders larger than the values (the unclamped conversion at high degree).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> multiply(const Bspline<T>& f, const Bspline<T>& g) {
   using detail::ProductBoundary;
