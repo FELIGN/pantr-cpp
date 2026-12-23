@@ -35,6 +35,15 @@ Architecture: `design/port_design.md` §5.
   `[1, n_parts, owners...]` through `allgatherv`, the others send nothing and do not compute it.
   If rank 0's computation raises, it sends `[0]`, re-raises, and every other rank raises
   `ValueError`, so a failure on rank 0 alone does not leave the others waiting.
+- **A rank whose quasi-interpolation raises says so in the gather**: it sends the DOF id
+  `kRankFailed` in place of its coefficients (`announce_failure`) and re-raises, and every other
+  rank raises `ValueError`. The function can raise on one rank only, and the refusal of a degree
+  compares a rounded bound with a threshold, so ranks on different ISA rungs can disagree on it.
+  This costs no collective when nothing fails.
+- **Every rank builds the quasi-interpolant of the global space**, for its verdict and its limits: a
+  window cannot tell a refused space from one whose border functions it cut. For a tensor product
+  that is a table per direction. For a THB space it is a functional per global function, so that
+  part of the setup, in time and memory, does not shrink as ranks are added.
 - **Threads and MPI**: collectives run only on the calling thread, outside any `parallel_for`, so
   `MPI_THREAD_FUNNELED` suffices; `make_mpi_table` refuses a lower level, and under `FUNNELED` a
   collective from another thread than MPI's main thread is refused. The Python bindings hold the

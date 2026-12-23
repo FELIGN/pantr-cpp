@@ -1756,6 +1756,18 @@ TEST_CASE("mpi gather_owned_coefficients refuses a DOF out of range or sent twic
       "DOF 3 is owned by more than one rank.", value_error);
 }
 
+TEST_CASE("mpi announce_failure makes the gather of the other ranks raise") {
+  // The failed rank's own payload, as the gather returns it to the others, whose coefficients have
+  // two components: the marker is read before the shapes are compared.
+  const mt::PresetComm sent = owned_preset({{0}, {mp::kRankFailed}}, {1, 2, 0}, {{1, 2}, {1}});
+  THB_THROWS_WITH_AS(
+      mp::gather_owned_coefficients(sent, 5, mp::OwnedCoefficients{{0}, {1, 2}, 2, false}),
+      "rank 1 could not compute its coefficients (its exception is raised there).", value_error);
+  THB_NOTHROW(mp::announce_failure(sent));
+  const Recorder<mp::SelfCommunicator> alone{mp::SelfCommunicator{}};
+  THB_NOTHROW(mp::announce_failure(alone));
+}
+
 TEST_CASE("mpi gather_owned_coefficients refuses blocks that disagree with each other") {
   const mp::OwnedCoefficients mine{{}, {}, 2, false};
   // Two DOFs but 6 coefficients where the first block fixes two per DOF.
@@ -1926,8 +1938,17 @@ double qi_lambda(const bs::BsplineSpace<T>& space, double& orders, double& weigh
   double lambda = 1.0;
   orders = 0.0;
   weight_units = 0.0;
+  std::vector<int> degrees;
   for (const bs::BsplineSpace1D<T>& s : space.spaces()) {
-    const bs::detail::LlmDirection dir = bs::detail::llm_direction<T>(s);
+    degrees.push_back(s.degree());
+  }
+  const std::vector<bs::detail::LlmLimits> limits = bs::detail::llm_limits(degrees);
+  for (std::size_t d = 0; d < degrees.size(); ++d) {
+    const bs::BsplineSpace1D<T>& s = space.spaces()[d];
+    const bs::detail::LlmDirection dir = bs::detail::llm_direction(
+        bs::detail::llm_axis<T>(s),
+        bs::detail::llm_greville<T>(s.knots(), s.degree(), s.num_basis(), s.periodic(), s.domain()),
+        limits[d], degrees);
     const std::size_t order = dir.weights.shape()[1];
     double worst = 0.0;
     for (std::size_t j = 0; j < dir.weights.shape()[0]; ++j) {
@@ -1971,11 +1992,17 @@ double qi_tolerance(const bs::BsplineSpace<T>& space, double f_max, double c_max
   return tol;
 }
 
-/// The same for one function of a THB space: `qi.weights(dof)` carries the functional.
+/// The same for one function of a THB space: `qi.weights(dof)` carries the functional, of
+/// `p_k + 1` weights per direction where every function samples one cell (checked).
 template <class T>
 double thb_qi_tolerance(const th::THBSplineSpace<T>& space, const th::THBQuasiInterpolation<T>& qi,
                         I64 dof, double f_max, double extra_units = 0.0) {
   const std::span<const double> w = qi.weights(dof);
+  std::size_t one_cell = 0;
+  for (const int p : space.degrees()) {
+    one_cell += static_cast<std::size_t>(p) + 1;
+  }
+  REQUIRE(w.size() == one_cell);
   double lambda = 1.0;
   double orders = 0.0;
   double weight_units = 0.0;
@@ -2666,6 +2693,150 @@ TEST_CASE(
   }
 }
 
+/// The clamped space on `n` uniform cells of `[0, 1]`.
+bs::BsplineSpace<double> uniform_line(int degree, int n) {
+  std::vector<double> knots(static_cast<std::size_t>(degree) + 1, 0.0);
+  for (int i = 1; i < n; ++i) {
+    knots.push_back(static_cast<double>(i) / static_cast<double>(n));
+  }
+  knots.insert(knots.end(), static_cast<std::size_t>(degree) + 1, 1.0);
+  return bs::BsplineSpace<double>(std::vector<bs::BsplineSpace1D<double>>{
+      bs::BsplineSpace1D<double>(std::span<const double>(knots), degree)});
+}
+
+TEST_CASE("mpi quasi_interpolate_distributed equals the serial one where runs of cells are wide") {
+  // Degree 13 on 24 uniform cells: a function samples several cells, a window cuts the supports of
+  // its border functions, and an owned function has all of its own. Oracle: the serial operator,
+  // which samples the same points with the same weights, so the two contractions are each within
+  // the rounding bound times the largest sample. Bug caught: a window that refuses the space for a
+  // border function, or picks another run for an owned one.
+  const bs::BsplineSpace<double> space = uniform_line(13, 24);
+  const bs::QuasiInterpolation<double> qi(space);
+  CHECK(qi.block() > 14);
+  const bs::Bspline<double> serial = serial_qi<double>(space, 1);
+  const double tol = 2.0 * qi.reproduction_bound() * sampled_max<double>(space, 1);
+  for (const int n : kRankCounts) {
+    INFO("ranks " << n);
+    check_against_serial<double>(run_qi<double>(space, rcb_of(space, n), n, 1),
+                                 serial.control_points(), 1, count_dofs(space), tol);
+  }
+}
+
+/// What each rank of a refused distributed quasi-interpolation raises, and whether it called the
+/// function.
+template <class Space>
+void check_refused_on_every_rank(const Space& space, std::size_t n_cells,
+                                 const std::string& serial_message) {
+  CHECK(!serial_message.empty());
+  Owners owner(n_cells, 0);
+  std::fill(owner.begin() + static_cast<std::ptrdiff_t>(n_cells / 2), owner.end(), 1);
+  const gr::Partition part(owner, 3);  // rank 2 owns nothing
+  struct Refusal {
+    std::string message;
+    bool called = false;
+  };
+  const std::vector<Refusal> ranks = mt::run_ranks<Refusal>(3, [&](mt::HubComm comm) {
+    const auto ds = mp::distribute(space, part, comm);
+    Refusal out;
+    try {
+      static_cast<void>(
+          mp::quasi_interpolate_distributed(ds, comm, [&](pantr::mdview<const double, 2> pts) {
+            out.called = true;
+            return block_values(pts, 1);
+          }));
+    } catch (const value_error& e) {
+      out.message = e.what();
+    }
+    return out;
+  });
+  REQUIRE(ranks.size() == 3);
+  for (const Refusal& r : ranks) {
+    CHECK(r.message == serial_message);
+    CHECK_FALSE(r.called);
+  }
+}
+
+TEST_CASE("mpi quasi_interpolate_distributed refuses a degree on every rank, as the serial one") {
+  // Oracle: the serial operator's message. Bug caught: a refusal raised by some ranks only, which
+  // leaves the others waiting in the gather.
+  const bs::BsplineSpace<double> space = uniform_line(40, 6);
+  std::string message;
+  try {
+    static_cast<void>(bs::QuasiInterpolation<double>(space));
+  } catch (const value_error& e) {
+    message = e.what();
+  }
+  check_refused_on_every_rank(space, 6, message);
+
+  const th::THBSplineSpace<double> thb = thb_test::make_thb_space(
+      {std::vector<double>(space.spaces()[0].knots().begin(), space.spaces()[0].knots().end())},
+      {40}, {2}, {std::nullopt}, true);
+  message.clear();
+  try {
+    static_cast<void>(th::THBQuasiInterpolation<double>(thb));
+  } catch (const value_error& e) {
+    message = e.what();
+  }
+  check_refused_on_every_rank(thb, 6, message);
+}
+
+TEST_CASE("mpi quasi_interpolate_distributed raises on every rank where one refuses alone") {
+  // Rank 1 holds a space of a refused degree on the same cells, standing for a build that rounds
+  // the bound to the other side. Bug caught: the ranks that accept their space wait in the gather.
+  const gr::Partition part(Owners{0, 0, 0, 1, 1, 1}, 3);  // rank 2 owns nothing
+  const std::vector<std::string> ranks =
+      mt::run_ranks<std::string>(3, [&](mt::HubComm comm) -> std::string {
+        const auto ds = mp::distribute(uniform_line(comm.rank() == 1 ? 40 : 2, 6), part, comm);
+        try {
+          static_cast<void>(mp::quasi_interpolate_distributed(
+              ds, comm, [](pantr::mdview<const double, 2> pts) { return block_values(pts, 1); }));
+        } catch (const value_error& e) {
+          return e.what();
+        }
+        return "returned";
+      });
+  REQUIRE(ranks.size() == 3);
+  CHECK(ranks[1].find("past degree") != std::string::npos);
+  const std::string other =
+      "rank 1 could not compute its coefficients (its exception is raised there).";
+  CHECK(ranks[0] == other);
+  CHECK(ranks[2] == other);
+}
+
+TEST_CASE(
+    "mpi quasi_interpolate_distributed raises on every rank where the function throws on one") {
+  // Bug caught: the marker sent for a refused space only, so that the ranks whose function returned
+  // wait in the gather.
+  const gr::Partition part(Owners{0, 0, 0, 1, 1, 1}, 3);  // rank 2 owns nothing
+  const bs::BsplineSpace<double> line = uniform_line(2, 6);
+  const th::THBSplineSpace<double> thb = thb_test::make_thb_space(
+      {std::vector<double>(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end())}, {2},
+      {2}, {std::nullopt}, true);
+  const auto check = [&part](const auto& space) {
+    const std::vector<std::string> ranks =
+        mt::run_ranks<std::string>(3, [&](mt::HubComm comm) -> std::string {
+          const auto ds = mp::distribute(space, part, comm);
+          try {
+            static_cast<void>(mp::quasi_interpolate_distributed(
+                ds, comm, [&comm](pantr::mdview<const double, 2> pts) {
+                  if (comm.rank() == 1) {
+                    throw std::runtime_error("the function failed");
+                  }
+                  return block_values(pts, 2);
+                }));
+          } catch (const std::exception& e) {
+            return e.what();
+          }
+          return "returned";
+        });
+    const std::string other =
+        "rank 1 could not compute its coefficients (its exception is raised there).";
+    CHECK(ranks == std::vector<std::string>{other, "the function failed", other});
+  };
+  check(line);
+  check(thb);
+}
+
 TEST_CASE("mpi quasi_interpolate_distributed returns the coefficients of a spline of the space") {
   // The defining property of a quasi-interpolant, found without the serial operator: the values
   // of a spline of the space (random coefficients in [-1, 1]) are quasi-interpolated back to the
@@ -2831,6 +3002,56 @@ TEST_CASE("mpi thb quasi_interpolate_distributed on a float root equals the seri
       check_thb_qi_against_serial<float>(space, part, n, value_rank);
     }
   }
+}
+
+TEST_CASE(
+    "mpi thb quasi_interpolate_distributed equals the serial one where a window alone is "
+    "refused") {
+  // Degree 13 on 24 uniform cells in three slabs: a function samples a run of cells, and an end
+  // slab's window, built as a space of its own, is refused for its border functions. Oracle and
+  // tolerance as the tensor-product case above. Bug caught: a window built by the constructor, or
+  // one that keeps an owned function on one cell.
+  const bs::BsplineSpace<double> line = uniform_line(13, 24);
+  const std::vector<double> knots(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end());
+  const ThbSpace space = thb_test::make_thb_space({knots}, {13}, {2}, {std::nullopt}, true);
+  const THBQuasiInterpolation<double> qi(space);
+  CHECK(qi.block() > 14);
+  const NdArray<double> pts = qi.points();
+  const NdArray<double> values = block_values(pts.view<2>(), 1);
+  const NdArray<double> serial =
+      qi.coefficients(pantr::mdview<const double, 2>(values.data(), pts.shape()[0], 1));
+  const double tol = 2.0 * qi.reproduction_bound() * max_abs_of(values.flat());
+  Owners owner(24, 0);
+  std::fill(owner.begin() + 8, owner.begin() + 16, 1);
+  std::fill(owner.begin() + 16, owner.end(), 2);
+  const auto first = mp::distribute(space, gr::Partition(owner, 3), preset(0, 3));
+  REQUIRE(first.local());
+  CHECK_THROWS_AS(static_cast<void>(THBQuasiInterpolation<double>(first.local()->space)),
+                  value_error);
+  check_against_serial<double>(run_thb_qi<double>(space, gr::Partition(owner, 3), 3, 1),
+                               serial.flat(), 1, space.num_total_basis(), tol);
+}
+
+TEST_CASE("mpi thb quasi_interpolate_distributed equals the serial one where boxes are wide") {
+  // Degree 6 on 8 x 8 cells with the middle refined: some functions need a box of cells. Oracle and
+  // tolerance as the tensor-product case above.
+  const bs::BsplineSpace<double> line = uniform_line(6, 8);
+  const std::vector<double> knots(line.spaces()[0].knots().begin(), line.spaces()[0].knots().end());
+  const ThbSpace space =
+      thb_test::make_thb_space({knots, knots}, {6, 6}, {2, 2}, {std::nullopt, std::nullopt}, true)
+          .refine_region(0, thb_test::Ivec{2, 2}, thb_test::Ivec{6, 6}, std::nullopt);
+  const THBQuasiInterpolation<double> qi(space);
+  CHECK(qi.block() > 49);
+  const NdArray<double> pts = qi.points();
+  const NdArray<double> values = block_values(pts.view<2>(), 1);
+  const NdArray<double> serial =
+      qi.coefficients(pantr::mdview<const double, 2>(values.data(), pts.shape()[0], 1));
+  const double tol = 2.0 * qi.reproduction_bound() * max_abs_of(values.flat());
+  const auto n_cells = static_cast<std::size_t>(space.grid().num_cells());
+  Owners owner(n_cells, 0);
+  std::fill(owner.begin() + static_cast<std::ptrdiff_t>(n_cells / 2), owner.end(), 1);
+  check_against_serial<double>(run_thb_qi<double>(space, gr::Partition(owner, 2), 2, 1),
+                               serial.flat(), 1, space.num_total_basis(), tol);
 }
 
 TEST_CASE("mpi thb quasi_interpolate_distributed with a rank that owns no cell") {

@@ -5,7 +5,16 @@
 /// its support, so each rank quasi-interpolates on its windowed local space, keeps the
 /// coefficients of the DOFs it owns, and one `allgather_owned` assembles the global coefficient
 /// field from every rank's `(global DOF, coefficient)` pairs.
-/// Design note: design/mpi.md.
+///
+/// The serial operator refuses a space whose functionals round too much. A window cannot tell: its
+/// border functions have lost part of their support. So every rank first builds the functionals of
+/// the global space, which refuses on all of them alike, with no communication, before any rank
+/// reaches the gather; a function a rank owns has its whole support in the window, and there the
+/// functional of the global space, but for a tie between leaf cells of a THB space
+/// (`thb::THBQuasiInterpolation::of_window`). Ranks that run different builds (another ISA rung)
+/// can round a bound to different sides of the accuracy and then disagree, and a function can throw
+/// on one rank only. So a rank that raises still enters the gather, with a marker
+/// (`announce_failure`), and the others raise there. Design note: design/mpi.md.
 #pragma once
 
 #include "pantr/bspline/bspline.hpp"
@@ -23,8 +32,10 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -78,6 +89,42 @@ struct OwnedCoefficients {
   return out;
 }
 
+/// The DOF id a rank sends to the gather in place of its coefficients when it has none to send,
+/// having raised. Not a DOF: those are never negative.
+inline constexpr std::int64_t kRankFailed = (std::numeric_limits<std::int64_t>::min)();
+
+/// Enter the gather of `gather_owned_coefficients` with no coefficients, as a rank that is raising.
+///
+/// The other ranks are then not left waiting: their `gather_owned_coefficients` raises. A
+/// collective, so a rank calls it once, in place of that gather. Does nothing at one rank.
+///
+/// Args:
+///     comm (const C&): The communicator.
+template <Communicator C>
+void announce_failure(const C& comm) {
+  if (comm.size() == 1) {
+    return;
+  }
+  const std::vector<std::int64_t> dof{kRankFailed};
+  const std::vector<double> coeff{0.0};
+  static_cast<void>(comm.allgather_owned(block_1d<std::int64_t>(dof), Block<double>{coeff, {1}}));
+}
+
+namespace detail {
+
+/// Call `build()`; if it raises, let the other ranks know (`announce_failure`) and rethrow.
+template <Communicator C, class F>
+[[nodiscard]] std::invoke_result_t<F&> build_or_announce(const C& comm, F&& build) {
+  try {
+    return build();
+  } catch (...) {
+    announce_failure(comm);
+    throw;
+  }
+}
+
+}  // namespace detail
+
 /// The global coefficient field assembled from every rank's owned pairs.
 ///
 /// Attributes:
@@ -105,9 +152,9 @@ struct GlobalCoefficients {
 ///     GlobalCoefficients: The field, identical on every rank.
 ///
 /// Raises:
-///     value_error: The gather returned another number of blocks than ranks, a block's DOFs and
-///         coefficients disagree, a DOF id is outside `[0, n_global)`, or two ranks send the same
-///         DOF.
+///     value_error: A rank called `announce_failure` instead; the gather returned another number of
+///         blocks than ranks, a block's DOFs and coefficients disagree, a DOF id is outside `[0,
+///         n_global)`, or two ranks send the same DOF.
 template <Communicator C>
 [[nodiscard]] GlobalCoefficients gather_owned_coefficients(const C& comm, std::int64_t n_global,
                                                            const OwnedCoefficients& mine) {
@@ -120,6 +167,13 @@ template <Communicator C>
   const auto [gd, gc] = comm.allgather_owned(dofs, coeffs);
   detail::check_gather_count(gd, comm.size());
   detail::check_gather_count(gc, comm.size());
+  for (std::size_t r = 0; r < gd.count(); ++r) {
+    const std::span<const std::int64_t> ids = gd.block(r);
+    if (ids.size() == 1 && ids[0] == kRankFailed) {
+      throw value_error("rank " + std::to_string(r) +
+                        " could not compute its coefficients (its exception is raised there).");
+    }
+  }
   GlobalCoefficients out{{}, 1, true};
   for (std::size_t r = 0; r < gc.count(); ++r) {
     const std::vector<std::size_t>& s = gc.shapes[r];
@@ -173,21 +227,32 @@ template <Communicator C>
 /// Returns:
 ///     bspline::Bspline<T>: The global quasi-interpolant, identical on every rank; coefficients of
 ///     shape `(*num_basis, rank)`.
+///
+/// Raises:
+///     value_error: The global space is refused (see `bspline::QuasiInterpolation`);
+///         another rank raised; `f` returned another number of values; see
+///         `gather_owned_coefficients`.
+///     Whatever `f` raises, on the rank where it does.
 template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] bspline::Bspline<T> quasi_interpolate_distributed(
     const DistributedSpace<bspline::BsplineSpace<T>>& ds, const C& comm, F&& f) {
-  OwnedCoefficients mine{{}, {}, 1, false};
-  if (ds.local()) {
-    const auto& local = *ds.local();
-    const bspline::Bspline<T> b = bspline::quasi_interpolate(local.space, f);
-    const auto cp = b.control_points();
-    const std::size_t n_local = local.local_to_global_dof.size();
-    std::vector<double> c(cp.size());
-    std::transform(cp.begin(), cp.end(), c.begin(), [](T v) { return static_cast<double>(v); });
-    mine = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c,
-                              cp.size() / n_local, false);
-  }
+  const OwnedCoefficients mine = detail::build_or_announce(comm, [&] {
+    const bspline::QuasiInterpolation<T> whole(ds.global_space());
+    OwnedCoefficients out{{}, {}, 1, false};
+    if (ds.local()) {
+      const auto& local = *ds.local();
+      const bspline::Bspline<T> b = bspline::quasi_interpolate(
+          bspline::QuasiInterpolation<T>::of_window(local.space, whole), f);
+      const auto cp = b.control_points();
+      const std::size_t n_local = local.local_to_global_dof.size();
+      std::vector<double> c(cp.size());
+      std::transform(cp.begin(), cp.end(), c.begin(), [](T v) { return static_cast<double>(v); });
+      out = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c,
+                               cp.size() / n_local, false);
+    }
+    return out;
+  });
   const bspline::BsplineSpace<T>& space = ds.global_space();
   std::vector<std::size_t> shape;
   for (const bspline::BsplineSpace1D<T>& s : space.spaces()) {
@@ -216,29 +281,36 @@ template <Communicator C, StorageFloat T, class F>
 ///     thb::THBSpline<T>: The global quasi-interpolant, identical on every rank.
 ///
 /// Raises:
-///     value_error: `f` returned another number of values; see `gather_owned_coefficients`.
+///     value_error: The global space is refused (see `thb::THBQuasiInterpolation`);
+///         another rank raised; `f` returned another number of values; see
+///         `gather_owned_coefficients`.
+///     Whatever `f` raises, on the rank where it does.
 template <Communicator C, StorageFloat T, class F>
   requires std::invocable<F&, mdview<const double, 2>>
 [[nodiscard]] thb::THBSpline<T> quasi_interpolate_distributed(
     const DistributedSpace<thb::THBSplineSpace<T>>& ds, const C& comm, F&& f) {
-  OwnedCoefficients mine{{}, {}, 1, true};
-  if (ds.local()) {
-    const auto& local = *ds.local();
-    const thb::THBQuasiInterpolation<T> qi(local.space);
-    const NdArray<double> pts = qi.points();
-    const NdArray<double> values = f(pts.template view<2>());
-    const std::size_t m = pts.shape()[0];
-    if ((values.rank() != 1 && values.rank() != 2) || values.shape()[0] != m) {
-      throw value_error(
-          "quasi_interpolate: the function returned another number of values "
-          "than the " +
-          std::to_string(m) + " points.");
+  const OwnedCoefficients mine = detail::build_or_announce(comm, [&] {
+    const thb::THBQuasiInterpolation<T> whole(ds.global_space());
+    OwnedCoefficients out{{}, {}, 1, true};
+    if (ds.local()) {
+      const auto& local = *ds.local();
+      const auto qi = thb::THBQuasiInterpolation<T>::of_window(local.space, whole);
+      const NdArray<double> pts = qi.points();
+      const NdArray<double> values = f(pts.template view<2>());
+      const std::size_t m = pts.shape()[0];
+      if ((values.rank() != 1 && values.rank() != 2) || values.shape()[0] != m) {
+        throw value_error(
+            "quasi_interpolate: the function returned another number of values "
+            "than the " +
+            std::to_string(m) + " points.");
+      }
+      const std::size_t rank = values.rank() == 1 ? 1 : values.shape()[1];
+      const NdArray<double> c = qi.coefficients(mdview<const double, 2>(values.data(), m, rank));
+      out = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c.flat(), rank,
+                               values.rank() == 1);
     }
-    const std::size_t rank = values.rank() == 1 ? 1 : values.shape()[1];
-    const NdArray<double> c = qi.coefficients(mdview<const double, 2>(values.data(), m, rank));
-    mine = owned_coefficients(local.local_to_global_dof, local.owned_dof_mask, c.flat(), rank,
-                              values.rank() == 1);
-  }
+    return out;
+  });
   const GlobalCoefficients g =
       gather_owned_coefficients(comm, ds.global_space().num_total_basis(), mine);
   NdArray<double> cp({static_cast<std::size_t>(ds.global_space().num_total_basis()), g.rank},

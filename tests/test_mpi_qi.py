@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 import pantr.mpi as _pantr_mpi
@@ -22,6 +23,7 @@ from pantr.bspline import (
     create_thb_space,
     create_uniform_space,
     quasi_interpolate_bspline,
+    quasi_interpolate_thb_spline,
 )
 from pantr.bspline._bspline_quasi_interpolation import QIKind
 from pantr.grid import Partition, partition_grid, tensor_product_grid
@@ -29,7 +31,9 @@ from pantr.mpi import (
     DistributedFunction,
     DistributedSpace,
     quasi_interpolate_bspline_distributed,
+    quasi_interpolate_thb_spline_distributed,
 )
+from pantr.tolerance import get_default
 
 # ---------------------------------------------------------------------------
 # Fake communicator with allgather
@@ -332,6 +336,59 @@ class TestMultiRankEquivalence:
 
 
 # ---------------------------------------------------------------------------
+# High degree
+# ---------------------------------------------------------------------------
+
+
+class _MarkedComm(_FakeComm):
+    """Rank 0 of two, whose gather returns what this rank sent, and what ``other`` sent."""
+
+    def __init__(self, other: Any = None) -> None:
+        super().__init__(0, 2)
+        self.sent: list[Any] = []
+        self._other = other
+
+    def allgather(self, data: Any) -> list[Any]:
+        self.sent.append(data)
+        return [data, data if self._other is None else self._other]
+
+
+def test_refused_degree_raises_on_every_rank_and_enters_the_gather() -> None:
+    """A degree the serial operator refuses raises its message, unsampled, after one gather.
+
+    A rank that raised without entering the gather would leave there a rank that did not refuse.
+    """
+    space = create_uniform_space([40], [6])
+
+    def func(_points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        raise AssertionError("func was sampled")
+
+    with pytest.raises(ValueError, match=r"past degree \d+") as serial:
+        quasi_interpolate_bspline(func, space)
+    comm = _MarkedComm()
+    ds = DistributedSpace(space, Partition(np.zeros(6, dtype=np.int32), 2), comm)
+    with pytest.raises(ValueError) as distributed:
+        quasi_interpolate_bspline_distributed(func, ds)
+    assert str(distributed.value) == str(serial.value)
+    assert len(comm.sent) == 1
+
+
+def test_a_refusal_on_another_rank_raises_here() -> None:
+    """What a refusing rank sends makes a rank that accepted its space raise at the gather."""
+    refused = create_uniform_space([40], [6])
+    refusing = _MarkedComm()
+    part = Partition(np.zeros(6, dtype=np.int32), 2)
+    with pytest.raises(ValueError, match="past degree"):
+        quasi_interpolate_bspline_distributed(
+            lambda p: p[:, 0], DistributedSpace(refused, part, refusing)
+        )
+    accepted = create_uniform_space([2], [6])
+    ds = DistributedSpace(accepted, part, _MarkedComm(refusing.sent[0]))
+    with pytest.raises(ValueError, match="rank 1 could not compute its coefficients"):
+        quasi_interpolate_bspline_distributed(lambda p: p[:, 0], ds)
+
+
+# ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
 
@@ -415,3 +472,56 @@ def test_1d_multi_rank_matches_serial(n_parts: int) -> None:
             serial.control_points,
             atol=1e-10,
         )
+
+
+class _Sent(Exception):
+    """Carries what a rank would send to the gather."""
+
+    def __init__(self, data: Any) -> None:
+        super().__init__("gather reached")
+        self.data = data
+
+
+class _RecordingComm(_FakeComm):
+    """Stops a rank at its gather."""
+
+    def allgather(self, data: Any) -> list[Any]:
+        raise _Sent(data)
+
+
+@pytest.mark.parametrize("thb", [False, True])
+@pytest.mark.parametrize("n_parts", [2, 3])
+def test_each_rank_sends_the_serial_coefficients_of_its_dofs(n_parts: int, thb: bool) -> None:
+    """At degree 13 a functional samples a run of cells; each rank sends its owned serial values.
+
+    Oracle: the serial operator, to within the two contractions' rounding bounds (each at most
+    ``get_default(np.float32)``) times the largest sample, 1.
+    """
+    root = create_uniform_space([13], [24])
+    func = lambda p: np.sin(3.0 * p[:, 0])  # noqa: E731
+    part = partition_grid(tensor_product_grid(root), n_parts)
+    if thb:
+        hierarchy = create_thb_space(root)
+        serial = np.asarray(quasi_interpolate_thb_spline(func, hierarchy).control_points)
+    else:
+        serial = np.asarray(quasi_interpolate_bspline(func, root).control_points)
+    serial = serial.reshape(-1)
+    sent: list[int] = []
+    for rank in range(n_parts):
+        comm = _RecordingComm(rank, n_parts)
+        with pytest.raises(_Sent) as info:
+            if thb:
+                quasi_interpolate_thb_spline_distributed(
+                    func, DistributedSpace(hierarchy, part, comm)
+                )
+            else:
+                quasi_interpolate_bspline_distributed(func, DistributedSpace(root, part, comm))
+        dofs, coeffs = info.value.data[:2]
+        sent.extend(int(dof) for dof in dofs)
+        np.testing.assert_allclose(
+            np.asarray(coeffs).reshape(-1),
+            serial[np.asarray(dofs)],
+            rtol=0,
+            atol=2.0 * float(get_default(np.float32)),
+        )
+    assert sorted(sent) == list(range(serial.size))

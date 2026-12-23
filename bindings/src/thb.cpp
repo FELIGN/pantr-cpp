@@ -407,6 +407,15 @@ void def_multilevel_extraction(nb::module_& m, const char* name) {
           "Write the multi-level Bezier (target) extraction operator of a cell into `out`.");
 }
 
+/// Whether to release the GIL while a THB space's local functionals are built: when the space
+/// builds its contributions table on the pool, or when the functionals of its root space are long
+/// work. The finer levels are not counted.
+template <class S>
+bool functionals_release(const S& space) {
+  return table_on_pool(space) ||
+         bspline::detail::llm_build_ops(space.root_space()) >= gil_release_min_ops;
+}
+
 template <class T>
 void def_quasi_interpolation(nb::module_& m, const char* name) {
   using S = thb::THBSplineSpace<T>;
@@ -415,24 +424,25 @@ void def_quasi_interpolation(nb::module_& m, const char* name) {
       .def(
           "__init__",
           [](Q* self, const S& space) {
-            const ReleaseGil release(table_on_pool(space));
+            const ReleaseGil release(functionals_release(space));
             new (self) Q(space);
           },
           nb::arg("space"), "Choose each function's leaf cell and build its points and weights.")
+      .def_static(
+          "of_window",
+          [](const S& space, const Q& whole) {
+            const ReleaseGil release(functionals_release(space));
+            return Q::of_window(space, whole);
+          },
+          nb::arg("space"), nb::arg("whole"),
+          "The same for a rank's window of the space of `whole`.")
       .def(
           "points", [](const Q& q) { return to_numpy(q.points()); },
           "The sample points `(num_functions * block, dim)`.")
       .def(
           "coefficients",
           [](const Q& q, const F64Mat& values) {
-            // The contraction of one function costs two operations per entry of each successive
-            // intermediate array, as `THBQuasiInterpolation::coefficients` estimates it.
-            double ops = 0.0;
-            double size = static_cast<double>(q.block()) * static_cast<double>(values.shape(1));
-            for (const int p : q.space().degrees()) {
-              ops += 2.0 * size;
-              size /= static_cast<double>(p) + 1.0;
-            }
+            const double ops = q.coefficients_work(values.shape(1)).ops_per_item;
             NdArray<double> out = [&] {
               const ReleaseGil release(loop_on_pool(q.num_functions(), ops));
               return q.coefficients(view_of_points(values));

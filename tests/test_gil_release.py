@@ -96,9 +96,11 @@ from pantr.bspline import (
     Bspline,
     BsplineSpace,
     BsplineSpace1D,
+    create_thb_space,
     create_uniform_space,
     fit_bspline,
     quasi_interpolate_bspline,
+    quasi_interpolate_thb_spline,
 )
 from pantr.cad import (
     create_coons_surface,
@@ -462,6 +464,19 @@ def _tensor_fit(scale: int) -> _Setup:
 def _qi(scale: int) -> object:
     space = create_uniform_space(3, [800 * scale, 800])
     return quasi_interpolate_bspline(lambda pts: np.ones(pts.shape[0]), space)
+
+
+def _qi_of_high_degree(scale: int, thb: bool) -> _Setup:
+    """Few functions, each with a dense inverse of its own on a run of intervals."""
+
+    def setup() -> Callable[[], object]:
+        space = create_uniform_space(24, [40 * scale])
+        if thb:
+            hierarchy = create_thb_space(space)
+            return lambda: quasi_interpolate_thb_spline(lambda pts: pts[:, 0], hierarchy)
+        return lambda: quasi_interpolate_bspline(lambda pts: pts[:, 0], space)
+
+    return setup
 
 
 def _bezier_scattered_fit(scale: int) -> _Setup:
@@ -898,6 +913,9 @@ SETUPS: dict[str, _Sized] = {
     "fit_bspline scattered": _scattered_fit,
     "fit_bspline tensor": _tensor_fit,
     "quasi_interpolate_bspline": _untimed(_qi),
+    # 64 functions of degree 24, 2 * 49^3 operations each: the inverse on the widest box.
+    "quasi_interpolate_bspline high degree": lambda s: _qi_of_high_degree(s, thb=False),
+    "quasi_interpolate_thb_spline high degree": lambda s: _qi_of_high_degree(s, thb=True),
     # 2500^2 cells of 4 stores each, 4500^2 of 4 operations each, and 1500^2 and 1000^2 cells of
     # 4 + 5 operations each: above the threshold.
     "collect_cell_bounds": lambda s: _collect_cell_bounds([2500 * s, 2500]),

@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 import pantr.mpi as _pantr_mpi
@@ -347,6 +348,59 @@ class TestMultiRankEquivalence:
                 serial.control_points,
                 atol=1e-10,
             )
+
+
+# ---------------------------------------------------------------------------
+# High degree
+# ---------------------------------------------------------------------------
+
+
+class _MarkedComm(_FakeComm):
+    """Rank 0 of two, whose gather returns what this rank sent, and what ``other`` sent."""
+
+    def __init__(self, other: Any = None) -> None:
+        super().__init__(0, 2)
+        self.sent: list[Any] = []
+        self._other = other
+
+    def allgather(self, data: Any) -> list[Any]:
+        self.sent.append(data)
+        return [data, data if self._other is None else self._other]
+
+
+def test_refused_degree_raises_on_every_rank_and_enters_the_gather() -> None:
+    """A degree the serial operator refuses raises its message, unsampled, after one gather.
+
+    A rank that raised without entering the gather would leave there a rank that did not refuse.
+    """
+    space = create_thb_space(create_uniform_space([40], [6]))
+
+    def func(_points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        raise AssertionError("func was sampled")
+
+    with pytest.raises(ValueError, match=r"past degree \d+") as serial:
+        quasi_interpolate_thb_spline(func, space)
+    comm = _MarkedComm()
+    ds = DistributedSpace(space, Partition(np.zeros(6, dtype=np.int32), 2), comm)
+    with pytest.raises(ValueError) as distributed:
+        quasi_interpolate_thb_spline_distributed(func, ds)
+    assert str(distributed.value) == str(serial.value)
+    assert len(comm.sent) == 1
+
+
+def test_a_refusal_on_another_rank_raises_here() -> None:
+    """What a refusing rank sends makes a rank that accepted its space raise at the gather."""
+    refused = create_thb_space(create_uniform_space([40], [6]))
+    refusing = _MarkedComm()
+    part = Partition(np.zeros(6, dtype=np.int32), 2)
+    with pytest.raises(ValueError, match="past degree"):
+        quasi_interpolate_thb_spline_distributed(
+            lambda p: p[:, 0], DistributedSpace(refused, part, refusing)
+        )
+    accepted = create_thb_space(create_uniform_space([2], [6]))
+    ds = DistributedSpace(accepted, part, _MarkedComm(refusing.sent[0]))
+    with pytest.raises(ValueError, match="rank 1 could not compute its coefficients"):
+        quasi_interpolate_thb_spline_distributed(lambda p: p[:, 0], ds)
 
 
 # ---------------------------------------------------------------------------
