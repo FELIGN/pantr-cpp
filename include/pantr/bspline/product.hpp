@@ -557,10 +557,10 @@ template <StorageFloat T>
 /// finite columns are unaffected by the split: the factorization reads the matrix alone, and each
 /// column of the solution its own right-hand side.
 ///
-/// A finite column whose solution is not finite overflowed `T`: the solution can be many orders
-/// larger than the right-hand side (the unclamped conversion's coefficients at high degree, issue
-/// #224), and the solvers round a `double` solution to `T`. That is refused rather than returned,
-/// one pass over the solution.
+/// A finite column whose solution is not finite overflowed `T`: the solution can be larger than the
+/// right-hand side (the projection's and the unclamped conversion's `float32` solutions at high
+/// degree, issue #224), and the solvers round a `double` solution to `T`. That is refused rather
+/// than returned, one pass over the solution.
 ///
 /// Args:
 ///     rhs (const linalg::RowMatrix<T>&): The right-hand side, extents `(m, cols)`.
@@ -1237,7 +1237,8 @@ template <StorageFloat T>
 ///         anything, naming the direction and the operand degrees.
 ///     std::overflow_error: Finite control points give a non-finite product control point: in the
 ///         Bézier product, or in a least-squares re-expression of a direction, whose solution can
-///         be many orders larger than the values (the unclamped conversion at high degree).
+///         be larger than the values (the projection and the unclamped conversion at high
+///         degree).
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> multiply(const Bspline<T>& f, const Bspline<T>& g) {
   using detail::ProductBoundary;

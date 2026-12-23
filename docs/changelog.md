@@ -132,7 +132,7 @@
   overflow (and raise) for `float64` control points near `1e150` whose product is representable.
   `Bspline.multiply` raises the same way where a least-squares step overflows (the projection
   onto the minimal knots, the conversion to periodic or unclamped form), whose `float32` solution
-  at high degree can be about a decade larger than the values (#224). NaN or infinite control points are not
+  at high degree can be larger than the values (#224). NaN or infinite control points are not
   refused: they propagate to the product control points that read them.
 - **`create_uniform_open_knots` and `create_uniform_periodic_knots` with a NaN or infinite
   domain end** raise `ValueError` ("domain must be finite, ..."); the previous release returned

@@ -1532,9 +1532,10 @@ class Bspline:
                 control point: in the Bernstein product (see
                 :meth:`pantr.bezier.Bezier.multiply`), or in a least-squares step (the
                 projection onto the minimal knots, the conversion to periodic or
-                unclamped form), whose ``float32`` solution at high degree can be about
-                a decade larger than the values. A coordinate whose control points
-                already hold a NaN or an infinity gives NaN there instead.
+                unclamped form), whose ``float32`` solution at high degree can be larger
+                than the values. A NaN or an infinity in the control points spreads as
+                NaN through the solutions that read it, without raising; the step's
+                other solutions are still checked.
             OverflowError: If a direction's product degree exceeds 1029, past which
                 its binomial coefficients overflow a float.
 
