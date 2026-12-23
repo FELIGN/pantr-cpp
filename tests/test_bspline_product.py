@@ -1741,6 +1741,58 @@ class TestNonFiniteControlPoints:
         )
 
 
+def _scaled_float32_unclamped(degree: int, log10_square: float) -> Bspline:
+    """Return a float32 operand on uniform unclamped knots whose square peaks near ``10**e``.
+
+    Degree ``degree`` over ``degree + 1`` intervals, control points standard normal from seed 0
+    scaled by ``10 ** (log10_square / 2)``: the reproduction of issue #224.
+
+    Args:
+        degree (int): The degree.
+        log10_square (float): The decimal exponent ``e`` of the scale of the operand's square.
+
+    Returns:
+        Bspline: The scalar operand, float32.
+    """
+    knots = create_uniform_periodic_knots(degree + 1, degree).astype(np.float32)
+    space = BsplineSpace1D(knots, degree)
+    rng = np.random.default_rng(0)
+    ctrl = rng.standard_normal((space.num_basis, 1)) * 10.0 ** (log10_square / 2)
+    return Bspline(BsplineSpace([space]), ctrl.astype(np.float32))
+
+
+class TestConversionOverflowRaises:
+    """Issue #224: finite operands whose converted product overflows raise ``OverflowError``.
+
+    ``Bspline.multiply`` documents ``OverflowError`` where finite control points give a non-finite
+    product control point. An unclamped direction's conversion rounds its ``double`` solution to
+    ``T`` and its coefficients grow far past the values at high degree, so a float32 product can
+    overflow there although ``max f**2`` is below the float32 maximum (``3.40e38``). The oracle is
+    the documented contract: either the call raises, or every control point is finite.
+    """
+
+    @pytest.mark.parametrize(
+        ("degree", "log10_square"),
+        [(64, 37.5), (64, 37.9), (40, 38.3), (30, 38.5)],
+        ids=["p64-37.5", "p64-37.9", "p40-38.3", "p30-38.5"],
+    )
+    def test_unclamped_float32_overflow_raises(self, degree: int, log10_square: float) -> None:
+        """The issue's four operands: all or some converted control points overflowed silently.
+
+        At degree 30 only one of the 991 control points overflowed, so a check of the whole
+        product, not of a sample, is what the case needs.
+        """
+        f = _scaled_float32_unclamped(degree, log10_square)
+        assert np.isfinite(f.control_points).all()
+        with pytest.raises(OverflowError):
+            f.multiply(f)
+
+    def test_unclamped_float32_below_the_overflow_is_finite(self) -> None:
+        """The same degree-64 operand at a square of ``1e30`` gives a finite product, no error."""
+        f = _scaled_float32_unclamped(64, 30.0)
+        assert np.isfinite(f.multiply(f).control_points).all()
+
+
 # ---------------------------------------------------------------------------
 # Boundary conversion of a product of several directions
 # ---------------------------------------------------------------------------
