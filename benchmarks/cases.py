@@ -383,6 +383,46 @@ def _s2_bezier_cases() -> list[Case]:
     return cases
 
 
+def _s2_bezier_product_cases() -> list[Case]:
+    """The Bezier products of curves: composition with a 1D inner map, and rational multiply."""
+    from pantr.bezier import Bezier  # noqa: PLC0415
+
+    cases: list[Case] = []
+
+    def add(name: str, size: str, what: str, setup: Callable[[], Callable[[], Any]]) -> None:
+        cases.append(Case(f"S2.{name}.{size}", "S2", "tiny", what, setup))
+
+    for p_outer, p_inner in ((4, 3), (8, 5), (12, 4)):
+
+        def setup_compose(p_outer: int = p_outer, p_inner: int = p_inner) -> Callable[[], Any]:
+            rng = np.random.default_rng(17)
+            outer = Bezier(rng.random((p_outer + 1, 1)))
+            inner = Bezier(rng.random((p_inner + 1, 1)))
+            return lambda: outer.compose(inner)
+
+        add(
+            "bezier_compose",
+            f"p{p_outer}",
+            f"compose, degree-{p_outer} curve with a degree-{p_inner} inner map",
+            setup_compose,
+        )
+    for p in (3, 8, 16):
+
+        def setup_multiply_rational(p: int = p) -> Callable[[], Any]:
+            rng = np.random.default_rng(19)
+            cp = np.column_stack([rng.random((p + 1, 2)), rng.random(p + 1) + 0.5])
+            f = Bezier(cp, is_rational=True)
+            return lambda: f.multiply(f)
+
+        add(
+            "bezier_multiply_rational",
+            f"p{p}",
+            f"multiply, rational degree-{p} curves, rank 2",
+            setup_multiply_rational,
+        )
+    return cases
+
+
 def _s2_approx_cases() -> list[Case]:
     """The degree-reduction and fitting cases of the S2 stage (C2.3)."""
     from pantr.bezier import (  # noqa: PLC0415
@@ -1591,6 +1631,7 @@ def all_cases(comm: Any = None) -> list[Case]:  # noqa: ANN401
         _s1_cases()
         + _s2_geometry_cases()
         + _s2_bezier_cases()
+        + _s2_bezier_product_cases()
         + _s2_approx_cases()
         + _s4_space_cases()
         + _s4_bspline_cases()
