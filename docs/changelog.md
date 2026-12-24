@@ -1566,8 +1566,8 @@
   value** (issue #226). A value within the space's tolerance of a knot, but not equal to it, tested
   the removal of a knot the B-spline does not have, so it could remove a knot the curve needs, with
   `tol=None` too, and change it. Values that match one stored knot now give the same result;
-  where a knot's copies are stored unequal (`snap_knots=False`), the removal is computed with the
-  last copy. The refusal of a boundary knot reads the stored knot too: a value that matches an
+  where a knot's copies are stored unequal (`snap_knots=False`), the first removal is computed with
+  the last copy. The refusal of a boundary knot reads the stored knot too: a value that matches an
   interior knot is no longer refused for lying within the tolerance of the domain end as well.
   Which knot a value matches is unchanged. The C++ `pantr::bspline::detail::remove_knot_kernel` no
   longer takes the knot value.

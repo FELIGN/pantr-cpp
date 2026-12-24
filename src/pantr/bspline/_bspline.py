@@ -1047,7 +1047,7 @@ class Bspline:
                 have a non-empty array of knot values. A value selects a stored knot
                 within the space's ``tolerance``, and the removal is computed with that
                 knot, not with the value; where the knot's copies are stored unequal
-                (``snap_knots=False``), with the last of them.
+                (``snap_knots=False``), the first removal is computed with the last of them.
             num (int | None): Maximum number of removals per distinct knot
                 value. ``None`` (default) removes as many as possible (up to
                 the current multiplicity, capped at the degree).

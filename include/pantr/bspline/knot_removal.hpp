@@ -1200,7 +1200,7 @@ template <StorageFloat T>
   return RemovalResult<T>{std::move(kept), std::move(coarse), removals};
 }
 
-/// Remove a single knot value up to `num` times from a 1D B-spline.
+/// Remove the knot at `knot_index` up to `num` times from a 1D B-spline.
 ///
 /// Implements Algorithm A5.8 from *The NURBS Book* (Piegl and Tiller, 1997). Each removal is
 /// accepted only if the resulting geometric deviation does not exceed `tol`. That deviation can be
@@ -1213,8 +1213,9 @@ template <StorageFloat T>
 /// weights `alpha` are formed in `double` from the knots, the removed value being the stored knot
 /// `knots[knot_index]`, and every control point written into `temp` is rounded to the storage
 /// type, as the kernel this replaces did. That knot is the last of its class, the one
-/// `remove_one_copy` removes too; where the copies are stored unequal (a space built without
-/// snapping, or a raw vector), taking it rather than another copy is a choice.
+/// `remove_copies_by_change` removes first too (then the last one left); where the copies are
+/// stored unequal (a space built without snapping, or a raw vector), taking it rather than another
+/// copy is a choice.
 ///
 /// Args:
 ///     degree (int): Polynomial degree.

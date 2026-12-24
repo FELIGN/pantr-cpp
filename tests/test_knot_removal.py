@@ -1423,7 +1423,8 @@ class TestRemovalUsesTheStoredKnot:
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     @pytest.mark.parametrize(
-        ("degree", "copies"), [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (3, 3), (5, 1), (5, 5)]
+        ("degree", "copies"),
+        [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (3, 3), (5, 1), (5, 3), (5, 5)],
     )
     @pytest.mark.parametrize("tol", [None, 10.0])
     @pytest.mark.parametrize("redundant", [True, False])
@@ -1492,6 +1493,39 @@ class TestRemovalUsesTheStoredKnot:
                 np.testing.assert_array_equal(
                     result.control_points, expected.control_points, err_msg=message
                 )
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_unequal_copies_of_a_knot_are_removed_as_the_last_one(
+        self, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """With ``snap_knots=False`` the first copy removed is the last one stored.
+
+        Oracle: the same net over the vector whose two copies both equal the last one. The weights
+        of one removal read the knot removed and no other copy, so both calls run the same
+        arithmetic, and the control points are compared exactly.
+        """
+        ends = [0.0] * 4, [1.0] * 4
+        first = dtype(0.4)
+        plain = BsplineSpace1D(np.array([*ends[0], 0.15, 0.7, *ends[1]], dtype=dtype), 3)
+        last = dtype(float(first) + 0.9 * plain.tolerance)
+        unequal, equal = (
+            BsplineSpace1D(
+                np.array([*ends[0], 0.15, copy, last, 0.7, *ends[1]], dtype=dtype),
+                3,
+                snap_knots=False,
+            )
+            for copy in (first, last)
+        )
+        assert unequal.knots[5] == first
+        assert unequal.knots[6] == last
+        ctrl = np.random.default_rng(226).uniform(-1.0, 1.0, (unequal.num_basis, 3)).astype(dtype)
+
+        result = Bspline(BsplineSpace([unequal]), ctrl).remove_knots(float(first), num=1, tol=10.0)
+        expected = Bspline(BsplineSpace([equal]), ctrl).remove_knots(float(last), num=1, tol=10.0)
+
+        assert result.space.spaces[0].knots[5] == first
+        assert result.space.spaces[0].knots.size == unequal.knots.size - 1
+        np.testing.assert_array_equal(result.control_points, expected.control_points)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     @pytest.mark.parametrize("degree", [1, 2, 3, 5])
