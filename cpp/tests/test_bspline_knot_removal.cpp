@@ -1491,3 +1491,54 @@ TEST_CASE_TEMPLATE("knot removal: every value naming a knot removes as the store
     }
   }
 }
+
+TEST_CASE_TEMPLATE("knot removal: a value near a domain end is judged by the knot it matches", T,
+                   double, float) {
+  // Oracle: the removal asked with the stored knot, or the refusal of the domain end itself. The
+  // knot is one and a half tolerances from an end, so a value halfway between is within the
+  // tolerance of both, and matches the lower one: the interior knot at the domain's end, the
+  // boundary knot at its start. The comparisons are exact: both calls run the same arithmetic on
+  // the same inputs.
+  const int p = 2;
+  const double tol_space =
+      bspline_test::space_of<T>({Dir{clamped(p, {0.5}), p}}).spaces()[0].tolerance();
+  for (const bool at_end : {true, false}) {
+    CAPTURE(at_end);
+    const double knot = at_end ? 1.0 - 1.5 * tol_space : 1.5 * tol_space;
+    const std::vector<double> interior =
+        at_end ? std::vector<double>{0.5, knot} : std::vector<double>{knot, 0.5};
+    const bs::Bspline<T> b = make_spline<T>({{clamped(p, interior), p}}, 2, false, 226U);
+    REQUIRE(b.space().spaces()[0].tolerance() == tol_space);
+    REQUIRE(static_cast<double>(static_cast<T>(knot)) == knot);
+    const double between = at_end ? 1.0 - 0.75 * tol_space : 0.75 * tol_space;
+    const double beyond = at_end ? knot - 0.75 * tol_space : knot + 0.75 * tol_space;
+    const auto remove = [&b](bool sweep, double value) {
+      return sweep ? swept<T>(b, {value}, std::nullopt, 1.0e9, bs::RemovalBudget::fixed)
+                   : one_at_a_time<T>(b, {value}, std::nullopt, 1.0e9, bs::RemovalBudget::fixed);
+    };
+    for (const bool sweep : {false, true}) {
+      CAPTURE(sweep);
+      const OneAtATime<T> stored = remove(sweep, knot);
+      CHECK(stored.refusal.empty());
+      CHECK(stored.removals == std::vector<int>{1});
+      std::vector<double> same = {beyond};
+      if (at_end) {
+        same.push_back(between);
+      } else {
+        CHECK(remove(sweep, between).refusal ==
+              "Cannot remove boundary knot " + pantr::py_repr(between) + " (domain start).");
+      }
+      for (const double value : same) {
+        CAPTURE(value);
+        const OneAtATime<T> off = remove(sweep, value);
+        CHECK(off.refusal.empty());
+        CHECK(off.removals == stored.removals);
+        CHECK(off.knots == stored.knots);
+        CHECK(off.ctrl == stored.ctrl);
+      }
+      const double end = at_end ? 1.0 : 0.0;
+      CHECK(remove(sweep, end).refusal == "Cannot remove boundary knot " + pantr::py_repr(end) +
+                                              (at_end ? " (domain end)." : " (domain start)."));
+    }
+  }
+}

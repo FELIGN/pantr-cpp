@@ -1492,3 +1492,44 @@ class TestRemovalUsesTheStoredKnot:
                 np.testing.assert_array_equal(
                     result.control_points, expected.control_points, err_msg=message
                 )
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize("degree", [1, 2, 3, 5])
+    @pytest.mark.parametrize("repeated", [False, True])
+    @pytest.mark.parametrize("tol", [None, 10.0])
+    def test_a_knot_next_to_the_domain_end_is_not_refused_for_the_value(
+        self,
+        dtype: type[np.float32] | type[np.float64],
+        degree: int,
+        repeated: bool,
+        tol: float | None,
+    ) -> None:
+        """A value that matches an interior knot is not refused for lying near the domain end too.
+
+        The knot is one and a half tolerances below the end, so some values are within the
+        tolerance of both, and match the knot. Oracle: the call that passes the stored value.
+        """
+        ends = [0.0] * (degree + 1), [1.0] * (degree + 1)
+        plain = BsplineSpace1D(np.array([*ends[0], 0.5, *ends[1]], dtype=dtype), degree)
+        knot = dtype(1.0 - 1.5 * plain.tolerance)
+        copies = max(2, degree) if repeated else 1
+        knots = np.array([*ends[0], 0.5, *([knot] * copies), *ends[1]], dtype=dtype)
+        space = BsplineSpace1D(knots, degree)
+        assert np.count_nonzero(space.knots == knot) == copies
+        rng = np.random.default_rng(226)
+        ctrl = rng.uniform(-1.0, 1.0, (space.num_basis, 3)).astype(dtype)
+        spline = Bspline(BsplineSpace([space]), ctrl)
+        values = _values_naming(knot, space.tolerance)
+        assert any(1.0 - value <= space.tolerance for value in values)
+
+        expected = spline.remove_knots(float(knot), tol=tol)
+        for value in values:
+            result = spline.remove_knots(value, tol=tol)
+            np.testing.assert_array_equal(
+                result.space.spaces[0].knots, expected.space.spaces[0].knots, err_msg=repr(value)
+            )
+            np.testing.assert_array_equal(
+                result.control_points, expected.control_points, err_msg=repr(value)
+            )
+        with pytest.raises(ValueError, match=r"Cannot remove boundary knot 1\.0 \(domain end\)"):
+            spline.remove_knots(1.0, tol=tol)

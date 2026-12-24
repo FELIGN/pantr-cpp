@@ -1523,7 +1523,9 @@ struct RemovalSite {
   int num = 0;
 };
 
-/// Locate the knot a removal targets, refuse a value the kernel cannot remove, and cap the count.
+/// Locate the knot a removal targets, refuse one the kernel cannot remove, and cap the count.
+///
+/// Once the knot is located, the value only names it in the messages.
 ///
 /// Args:
 ///     knot (const Knot&): The knot at an index, `0 <= i < size`.
@@ -1545,14 +1547,16 @@ template <StorageFloat T, std::invocable<std::size_t> Knot>
                                        double tol_space) {
   const auto [r, s] = locate_knot_class<T>(knot, size, knot_value, tol_space);
 
-  // Boundary knots of the domain cannot be removed.
+  // Boundary knots of the domain cannot be removed. The knot compared is the stored one the kernel
+  // would remove, not the value, so every value that selects a knot is refused or served alike.
+  const auto stored = static_cast<double>(knot(r));
   const auto p = static_cast<std::size_t>(degree);
   const auto domain_lo = static_cast<double>(knot(p));
   const auto domain_hi = static_cast<double>(knot(size - p - 1));
-  if (std::abs(knot_value - domain_lo) <= tol_space) {
+  if (std::abs(stored - domain_lo) <= tol_space) {
     throw value_error("Cannot remove boundary knot " + py_repr(knot_value) + " (domain start).");
   }
-  if (std::abs(knot_value - domain_hi) <= tol_space) {
+  if (std::abs(stored - domain_hi) <= tol_space) {
     throw value_error("Cannot remove boundary knot " + py_repr(knot_value) + " (domain end).");
   }
   // The kernel reads control rows `r - degree - num .. r`: only a class strictly between the class
@@ -1598,8 +1602,8 @@ template <StorageFloat T, std::invocable<std::size_t> Knot>
 ///     degree (int): Polynomial degree.
 ///     ctrl (mdview<const T, 2>): Control points, extents `(n + 1, rank)`.
 ///     knot_value (double): The knot value to remove. It selects a stored knot within `tol_space`,
-///         and the removal is computed with that knot (`detail::remove_knot_kernel` says which
-///         copy), so the values that select one knot, and are not refused, give one result.
+///         and the removal is refused or computed with that knot (`detail::remove_knot_kernel`
+///         says which copy), so all the values that select one knot give one result.
 ///     num (std::optional<long long>): The most removals; no value removes as many as possible, up
 ///         to the multiplicity capped at the degree.
 ///     tol_space (double): Absolute parametric tolerance for the knot comparisons.
@@ -1615,11 +1619,11 @@ template <StorageFloat T, std::invocable<std::size_t> Knot>
 ///     RemovalResult<T>: The new knots, control points and the number of removals.
 ///
 /// Raises:
-///     value_error: `num < 1`; `knot_value` is not found in the knot vector; it is a boundary knot
-///         of the domain, or not strictly inside it (a ghost knot of an unclamped vector); its knot
-///         is repeated more than `degree + 1` times (a raw vector, or a space of degree 0, since a
-///         space of positive degree refuses it; the kernel's scratch rows do not reach it); or the
-///         control points do not match the knots.
+///     value_error: `num < 1`; `knot_value` is not found in the knot vector; the knot it selects is
+///         a boundary knot of the domain, or not strictly inside it (a ghost knot of an unclamped
+///         vector); that knot is repeated more than `degree + 1` times (a raw vector, or a space of
+///         degree 0, since a space of positive degree refuses it; the kernel's scratch rows do not
+///         reach it); or the control points do not match the knots.
 template <StorageFloat T>
 [[nodiscard]] RemovalResult<T> remove_knot_1d(std::span<const T> knots, int degree,
                                               mdview<const T, 2> ctrl, double knot_value,
