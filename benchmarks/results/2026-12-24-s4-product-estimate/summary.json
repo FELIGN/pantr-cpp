@@ -1,0 +1,208 @@
+{
+ "protocol": {
+  "k": 10,
+  "repeats": 30,
+  "threads": [
+   1
+  ],
+  "cpus": "0-7",
+  "ranks": 1,
+  "mpiexec": null,
+  "reference": "before",
+  "argv": [
+   "benchmarks/compare.py",
+   "--out-dir",
+   "<absolute path>",
+   "--side",
+   "before=<before src>",
+   "--side",
+   "after=<after src>",
+   "--reference",
+   "before",
+   "--k",
+   "10",
+   "--threads",
+   "1",
+   "--cpus",
+   "0-7",
+   "--filter",
+   "^S4\\.bspline_multiply"
+  ]
+ },
+ "sides": {
+  "before": {
+   "commit": "c791992a5d49bdcd6b675c2e0848e04f2b2b1658",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": null,
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  },
+  "after": {
+   "commit": "81bf0cda1f90f59934f902f527dedd1539c29108",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": null,
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  }
+ },
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Gold 6148 CPU @ 2.40GHz",
+  "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+  "affinity": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "governor": "schedutil"
+ },
+ "cases": {
+  "S4.bspline_multiply.tiny@t1": {
+   "what": {
+    "before": "multiply two 1-interval cubics",
+    "after": "multiply two 1-interval cubics"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 14705.475609756097,
+     "range_ns": 11625.114018087854,
+     "process_medians_ns": [
+      14459.390243902439,
+      14348.592741935485,
+      14678.552845528455,
+      14124.872093023256,
+      14857.69918699187,
+      25749.98611111111,
+      14732.39837398374,
+      14600.234126984127,
+      25353.91304347826,
+      14922.148305084746
+     ]
+    },
+    "after": {
+     "statistic_ns": 14679.083401574804,
+     "range_ns": 11167.76794520548,
+     "process_medians_ns": [
+      14380.279999999999,
+      15184.391666666666,
+      14613.607843137255,
+      14425.984251968504,
+      14614.074803149606,
+      15136.495535714286,
+      14744.092,
+      14517.325,
+      15016.809523809523,
+      25548.04794520548
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S4.bspline_multiply.medium@t1": {
+   "what": {
+    "before": "multiply two 10-interval cubics",
+    "after": "multiply two 10-interval cubics"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 51071.47368421053,
+     "range_ns": 41539.32167832168,
+     "process_medians_ns": [
+      49979.769230769234,
+      50730.794871794875,
+      51561.91666666667,
+      50130.153846153844,
+      50948.09210526316,
+      91519.09090909091,
+      51239.03947368421,
+      50832.60256410256,
+      90192.93181818182,
+      51194.85526315789
+     ]
+    },
+    "after": {
+     "statistic_ns": 49206.778618421056,
+     "range_ns": 2317.805921052626,
+     "process_medians_ns": [
+      49176.80769230769,
+      49910.41025641026,
+      48609.1625,
+      49131.2625,
+      48607.5625,
+      50925.368421052626,
+      49499.14102564102,
+      49221.412500000006,
+      50845.89189189189,
+      49192.14473684211
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S4.bspline_multiply.large@t1": {
+   "what": {
+    "before": "multiply two 100-interval cubics",
+    "after": "multiply two 100-interval cubics"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 288586.0,
+     "range_ns": 265277.0571428571,
+     "process_medians_ns": [
+      287483.14285714284,
+      288490.14285714284,
+      292808.5714285714,
+      287581.9285714285,
+      287655.2142857143,
+      533165.5,
+      288591.0,
+      289809.4285714285,
+      552760.2,
+      288581.0
+     ]
+    },
+    "after": {
+     "statistic_ns": 274324.0,
+     "range_ns": 8066.5,
+     "process_medians_ns": [
+      275702.625,
+      274520.6875,
+      274266.375,
+      273591.9375,
+      273363.0625,
+      281429.5625,
+      274381.625,
+      274083.125,
+      279916.6875,
+      273683.75
+     ],
+     "flagged": false
+    }
+   }
+  }
+ }
+}
