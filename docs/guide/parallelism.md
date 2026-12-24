@@ -124,8 +124,9 @@ mapping of the rule in a hierarchical grid's `cell_quadrature` without one, the 
 first `query_aabb` or `cell_bvh`, which is built serially, the B-spline refinements and
 modifications (`insert_knots`, `subdivide`, `restrict`, `split`, `to_open_bspline`, `to_periodic`,
 `elevate_degree`, `reduce_degree`, `remove_knots`, `derivative`, and
-`BsplineSpace1D.insert_knots` and `subdivide`), `Bspline.multiply`, and the CAD constructions `make_compat`,
-`create_ruled`, `create_revolution`, `create_coons_surface`, `create_coons_volume` and `join`)
+`BsplineSpace1D.insert_knots` and `subdivide`), `Bspline.multiply`, and the CAD constructions
+`make_compat`, `create_ruled`, `create_revolution`, `create_coons_surface`, `create_coons_volume`
+and `join`)
 release it only when they are long. The CAD primitives (`create_line`, `create_circle`,
 `create_bilinear`, `create_trilinear`) build a handful of control points and keep it. Several
 Python threads then run PaNTr kernels concurrently, as in this pattern. A call that releases the GIL does so on every platform the wheels

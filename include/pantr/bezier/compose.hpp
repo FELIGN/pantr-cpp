@@ -139,10 +139,10 @@ template <StorageFloat T>
 /// powers of the inner map climb to `outer degree[d] * inner degree`, and the cross-direction
 /// products multiply the per-direction functions together. A composed degree past
 /// `bincoeff_max_n`, the envelope of the exact-integer kernel `bincoeff`, is refused, as in the
-/// previous release; `binomial_row`, which forms these coefficients, does not wrap there. It is
-/// *multiplicative* in the operands, which makes it bind at far lower degrees than that of degree
-/// elevation: an outer of degree 6 composed with an inner of degree 11 already asks for `C(66,
-/// k)`. Two configurations are exempt:
+/// previous release; `binomial_row`, which forms these coefficients, does not wrap there. The
+/// envelope is *multiplicative* in the operands, which makes it bind at far lower degrees than that
+/// of degree elevation: an outer of degree 6 composed with an inner of degree 11 already asks for
+/// `C(66, k)`. Two configurations are exempt:
 ///
 ///   - An inner map of several directions takes `bernstein_product_nd`, whose binomials come from
 ///     `binomial_double` and cannot wrap.
