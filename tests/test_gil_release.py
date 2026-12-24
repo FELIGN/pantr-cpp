@@ -57,8 +57,8 @@ until the call is long enough to tell, which is at least the floor.
 
 The cases cover the Bezier operations that reach the thread pool, the reductions and fits that run
 exact or dense solves, the grids' serial passes over their cells, and the B-spline refinements,
-modifications and CAD constructions. ``l2_project_bspline`` releases it too but is absent: its
-sum-factorised solves are short beside sampling the user's function, so the call does not tell a
+modifications, products and CAD constructions. ``l2_project_bspline`` releases it too but is absent:
+its sum-factorised solves are short beside sampling the user's function, so the call does not tell a
 held GIL from a released one.
 
 A short call keeps the GIL: releasing it while another thread is CPU-bound costs the caller about
@@ -655,6 +655,18 @@ def _on_spline(
     return setup
 
 
+def _rational_derivative(intervals: int, *, rank: int = 3) -> _Setup:
+    """Differentiate a rational cubic surface, of ``rank`` without the weight, in direction 0."""
+
+    def setup() -> Callable[[], object]:
+        space = create_uniform_space(3, [intervals, intervals])
+        net = _rng().random((*space.num_basis, rank + 1)) + 0.5
+        b = Bspline(space, net, is_rational=True)
+        return lambda: b.derivative(0)
+
+    return setup
+
+
 def _to_periodic(intervals: int, continuity: int | None = None) -> _Setup:
     """Convert the open form of a periodic cubic curve back to periodic form."""
 
@@ -1007,6 +1019,18 @@ SETUPS: dict[str, _Sized] = {
     "derivative keep_degree": lambda s: _on_spline(
         3, [897, 897], 3 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
+    # ``product_ops`` for two bicubic surfaces, elements and projection both counted: 45^2 elements
+    # of 2 * 3 * 16^2 + 3 * (2 * 16 + 49) + 256, and per direction 44 breakpoints of
+    # 4 * 2 * 3 * (3 + 3 * (7 + 44 * 4)): 5.3e6.
+    "Bspline.multiply": lambda s: _on_spline(3, [45, 45], 3 * s, lambda b: b.multiply(b)),
+    # At high degree the projection's QR dominates, cubic in the degree: per interior knot,
+    # 4 * 15 * 16 * (16 + 3) for the degree-32 square of a degree-16 curve, where an element counts
+    # 2 * 3 * 17^2 + 3 * (2 * 17 + 33) + 256: 4.5e6. Counting the elements alone, 4.8e5, would keep
+    # the GIL.
+    "Bspline.multiply degree 16": lambda s: _on_spline(16, [220 * s], 3, lambda b: b.multiply(b)),
+    # As Bspline.multiply, once with one column for the square of the weight and twice with the
+    # rank's for the two products of the numerator: 5.4e6.
+    "rational derivative": lambda s: _rational_derivative(30, rank=3 * s),
     # refinement_ops for the 800 in-domain knots the coarser degree-7 one lacks:
     # 9021 * (1607 * 8 - 56).
     "refine_to_common_space_1d": lambda s: _refine_to_common(7, 800, 1600, 3000, rank=3 * s),
@@ -1730,6 +1754,8 @@ SHORT_CALLS: dict[str, _Setup] = {
     "derivative keep_degree": _on_spline(
         3, [88, 88], 3, lambda b: b.derivative(0, keep_degree=True)
     ),
+    "Bspline.multiply": _on_spline(3, [11, 11], 3, lambda b: b.multiply(b)),
+    "rational derivative": _rational_derivative(8, rank=2),
     # Knots that do not nest: each receives about 120, the estimate counts the one of difference.
     "refine_to_common_space_1d": _refine_to_common(3, 120, 121, 97),
     "make_compat": _make_compat((3, [100, 100]), (3, [101, 101])),
@@ -1802,6 +1828,31 @@ SHORT_CALLS: dict[str, _Setup] = {
     "derivative keep_degree refused": _refused(
         _on_spline(3, [897, 897], 3, lambda b: b._h.derivative_keep_degree(5)),
         "direction must be in",
+    ),
+    # The long entry's surface at a larger size, by one of another rank or on another domain.
+    "Bspline.multiply refused rank": _refused(
+        _prepared(
+            lambda: (_spline(3, [60, 60], 3), _spline(3, [60, 60], 2)),
+            lambda fg: fg[0].multiply(fg[1]),
+        ),
+        "same rank",
+    ),
+    "Bspline.multiply refused domain": _refused(
+        _prepared(
+            lambda: (
+                _spline(3, [60, 60], 3),
+                Bspline(
+                    create_uniform_space(3, [60, 60], domain=[(0.0, 1.0), (0.0, 2.0)]),
+                    _rng().random((63, 63, 3)),
+                ),
+            ),
+            lambda fg: fg[0].multiply(fg[1]),
+        ),
+        "same parametric domain",
+    ),
+    "rational derivative refused": _refused(
+        _on_spline(3, [60, 60], 4, lambda b: b._h.derivative_rational(0)),
+        "is for rational B-splines",
     ),
     # A cubic surface of 803^2 points beside a curve of 3003: of different dimension, refused. Read
     # as if direction 0 were common to both, the surface would receive the curve's 2200 extra knots,

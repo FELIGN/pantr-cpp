@@ -395,6 +395,8 @@
   (`sys.getswitchinterval()`), as the other calls that never use the thread pool do. They held it
   for the whole call, however large the input. `BsplineSpace1D.insert_knots` and `subdivide` build
   the new space inside the call that releases it.
+- **`Bspline.multiply` and a rational B-spline's `derivative` release the GIL when long** (issue
+  #21), as the calls above do. They held it for the whole call, however large the operands.
 - **`Bezier.compose` with a one-dimensional inner map, and `multiply` of Beziers and B-splines, are
   faster** (issue #21): each row of binomial coefficients is formed once per product, by one
   recurrence along the row, where every coefficient ran a recurrence of its own.
