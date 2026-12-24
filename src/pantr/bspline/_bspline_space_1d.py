@@ -1054,7 +1054,9 @@ class BsplineSpace1D:
                 exceed ``degree + 1``.  Repeated values in ``new_knots`` insert
                 that knot multiple times in one call.  A value within the
                 tolerance of an existing knot is that knot: its multiplicity is
-                raised and its value kept.
+                raised and its value kept.  In a space built with
+                ``snap_knots=False``, which can hold several knots within the
+                tolerance of each other, it is the nearest one.
 
         Returns:
             BsplineSpace1D: New space with the inserted knots, at this space's

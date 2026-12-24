@@ -444,7 +444,8 @@ TEST_CASE_TEMPLATE("knot insertion: a knot joining two knots into one is refused
   CHECK(bs::compute_inserted_knot_vector<T>(sp(k), 2, sp(fresh), tol) ==
         cast_all<T>(std::vector<double>{0, 0, 0, 0.25, 0.25, 0.5, 1, 1, 1}));
   // Existing knots stored apart within the tolerance (a space built without snapping) keep their
-  // values, so the result still contains the input vector; a new knot joins the first of them.
+  // values, so the result still contains the input vector; a new knot as near to both joins the
+  // lower.
   const std::vector<T> apart = cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 0.5 + 4 * u, 1, 1, 1});
   const std::vector<T> beside_apart = cast_all<T>(std::vector<double>{0.25, 0.5 + 2 * u});
   CHECK(bs::compute_inserted_knot_vector<T>(sp(apart), 2, sp(beside_apart), tol) ==

@@ -66,20 +66,20 @@ template <StorageFloat T>
 ///         checks, and for snapping.
 ///
 /// Returns:
-///     std::vector<T>: The merged, sorted knot vector, each new knot stored as the first knot
-///         `knots` holds in its class (consecutive steps within `tol`), or as the first of a class
-///         of new knots alone. A new knot within `tol` of an existing one is that knot, its
-///         multiplicity raised; the knots of `knots` keep their values, so a vector stored with
-///         one value per class, as a snapped space stores it, is returned so too.
+///     std::vector<T>: The merged, sorted knot vector, each new knot stored as the nearest knot
+///         `knots` holds in its class (consecutive steps within `tol`), the lower on a tie, or as
+///         the first of a class of new knots alone. A new knot within `tol` of an existing one is
+///         that knot, its multiplicity raised; the knots of `knots` keep their values, so a vector
+///         stored with one value per class, as a snapped space stores it, is returned so too.
 ///
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `new_knots` is empty; a
 ///         value lies outside the domain (up to `tol`); a knot's resulting multiplicity would
-///         exceed `degree + 1`; or the merged vector has a knot class whose ends are more than
-///         `tol` apart (a chain, each knot within `tol` of the next), which a space would snap
-///         onto one knot, moving a knot by more than `tol`. The class may be one the new knots
-///         make, or one `knots` already holds (only a space built without snapping holds one),
-///         which refuses every insertion into it.
+///         exceed `degree + 1` (the message lists the values inserted there); or the merged vector
+///         has a knot class whose ends are more than `tol` apart (a chain, each knot within `tol`
+///         of the next), which a space would snap onto one knot, moving a knot by more than `tol`.
+///         The class may be one the new knots make, or one `knots` already holds (only a space
+///         built without snapping holds one), which refuses every insertion into it.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> compute_inserted_knot_vector(std::span<const T> knots, int degree,
                                                           std::span<const T> new_knots,
@@ -115,13 +115,28 @@ template <StorageFloat T>
   std::vector<T> merged(knots.size() + new_knots.size());
   std::merge(knots.begin(), knots.end(), sorted_new.begin(), sorted_new.end(), merged.begin());
 
-  // No value may appear more than degree + 1 times.
+  // The values to insert within a class of `merged`, for the refusals below.
+  const auto inserted_in = [&](const detail::KnotRun& run) {
+    std::string values;
+    for (const T v : sorted_new) {
+      if (v >= merged[run.first] && v <= merged[run.last]) {
+        values += values.empty() ? "" : " ";
+        values += py_repr_of<T>(v);
+      }
+    }
+    return values;
+  };
+
+  // No value may appear more than degree + 1 times. A vector that already holds one more often is
+  // refused with no value to name, where none is inserted at that knot.
   const long long max_allowed = static_cast<long long>(degree) + 1;
   const std::int64_t found = detail::max_multiplicity<T>(merged, tol);
   if (found > max_allowed) {
+    const std::string values = inserted_in(*detail::largest_class<T>(merged, tol));
     throw value_error("Inserting these knots would exceed the maximum multiplicity of " +
                       std::to_string(max_allowed) +
-                      ". Maximum multiplicity found: " + std::to_string(found) + ".");
+                      ". Maximum multiplicity found: " + std::to_string(found) + "." +
+                      (values.empty() ? "" : " Inserted at that knot: [" + values + "]."));
   }
 
   // A class wider than `tol` would be snapped onto its first knot by the refined space, moving its
@@ -137,21 +152,13 @@ template <StorageFloat T>
   }
   if (const std::optional<detail::KnotRun> wide = detail::first_class_wider_than<T>(merged, tol);
       wide.has_value()) {
-    const T lo = merged[wide->first];
-    const T hi = merged[wide->last];
-    std::string joining;
-    for (const T v : sorted_new) {
-      if (v >= lo && v <= hi) {
-        joining += joining.empty() ? "" : " ";
-        joining += py_repr_of<T>(v);
-      }
-    }
-    throw value_error("Inserting [" + joining + "] would join the knots from " + py_repr_of<T>(lo) +
-                      " to " + py_repr_of<T>(hi) + " into one knot" + why);
+    throw value_error("Inserting [" + inserted_in(*wide) + "] would join the knots from " +
+                      py_repr_of<T>(merged[wide->first]) + " to " +
+                      py_repr_of<T>(merged[wide->last]) + " into one knot" + why);
   }
   // A space at `tol` stores each class as one value, and the control points are computed for the
-  // knots returned, so a new knot is stored as the existing knot of its class; the existing knots
-  // are kept, so the result refines `knots`.
+  // knots returned, so a new knot is stored as the nearest existing knot of its class; the existing
+  // knots are kept, so the result refines `knots`.
   detail::snap_inserted_knots<T>(merged, knots, tol);
   return merged;
 }
@@ -656,14 +663,12 @@ template <StorageFloat T>
 ///         knots to insert, which is opened first, is refused as `to_open_1d` refuses; a periodic
 ///         direction of degree 0 has knots to insert, which cannot be closed again because a
 ///         periodic knot vector has no ghost knots (`to_periodic_1d` refuses it by
-///         `check_boundary_multiplicity`; insert into the open form instead); `to_periodic_1d`
+///         `check_boundary_multiplicity`; insert into the open form instead); or `to_periodic_1d`
 ///         refuses to close the refined net of a periodic direction again, as that function's
 ///         `Raises` lists: a valid spline meets this over distinct knots within the tolerance of
 ///         each other, as only an unsnapped space holds, over a ghost knot that rounds into the
 ///         class of a domain end, and with knots or control points so small or so large that they,
-///         or a product of the two, leave the range of normal numbers; or an insertion into the
-///         space of any direction, periodic or not, that holds such distinct knots leaves the
-///         refined knots out of order.
+///         or a product of the two, leave the range of normal numbers.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> insert_knots(const Bspline<T>& b,
                                       std::span<const std::span<const T>> new_knots) {

@@ -915,7 +915,9 @@ class Bspline:
                 one direction must have a non-empty array of knots to insert.
                 Repeated values in an array insert the same knot multiple times.
                 A value within the direction's tolerance of an existing knot is
-                that knot: its multiplicity is raised and its value kept.
+                that knot: its multiplicity is raised and its value kept. In a
+                space built with ``snap_knots=False``, which can hold several
+                knots within the tolerance of each other, it is the nearest one.
 
         Returns:
             Bspline: New B-spline with the same geometry and refined knot vectors. Each
@@ -952,8 +954,6 @@ class Bspline:
                 ``snap_knots=False`` keeps, over a ghost knot that rounds into the class
                 of a domain end, and with knots or control points so small or so large
                 that they, or a product of the two, leave the range of normal numbers.
-            ValueError: If an insertion into the space of any direction, periodic or not,
-                that holds such distinct knots leaves the refined knots out of order.
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.
