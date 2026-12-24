@@ -166,12 +166,15 @@ jobs:
           path: src/pantr
       - name: Import boundaries (import-linter, against this tree)
         run: make import-lint
+      # Every step that runs the suite goes through tools/leak_check.py: nanobind prints its leak
+      # report after pytest has returned, so only the step's output shows it, and the wrapper fails
+      # the step on it (issue #173).
       - name: Tests
-        run: make test PYTEST_WORKERS=auto
+        run: python tools/leak_check.py --step "Tests" -- make test PYTEST_WORKERS=auto
       - name: Doctests
-        run: make doctest
+        run: python tools/leak_check.py --step "Doctests" -- make doctest
       - name: Coverage
-        run: make coverage
+        run: python tools/leak_check.py --step "Coverage" -- make coverage
       # Numba is in no pantr requirement (tools/check_dependencies.py enforces it), so the guide's
       # promise that a user's @njit function takes an ExtractionStructView is checked here, in one
       # leg, after the steps above have run without it. PANTR_REQUIRE_NUMBA=1 makes the test fail
@@ -184,10 +187,11 @@ jobs:
           python -m pip install numba
           # The versions resolved, for a failure here that no pantr change explains.
           python -m pip show numba llvmlite numpy | grep -E '^(Name|Version):'
-          python -m pytest tests/test_spanwise_element_extraction.py -rs
+          python tools/leak_check.py --step "Numba consumer" -- python -m pytest tests/test_spanwise_element_extraction.py -rs
           # By name as well: pytest exits 5 if the selection is empty, so a renamed or deleted
           # test fails this step instead of passing unseen.
-          python -m pytest tests/test_spanwise_element_extraction.py -rs -v -k "struct_view and njit"
+          python tools/leak_check.py --step "Numba consumer, by name" -- \
+            python -m pytest tests/test_spanwise_element_extraction.py -rs -v -k "struct_view and njit"
       - uses: actions/upload-artifact@v7
         with:
           name: coverage-xml-py${{ matrix.python-version }}-run${{ github.run_attempt }}
@@ -380,9 +384,9 @@ jobs:
       - name: mpi4py matches the launcher
         run: mpiexec --oversubscribe -n 2 python -c "from mpi4py import MPI; assert MPI.COMM_WORLD.size == 2"
       - name: MPI tests, 2 ranks
-        run: mpiexec --oversubscribe -n 2 python -m pytest tests/mpi/ -p no:cacheprovider
+        run: python tools/leak_check.py --step "MPI tests, 2 ranks" -- mpiexec --oversubscribe -n 2 python -m pytest tests/mpi/ -p no:cacheprovider
       - name: MPI tests, 3 ranks
-        run: mpiexec --oversubscribe -n 3 python -m pytest tests/mpi/ -p no:cacheprovider
+        run: python tools/leak_check.py --step "MPI tests, 3 ranks" -- mpiexec --oversubscribe -n 3 python -m pytest tests/mpi/ -p no:cacheprovider
       # The runs above get MPI_THREAD_MULTIPLE, mpi4py's default. At MPI_THREAD_SERIALIZED, which
       # mpi4py requests when the variable says so, the collectives take their nonblocking path: the
       # first line checks that the ranks got that level.
@@ -391,8 +395,8 @@ jobs:
           MPI4PY_RC_THREAD_LEVEL: serialized
         run: |
           mpiexec --oversubscribe -n 2 python -c "from mpi4py import MPI; assert MPI.Query_thread() == MPI.THREAD_SERIALIZED, MPI.Query_thread()"
-          mpiexec --oversubscribe -n 2 python -m pytest tests/mpi/ -p no:cacheprovider
-          mpiexec --oversubscribe -n 3 python -m pytest tests/mpi/ -p no:cacheprovider
+          python tools/leak_check.py --step "MPI tests serialized, 2 ranks" -- mpiexec --oversubscribe -n 2 python -m pytest tests/mpi/ -p no:cacheprovider
+          python tools/leak_check.py --step "MPI tests serialized, 3 ranks" -- mpiexec --oversubscribe -n 3 python -m pytest tests/mpi/ -p no:cacheprovider
 
   # --- 10 -----------------------------------------------------------------------------------------
   sweep:
@@ -447,8 +451,8 @@ jobs:
           asan="$(g++-14 -print-file-name=libasan.so)"
           ubsan="$(g++-14 -print-file-name=libubsan.so)"
           export LD_PRELOAD="$asan:$ubsan"
-          python -m pytest tests/test_adversarial_sweep.py -v -p no:cacheprovider
-          python -m pytest -m slow -n 4 -p no:cacheprovider
+          python tools/leak_check.py --step "Adversarial sweep" -- python -m pytest tests/test_adversarial_sweep.py -v -p no:cacheprovider
+          python tools/leak_check.py --step "Slow tests" -- python -m pytest -m slow -n 4 -p no:cacheprovider
 
   # --- 11 -----------------------------------------------------------------------------------------
   # The wheels and sdists of pantr and pantr-mpi, the very artifacts release.yaml publishes.
@@ -481,8 +485,8 @@ jobs:
         run: PYTHONPATH="$PWD/src" python -c "import pantr, pantr.mpi"
       - name: The fake-communicator tests
         run: >-
-          python -m pytest -n 4 -p no:cacheprovider tests/test_mpi*.py
-          tests/test_distributed_space.py tests/test_from_dolfinx.py
+          python tools/leak_check.py --step "The fake-communicator tests" -- python -m pytest -n 4 -p no:cacheprovider
+          tests/test_mpi*.py tests/test_distributed_space.py tests/test_from_dolfinx.py
 
   # --- 13 -----------------------------------------------------------------------------------------
   # The MSVC leg, as two jobs that run in parallel: the C++ suite and the extension share nothing,
@@ -553,4 +557,6 @@ jobs:
           cmake --install build/msvc-ext --component testing --prefix src
       - name: Loading, ISA ladder, CPU probe, shared pool, thread settings
         shell: bash
-        run: python -m pytest -p no:cacheprovider tests/test_ext.py tests/test_shared_parallelism.py tests/test_parallel.py
+        run: >-
+          python tools/leak_check.py --step "Loading tests" -- python -m pytest -p no:cacheprovider
+          tests/test_ext.py tests/test_shared_parallelism.py tests/test_parallel.py
