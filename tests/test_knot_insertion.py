@@ -1150,11 +1150,11 @@ class TestInsertIntoAnUnsnappedClass:
     A space built with ``snap_knots=False`` can hold distinct knots within its tolerance of each
     other. A value inserted among them is stored as the nearest of them, the lower on a tie, so the
     knots stay sorted, every original one is kept and the control points are an exact refinement.
-    That holds for a non-periodic space only: refining a periodic one
-    keeps only the first knot of each class.
-    The oracles are the exact knot vector, by hand or as a sorted union, and the input spline, which
-    an insertion does not change: the two are compared at the knots, inside the class and between,
-    against the bound of :class:`TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps`.
+    That holds for a non-periodic space only: refining a periodic one keeps only the first knot of
+    each class. The oracles are the exact knot vector, by hand or as a sorted union, and the input
+    spline, which a non-periodic insertion does not change: the two are compared at the knots,
+    inside the class and between, against the bound of
+    :class:`TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps`.
     """
 
     @staticmethod

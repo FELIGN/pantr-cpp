@@ -609,8 +609,9 @@ template <StorageFloat T>
 ///
 /// Returns:
 ///     BsplineSpace1D<T>: The refined space, at the input's tolerance, as `insert_knots` keeps
-///         it. Refining a periodic space stores each knot class as its first knot, so the result
-///         does not hold the other distinct knots of a class, which only an unsnapped space has.
+///         it. Refining a periodic space stores each knot class of the domain as its first knot, so
+///         the result does not hold the other distinct knots of a class, which a space stored
+///         without snapping can have.
 ///
 /// Raises:
 ///     value_error: As `insert_knots` refuses the direction, the refusals that read the control
@@ -664,10 +665,11 @@ template <StorageFloat T>
 ///     Bspline<T>: The B-spline with the same geometry and refined knot vectors. A value within
 ///         the direction's tolerance of an existing knot is that knot (as
 ///         `compute_inserted_knot_vector`), and every direction keeps its tolerance. A periodic
-///         direction is closed by `to_periodic_1d`, which stores each knot class as its first knot:
-///         where a class holds distinct knots, as only an unsnapped space has, the others move to
-///         it, wherever the values are inserted, and the spline is not preserved in general. Its
-///         values at the knots of such a class can change by much more than rounding.
+///         direction is closed by `to_periodic_1d`, which stores each knot class of the domain as
+///         its first knot. Where a class holds distinct knots, as one of a space stored without
+///         snapping can (built so, or by `reverse`), the others move to it, wherever the values
+///         are inserted, and the spline is not preserved in general. Its values at the knots of
+///         such a class can change by much more than rounding.
 ///
 /// Raises:
 ///     value_error: `new_knots.size() != dim` ("new_knots sequence length ..."); every direction is
@@ -682,9 +684,9 @@ template <StorageFloat T>
 ///         `check_boundary_multiplicity`; insert into the open form instead); or `to_periodic_1d`
 ///         refuses to close the refined net of a periodic direction again, as that function's
 ///         `Raises` lists: a valid spline meets this over distinct knots within the tolerance of
-///         each other, as only an unsnapped space holds, over a ghost knot that rounds into the
-///         class of a domain end, and with knots or control points so small or so large that they,
-///         or a product of the two, leave the range of normal numbers.
+///         each other, as a space stored without snapping can hold, over a ghost knot that rounds
+///         into the class of a domain end, and with knots or control points so small or so large
+///         that they, or a product of the two, leave the range of normal numbers.
 template <StorageFloat T>
 [[nodiscard]] Bspline<T> insert_knots(const Bspline<T>& b,
                                       std::span<const std::span<const T>> new_knots) {

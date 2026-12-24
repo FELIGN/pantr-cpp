@@ -915,18 +915,17 @@ class Bspline:
                 one direction must have a non-empty array of knots to insert.
                 Repeated values in an array insert the same knot multiple times.
                 A value within the direction's tolerance of an existing knot is
-                that knot: its multiplicity is raised and its value kept. In a
-                non-periodic direction built with ``snap_knots=False``, which can
-                hold several knots within the tolerance of each other, it is the
-                nearest one.
+                that knot: its multiplicity is raised and its value kept. Where a
+                non-periodic direction holds several distinct knots within the
+                tolerance of each other, as ``snap_knots=False`` keeps them and
+                :meth:`reverse` can leave them, it is the nearest one.
 
         Returns:
             Bspline: New B-spline with the same geometry and refined knot vectors. Each
                 direction's space keeps its ``tolerance``. The geometry can change in
-                a periodic direction whose space, built with ``snap_knots=False``,
-                holds distinct knots within the tolerance of each other: refining it,
-                at any value, stores them all as the first of them, and the values of
-                the spline at those knots can change by much more than rounding.
+                a periodic direction whose domain holds such distinct knots: refining
+                it, at any value, stores them all as the first of them, and the values
+                of the spline at those knots can change by much more than rounding.
 
         Raises:
             ValueError: If the sequence length does not match ``dim`` (multi-dim case).
@@ -955,10 +954,10 @@ class Bspline:
                 :meth:`to_open_bspline` instead.
             ValueError: As :meth:`to_periodic`, for a periodic direction to be refined,
                 whose refined form is closed again. A valid spline meets this over
-                distinct knots within the tolerance of each other, as only
-                ``snap_knots=False`` keeps, over a ghost knot that rounds into the class
-                of a domain end, and with knots or control points so small or so large
-                that they, or a product of the two, leave the range of normal numbers.
+                distinct knots within the tolerance of each other, over a ghost knot
+                that rounds into the class of a domain end, and with knots or control
+                points so small or so large that they, or a product of the two, leave the
+                range of normal numbers.
 
         References:
             Knot insertion and refinement :cite:p:`piegl1997nurbs`.
