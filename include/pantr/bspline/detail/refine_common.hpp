@@ -260,39 +260,12 @@ void snap_inserted_knots(std::vector<T>& merged, std::span<const T> knots, doubl
   }
 }
 
-/// Find the largest knot class, the first of them on a tie.
-///
-/// Groups knots exactly as `classify_knots` does (a class ends where the step to the next knot,
-/// formed in `T`, exceeds `tol`), in one pass and without allocating.
-///
-/// Args:
-///     knots (std::span<const T>): Non-decreasing knot vector.
-///     tol (double): Absolute parametric tolerance.
-///
-/// Returns:
-///     std::optional<KnotRun>: The class's index range, or no value for an empty vector.
-///
-/// Note:
-///     Inputs are assumed to be correct (no validation performed).
-template <StorageFloat T>
-[[nodiscard]] std::optional<KnotRun> largest_class(std::span<const T> knots, double tol) {
-  std::optional<KnotRun> best;
-  std::size_t start = 0;
-  for (std::size_t i = 0; i < knots.size(); ++i) {
-    if (i > 0 && static_cast<double>(static_cast<T>(knots[i] - knots[i - 1])) > tol) {
-      start = i;
-    }
-    if (!best.has_value() || i - start > best->last - best->first) {
-      best = KnotRun{start, i};
-    }
-  }
-  return best;
-}
-
 /// Get the largest multiplicity of a knot vector, without building the classes.
 ///
-/// The size of `largest_class`: the same number as the maximum of
-/// `unique_knots_and_multiplicity(knots, degree, tol, false).multiplicities`.
+/// Groups knots exactly as `classify_knots` does (a class ends where the step to the next knot,
+/// formed in `T`, exceeds `tol`) and returns the size of the largest group: the same number as
+/// the maximum of `unique_knots_and_multiplicity(knots, degree, tol, false).multiplicities`, in one
+/// pass and without allocating.
 ///
 /// Args:
 ///     knots (std::span<const T>): Non-decreasing knot vector.
@@ -302,8 +275,16 @@ template <StorageFloat T>
 ///     std::int64_t: The largest group size, 0 for an empty vector.
 template <StorageFloat T>
 [[nodiscard]] std::int64_t max_multiplicity(std::span<const T> knots, double tol) {
-  const std::optional<KnotRun> run = largest_class<T>(knots, tol);
-  return run.has_value() ? static_cast<std::int64_t>(run->last - run->first + 1) : 0;
+  std::int64_t best = 0;
+  std::int64_t run = 0;
+  for (std::size_t i = 0; i < knots.size(); ++i) {
+    if (i > 0 && static_cast<double>(static_cast<T>(knots[i] - knots[i - 1])) > tol) {
+      run = 0;
+    }
+    ++run;
+    best = (std::max)(best, run);
+  }
+  return best;
 }
 
 /// The largest `|x|` of a range, propagating a NaN as `numpy.max` does.

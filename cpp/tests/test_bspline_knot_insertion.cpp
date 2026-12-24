@@ -510,13 +510,29 @@ TEST_CASE_TEMPLATE("knot insertion: a new knot is stored as the nearest knot of 
   CHECK(insert({m + 13 * u, m + u, m + 5 * u}) == with({m, m + 6 * u, m + 14 * u}));
 }
 
-TEST_CASE("knot insertion: the multiplicity refusal names the values inserted at the knot") {
+TEST_CASE("knot insertion: the multiplicity refusal names the values at every knot above it") {
   const std::vector<double> k = clamped(2, {0.25, 0.5, 0.5}, 1.0);
   const std::vector<double> add{0.75, 0.5, 0.5};
   CHECK_THROWS_WITH_AS(
       static_cast<void>(bs::compute_inserted_knot_vector<double>(sp(k), 2, sp(add), 1e-15)),
       "Inserting these knots would exceed the maximum multiplicity of 3. Maximum multiplicity "
-      "found: 4. Inserted at that knot: [0.5 0.5].",
+      "found: 4. Inserted at the knots above the maximum: [0.5 0.5].",
+      pantr::value_error);
+  // Two knots above the limit, the second of them a tie with the first.
+  const std::vector<double> twice{0.5, 0.75, 0.5, 0.75, 0.25, 0.25, 0.25};
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::compute_inserted_knot_vector<double>(sp(k), 2, sp(twice), 1e-15)),
+      "Inserting these knots would exceed the maximum multiplicity of 3. Maximum multiplicity "
+      "found: 4. Inserted at the knots above the maximum: [0.25 0.25 0.25 0.5 0.5].",
+      pantr::value_error);
+  // An unsnapped space of degree 0 holds classes above its limit: the value is named although a
+  // class it is not in is as large.
+  const double e = 0x1p-52;
+  const std::vector<double> flat{0, 0.25, 0.25 + e, 0.25 + 2 * e, 0.5, 0.5 + e, 1};
+  const std::vector<double> second{0.5 + e};
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::compute_inserted_knot_vector<double>(sp(flat), 0, sp(second), 8 * e)),
+      doctest::Contains("Inserted at the knots above the maximum: [0.5000000000000002]."),
       pantr::value_error);
   // A vector over the limit already is refused wherever the value lies, with no value to name.
   const std::vector<double> over = clamped(2, {0.5, 0.5, 0.5, 0.5}, 1.0);

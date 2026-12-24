@@ -75,11 +75,11 @@ template <StorageFloat T>
 /// Raises:
 ///     value_error: `degree < 0` or fewer than `2 * degree + 2` knots; `new_knots` is empty; a
 ///         value lies outside the domain (up to `tol`); a knot's resulting multiplicity would
-///         exceed `degree + 1` (the message lists the values inserted there); or the merged vector
-///         has a knot class whose ends are more than `tol` apart (a chain, each knot within `tol`
-///         of the next), which a space would snap onto one knot, moving a knot by more than `tol`.
-///         The class may be one the new knots make, or one `knots` already holds (only a space
-///         built without snapping holds one), which refuses every insertion into it.
+///         exceed `degree + 1` (the message lists the values inserted at every such knot); or the
+///         merged vector has a knot class whose ends are more than `tol` apart (a chain, each knot
+///         within `tol` of the next), which a space would snap onto one knot, moving a knot by more
+///         than `tol`. The class may be one the new knots make, or one `knots` already holds (only
+///         a space built without snapping holds one), which refuses every insertion into it.
 template <StorageFloat T>
 [[nodiscard]] std::vector<T> compute_inserted_knot_vector(std::span<const T> knots, int degree,
                                                           std::span<const T> new_knots,
@@ -117,26 +117,37 @@ template <StorageFloat T>
 
   // The values to insert within a class of `merged`, for the refusals below.
   const auto inserted_in = [&](const detail::KnotRun& run) {
+    const auto end = std::upper_bound(sorted_new.begin(), sorted_new.end(), merged[run.last]);
     std::string values;
-    for (const T v : sorted_new) {
-      if (v >= merged[run.first] && v <= merged[run.last]) {
-        values += values.empty() ? "" : " ";
-        values += py_repr_of<T>(v);
-      }
+    for (auto v = std::lower_bound(sorted_new.begin(), end, merged[run.first]); v != end; ++v) {
+      values += values.empty() ? "" : " ";
+      values += py_repr_of<T>(*v);
     }
     return values;
   };
 
-  // No value may appear more than degree + 1 times. A vector that already holds one more often is
-  // refused with no value to name, where none is inserted at that knot.
+  // No value may appear more than degree + 1 times. The refusal names the values inserted at every
+  // knot above that; a vector that already holds such a knot may have none inserted there.
   const long long max_allowed = static_cast<long long>(degree) + 1;
   const std::int64_t found = detail::max_multiplicity<T>(merged, tol);
   if (found > max_allowed) {
-    const std::string values = inserted_in(*detail::largest_class<T>(merged, tol));
-    throw value_error("Inserting these knots would exceed the maximum multiplicity of " +
-                      std::to_string(max_allowed) +
-                      ". Maximum multiplicity found: " + std::to_string(found) + "." +
-                      (values.empty() ? "" : " Inserted at that knot: [" + values + "]."));
+    std::string values;
+    std::size_t start = 0;
+    for (const std::int64_t m :
+         unique_knots_and_multiplicity<T>(merged, degree, tol, false).multiplicities) {
+      const std::size_t next = start + static_cast<std::size_t>(m);
+      if (m > max_allowed) {
+        const std::string here = inserted_in(detail::KnotRun{.first = start, .last = next - 1});
+        values += values.empty() || here.empty() ? "" : " ";
+        values += here;
+      }
+      start = next;
+    }
+    throw value_error(
+        "Inserting these knots would exceed the maximum multiplicity of " +
+        std::to_string(max_allowed) + ". Maximum multiplicity found: " + std::to_string(found) +
+        "." +
+        (values.empty() ? "" : " Inserted at the knots above the maximum: [" + values + "]."));
   }
 
   // A class wider than `tol` would be snapped onto its first knot by the refined space, moving its

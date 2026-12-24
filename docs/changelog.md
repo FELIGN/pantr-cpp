@@ -1570,8 +1570,8 @@
   the nearest of them, the lower on a tie, so one between two of them can give other knots, and
   control points for them, than before. A periodic direction still stores such knots as the first
   of them when it is closed again. Insertion into a space built with snapping is unchanged.
-  The refusal of a multiplicity above `degree + 1` now ends by listing the values inserted at that
-  knot ("Inserted at that knot: [...].").
+  The refusal of a multiplicity above `degree + 1` now ends by listing the values inserted at such
+  knots ("Inserted at the knots above the maximum: [...].").
 - **`quasi_interpolate_thb_spline_distributed` gives the serial coefficients whatever the
   partition** (issue #225). Where two leaf cells were equally near a function's target point, a
   rank could sample another one than `quasi_interpolate_thb_spline` does, so a few coefficients
