@@ -782,6 +782,22 @@ def _s4_bspline_cases() -> list[Case]:  # noqa: PLR0915
             return lambda: c.multiply(c)
 
         add("bspline_multiply", size, f"multiply two {n}-interval cubics", setup_multiply)
+
+    for size, n in {"tiny": 1, "medium": 4}.items():
+
+        def setup_multiply_surface(n: int = n) -> Callable[[], Any]:
+            space_1d = BsplineSpace1D(create_uniform_open_knots(n, 3), 3)
+            space = BsplineSpace([space_1d, space_1d])
+            ctrl = np.random.default_rng(1234).random((*space.num_basis, rank))
+            b = Bspline(space, ctrl)
+            return lambda: b.multiply(b)
+
+        add(
+            "bspline_multiply_surface",
+            size,
+            f"multiply two bicubic surfaces of {n} x {n} intervals",
+            setup_multiply_surface,
+        )
     return cases
 
 
