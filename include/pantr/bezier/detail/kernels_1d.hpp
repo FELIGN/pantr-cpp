@@ -434,7 +434,7 @@ void restrict_1d_kernel(mdview<const T, 2> ctrl, double lower, double upper, mdv
 ///     c_k = 1 / C(p + q, k) sum_{i = max(0, k - q)}^{min(p, k)} C(p, i) C(q, k - i) a_i b_{k - i}.
 ///
 /// The convolution accumulates each term in `double` and stores the partial sum in `T`. The three
-/// rows of binomial coefficients are formed once per call (`binomial_row`).
+/// rows of binomial coefficients are formed once per call (`fill_binomial_row`).
 ///
 /// Args:
 ///     a (std::span<const T>): Control points of the first curve, `p + 1` values.
@@ -450,9 +450,14 @@ void scalar_bernstein_product_1d_kernel(std::span<const T> a, std::span<const T>
   const std::size_t p = a.size() - 1;
   const std::size_t q = b.size() - 1;
   const std::size_t r = p + q;
-  const std::vector<double> bp = binomial_row(p);
-  const std::vector<double> bq = binomial_row(q);
-  const std::vector<double> br = binomial_row(r);
+  // One buffer for the three rows: at low degree an allocation costs as much as the product.
+  std::vector<double> rows((p + 1) + (q + 1) + (r + 1));
+  const std::span<double> bp = std::span(rows).first(p + 1);
+  const std::span<double> bq = std::span(rows).subspan(p + 1, q + 1);
+  const std::span<double> br = std::span(rows).last(r + 1);
+  fill_binomial_row(bp);
+  fill_binomial_row(bq);
+  fill_binomial_row(br);
   for (std::size_t k = 0; k <= r; ++k) {
     out[k] = static_cast<T>(0);
   }

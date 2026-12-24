@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -146,7 +147,7 @@ inline void check_bincoeff_envelope(long long n, std::string_view what) {
   return rounded;
 }
 
-/// Compute the row `C(n, 0), ..., C(n, n)`, each entry the value `binomial_double` gives.
+/// Write the row `C(n, 0), ..., C(n, n)`, each entry the value `binomial_double` gives.
 ///
 /// The recurrence `C(n, k) = C(n, k - 1) * (n - k + 1) / k` runs once over half the row, one
 /// product and one quotient per entry where a call per entry takes `min(k, n - k)` of each, and the
@@ -156,17 +157,14 @@ inline void check_bincoeff_envelope(long long n, std::string_view what) {
 /// every entry of a longer row, come from `binomial_double`.
 ///
 /// Args:
-///     n (std::size_t): Upper index.
-///
-/// Returns:
-///     std::vector<double>: The `n + 1` coefficients.
+///     row (std::span<double>): The `n + 1` coefficients, at least one; overwritten.
 ///
 /// Raises:
 ///     std::overflow_error: An entry rounds beyond the largest `double`.
-[[nodiscard]] inline std::vector<double> binomial_row(std::size_t n) {
+inline void fill_binomial_row(std::span<double> row) {
   constexpr std::uint64_t two_pow_53 = std::uint64_t{1} << 53;
   constexpr std::size_t max_n = 2048;  // 2^53 * 2048 = 2^64 bounds the product, strictly for k >= 2
-  std::vector<double> row(n + 1);
+  const std::size_t n = row.size() - 1;
   std::uint64_t value = 1;
   bool exact = n <= max_n;
   for (std::size_t k = 0; k <= n / 2; ++k) {
@@ -178,6 +176,21 @@ inline void check_bincoeff_envelope(long long n, std::string_view what) {
                    : binomial_double(static_cast<long long>(n), static_cast<long long>(k));
     row[n - k] = row[k];
   }
+}
+
+/// Compute the row `C(n, 0), ..., C(n, n)`, as `fill_binomial_row` writes it.
+///
+/// Args:
+///     n (std::size_t): Upper index.
+///
+/// Returns:
+///     std::vector<double>: The `n + 1` coefficients.
+///
+/// Raises:
+///     std::overflow_error: An entry rounds beyond the largest `double`.
+[[nodiscard]] inline std::vector<double> binomial_row(std::size_t n) {
+  std::vector<double> row(n + 1);
+  fill_binomial_row(row);
   return row;
 }
 
