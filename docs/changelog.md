@@ -1042,8 +1042,8 @@
     cannot, such as a degree-0 product with a basis function of empty support. The unclamped
     conversion's system is the identity but for a block at each end of at most `min(p, q)` rows,
     for operand degrees `p` and `q`: it copies the other coefficients and solves each block by the
-    SVD, truncated at numpy's cutoff for the block's size rather than the whole system's, and in
-    `float32` never below `eps(float32)` relative (#190). As observed, that floor keeps the
+    SVD, truncated at numpy's cutoff for the whole system's size, as before, and in `float32`
+    never below `eps(float32)` relative (#190, #223). As observed, that floor keeps the
     `float32` coefficients of uniform operands small, and most products unclamped in two
     directions of high degree within that bar; on operands whose exterior knots cluster at an
     end it loses accuracy the previous cutoff kept (#221).

@@ -3016,21 +3016,22 @@ TEST_CASE_TEMPLATE("product: an unclamped conversion's system is the identity bu
 TEST_CASE_TEMPLATE(
     "product: an unclamped conversion drops exactly the end blocks' small directions", T, double,
     float) {
-  // Issue #190: each end block is truncated at numpy's cutoff for the block's size, and in `float`
-  // never below `eps(float)` relative. A cutoff for the whole system's size drops directions the
-  // block's keeps, and without the floor the `float` conversion keeps directions it drops.
+  // Issues #190 and #223: each end block is truncated at numpy's cutoff for the whole system's
+  // size, and in `float` never below `eps(float)` relative. A cutoff for the block's size keeps
+  // directions this drops (#190 used one, and #223 found it losing the values of products
+  // converted in two directions), and without the floor the `float` conversion keeps directions it
+  // drops.
   //
   // Oracle: the truncation rule `unclamped_end_cutoff` states, read on each end block's own SVD: a
-  // singular direction with `s <= max(k eps(double), eps(T)) s_max` (`k` the block's size, `s_max`
-  // its largest singular value) has no component in the solution, and a direction above it has
-  // its least-squares one. Uniform degree 40 over 41 intervals: the end blocks' singular values
-  // reach far below `eps(double) s_max`, and the knots are not dyadic. Premises, checked, each
-  // counting only directions whose least-squares component is more than twice the bounds below:
-  // in `double`, some kept direction lies at or below `n eps(double) s_max`, `n` the system's
-  // size, which a cutoff for the whole system drops (at the system's own largest singular value
-  // too, which is at least the block's); in `float`, some dropped direction lies above
-  // `k eps(double) s_max`, which the cutoff without the floor keeps. The oracle reads the
-  // directions off the same thin `BDCSVD` of the same block in `double` that
+  // singular direction with `s <= max(n eps(double), eps(T)) s_max` (`n` the system's size,
+  // `s_max` the block's largest singular value) has no component in the solution, and a direction
+  // above it has its least-squares one. Uniform degree 40 over 41 intervals: the end blocks'
+  // singular values reach far below `eps(double) s_max`, and the knots are not dyadic. Premises,
+  // checked, each counting only directions whose least-squares component is more than twice the
+  // bounds below: in `double`, some dropped direction lies above `k eps(double) s_max`, `k` the
+  // block's size, which a cutoff for the block's size keeps; in `float`, some dropped direction
+  // lies above `n eps(double) s_max`, which the cutoff without the floor keeps. The oracle reads
+  // the directions off the same thin `BDCSVD` of the same block in `double` that
   // `truncated_svd_solve` computes; another SVD in either would move the directions near the
   // cutoff, and this test with them. The synthetic test below pins the cutoff's value.
   //
@@ -3062,7 +3063,7 @@ TEST_CASE_TEMPLATE(
   const double u = unit_roundoff<double>();
   const double eps_double = std::numeric_limits<double>::epsilon();
   const double eps_t = static_cast<double>(std::numeric_limits<T>::epsilon());
-  int whole_drops = 0;
+  int block_drops = 0;
   int floor_drops = 0;
   int kept = 0;
   int dropped = 0;
@@ -3074,7 +3075,8 @@ TEST_CASE_TEMPLATE(
     REQUIRE(svd.info() == Eigen::Success);
     const Eigen::VectorXd& s = svd.singularValues();
     const double kd = static_cast<double>(k);
-    const double cutoff = (std::max)(kd * eps_double, eps_t) * s(0);
+    const double nd = static_cast<double>(n);
+    const double cutoff = (std::max)(nd * eps_double, eps_t) * s(0);
     const Eigen::MatrixXd xe = xm.middleRows(first, k).template cast<double>();
     const Eigen::MatrixXd be = rhs.middleRows(first, k).template cast<double>();
     for (Eigen::Index c = 0; c < 2; ++c) {
@@ -3095,17 +3097,17 @@ TEST_CASE_TEMPLATE(
         if (s(i) <= cutoff) {
           CHECK(std::abs(component) <= bound);
           dropped += c == 0 ? 1 : 0;
-          floor_drops += counted && s(i) > kd * eps_double * s(0) ? 1 : 0;
+          block_drops += counted && s(i) > kd * eps_double * s(0) ? 1 : 0;
+          floor_drops += counted && s(i) > nd * eps_double * s(0) ? 1 : 0;
           continue;
         }
         CHECK(std::abs(component - want) <= bound + slack);
         kept += c == 0 ? 1 : 0;
-        whole_drops += counted && s(i) <= static_cast<double>(n) * eps_double * s(0) ? 1 : 0;
       }
     }
   }
   CAPTURE(kept);
-  CAPTURE(whole_drops);
+  CAPTURE(block_drops);
   CAPTURE(floor_drops);
   CAPTURE(dropped);
   CHECK(kept > 0);
@@ -3113,19 +3115,20 @@ TEST_CASE_TEMPLATE(
   if constexpr (std::is_same_v<T, float>) {
     CHECK(floor_drops > 0);
   } else {
-    CHECK(whole_drops > 0);
+    CHECK(block_drops > 0);
   }
 }
 
-TEST_CASE_TEMPLATE("product: an unclamped end block's cutoff is max(k eps(double), eps(T))", T,
+TEST_CASE_TEMPLATE("product: an unclamped end block's cutoff is max(n eps(double), eps(T))", T,
                    double, float) {
-  // Issue #190: pins the cutoff's value, which the test above resolves only within the spacing of
-  // the singular values that happen to lie near it. Oracle: a synthetic system whose end blocks are
-  // diagonal, so their singular values are their entries, set at twice and half the cutoff
-  // `max(k eps(double), eps(T)) s_max` the rule states (`k = 4`, `s_max = 1`), both exact in `T`.
-  // The solution's component along an entry `d` is `b / d` where `d` is above the cutoff and 0
-  // below it, so a cutoff moved up by a factor 2 or down by more than 2, or no floor in `float`,
-  // gives the wrong one. The middle row is the identity's. Bound: a diagonal block's SVD is exact
+  // Issues #190 and #223: pins the cutoff's value, which the test above resolves only within the
+  // spacing of the singular values that happen to lie near it. Oracle: a synthetic system whose
+  // end blocks are diagonal, so their singular values are their entries, set at twice and half the
+  // cutoff `max(n eps(double), eps(T)) s_max` the rule states (`n = 9` the system's size,
+  // `s_max = 1`), both exact in `T`. The solution's component along an entry `d` is `b / d` where
+  // `d` is above the cutoff and 0 below it, so a cutoff moved up by a factor 2 or down by more
+  // than 2 (the block's size, `k = 4`, gives 4/9 of it in `double`), or no floor in `float`, gives
+  // the wrong one. The middle row is the identity's. Bound: a diagonal block's SVD is exact
   // but for its factors' orthonormality, within `k u` (admitted as for the test above), which mixes
   // the kept components into a dropped one by at most `k u` times the largest; a kept component
   // rounds three times in `double` and once to `T`.
@@ -3134,7 +3137,7 @@ TEST_CASE_TEMPLATE("product: an unclamped end block's cutoff is max(k eps(double
   const Eigen::Index n = 2 * k + 1;
   const int degree = static_cast<int>(2 * k);
   const bs::detail::EndMultiplicities ends{.start = degree + 1 - k, .end = degree + 1 - k};
-  const double cutoff = (std::max)(static_cast<double>(k) * std::numeric_limits<double>::epsilon(),
+  const double cutoff = (std::max)(static_cast<double>(n) * std::numeric_limits<double>::epsilon(),
                                    static_cast<double>(std::numeric_limits<T>::epsilon()));
   // Left block in decreasing order, the right one permuted, so the solve's reading of either is
   // checked too.
