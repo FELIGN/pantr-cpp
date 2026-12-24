@@ -142,12 +142,13 @@ double product_ops(const std::vector<ProductDirection>& directions, double cols)
 }
 
 /// Whether `products` products of operands on these spaces, of at most `cols` columns, can reach
-/// `gil_release_min_ops` by `product_ops`, read off their numbers of knots alone.
+/// `gil_release_min_ops` by `product_ops`, read off their degrees and numbers of knots alone.
 ///
-/// Every interior breakpoint of the mesh is a knot of an operand, the minimal product repeats it at
-/// most `r + 1` times and at most `r` more copies bring it to Bezier form, and `product_ops` grows
-/// with each of these: its value at the most of each bounds it from above. So a short call is told
-/// without forming the mesh, which costs a small product a measurable part of its time. False for
+/// The mesh has at most as many interior breakpoints as the operands have knots, `product_ops`
+/// counts each as repeated at most `r + 1` times and brought to Bezier form by at most `r` more
+/// copies, and it grows with each of these counts: its value at the most of each bounds it from
+/// above. So a call this bound shows to be short is told without forming the mesh, which would cost
+/// a small product a measurable part of its time. A bound that overflows counts as long. False for
 /// spaces of different dimension, which every call refuses.
 template <class T>
 bool products_may_be_long(const bspline::BsplineSpace<T>& f, const bspline::BsplineSpace<T>& g,
@@ -164,14 +165,14 @@ bool products_may_be_long(const bspline::BsplineSpace<T>& f, const bspline::Bspl
     const double r = direction.p + direction.q;
     direction.add_breakpoints(static_cast<double>(a.knots().size() + b.knots().size()), r + 1.0, r);
   }
-  return products * product_ops(most, cols) >= gil_release_min_ops;
+  return !(products * product_ops(most, cols) < gil_release_min_ops);  // so for a NaN too
 }
 
 /// Work of `multiply`, for the GIL decision only: `product_ops` of the product, or for a rational
 /// one of its numerator and of its weight, which are multiplied apart. It leaves out the opening of
 /// the operands and the conversion of the result to a periodic or unclamped direction. Zero for the
-/// operands the call refuses before any work: of different dimension or rank, on different domains,
-/// or periodic in a direction whose product cannot be.
+/// operands the call refuses before any product: of different dimension or rank, on different
+/// domains, or periodic in a direction whose product cannot be.
 template <class T>
 double multiply_ops(const bspline::Bspline<T>& f, const bspline::Bspline<T>& g) {
   if (f.dim() != g.dim() || f.rank() != g.rank()) {
