@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <tuple>
@@ -47,25 +48,55 @@ inline constexpr double element_buffer_ops = 256.0;
 /// Attributes:
 ///     p (double): The first operand's degree.
 ///     q (double): The second operand's degree.
-///     mults (std::vector<std::int64_t>): The product's multiplicity at each interior breakpoint.
+///     elements (double): The elements of the product mesh.
+///     extent (double): The control points of the minimal product.
+///     rotations (double): The Givens rotations of the projection onto its knots.
+///     entries (double): The entries of the band those rotations change, one row of each counted.
 struct ProductDirection {
   double p;
   double q;
-  std::vector<std::int64_t> mults;
+  double elements = 1.0;
+  double extent = 0.0;
+  double rotations = 0.0;
+  double entries = 0.0;
+
+  ProductDirection(double degree_f, double degree_g)
+      : p(degree_f), q(degree_g), extent(degree_f + degree_g + 1.0) {}
+
+  /// Count `count` interior breakpoints that the minimal product repeats `mult` times and that `k`
+  /// more copies bring to Bezier form (see `product_ops`).
+  void add_breakpoints(double count, double mult, double k) {
+    elements += count;
+    extent += count * mult;
+    rotations += count * k * (k + 1.0);
+    entries += count * k * (k + 1.0) * (k + 1.0);
+  }
 };
 
 /// The directions of the product of two spaces of one dimension, on the mesh the product itself
 /// forms (`bspline::detail::product_mesh`). Its knot indices mean nothing for a space that is not
 /// clamped, and only its multiplicities are read.
+///
+/// Args:
+///     f (const std::vector<bspline::BsplineSpace1D<T>>&): The first operand's directions.
+///     g (const std::vector<bspline::BsplineSpace1D<T>>&): The second operand's.
+///     repeated (std::size_t): A direction whose breakpoints one operand repeats once more, as a
+///         derivative does; none by default.
 template <class T>
-std::vector<ProductDirection> product_directions(const std::vector<bspline::BsplineSpace1D<T>>& f,
-                                                 const std::vector<bspline::BsplineSpace1D<T>>& g) {
+std::vector<ProductDirection> product_directions(
+    const std::vector<bspline::BsplineSpace1D<T>>& f,
+    const std::vector<bspline::BsplineSpace1D<T>>& g,
+    std::size_t repeated = std::numeric_limits<std::size_t>::max()) {
   std::vector<ProductDirection> out;
   out.reserve(f.size());
   for (std::size_t d = 0; d < f.size(); ++d) {
     const double tol = (std::max)(f[d].tolerance(), g[d].tolerance());
-    out.push_back({static_cast<double>(f[d].degree()), static_cast<double>(g[d].degree()),
-                   bspline::detail::product_mesh<T>(f[d], g[d], tol).product});
+    ProductDirection& direction = out.emplace_back(f[d].degree(), g[d].degree());
+    const double r = direction.p + direction.q;
+    for (const std::int64_t m : bspline::detail::product_mesh<T>(f[d], g[d], tol).product) {
+      const double mult = static_cast<double>(m) + (d == repeated ? 1.0 : 0.0);
+      direction.add_breakpoints(1.0, (std::min)(mult, r + 1.0), (std::max)(r - mult, 0.0));
+    }
   }
   return out;
 }
@@ -96,31 +127,44 @@ double product_ops(const std::vector<ProductDirection>& directions, double cols)
   double box_g = cols;
   double box_h = cols;
   double points = 1.0;  // of the minimal product net
-  std::vector<double> extents;
-  extents.reserve(directions.size());
   for (const ProductDirection& d : directions) {
-    const double r = d.p + d.q;
-    elements *= static_cast<double>(d.mults.size()) + 1.0;
+    elements *= d.elements;
     box_f *= d.p + 1.0;
     box_g *= d.q + 1.0;
-    box_h *= r + 1.0;
-    double extent = r + 1.0;
-    for (const std::int64_t m : d.mults) {
-      extent += (std::min)(static_cast<double>(m), r + 1.0);
-    }
-    extents.push_back(extent);
-    points *= extent;
+    box_h *= d.p + d.q + 1.0;
+    points *= d.extent;
   }
   double ops = elements * (2.0 * box_f * box_g / cols + box_f + box_g + box_h + element_buffer_ops);
-  for (std::size_t d = 0; d < directions.size(); ++d) {
-    const double r = directions[d].p + directions[d].q;
-    const double rhs = cols * points / extents[d];
-    for (const std::int64_t mult : directions[d].mults) {
-      const double k = (std::max)(r - static_cast<double>(mult), 0.0);
-      ops += 4.0 * k * (k + 1.0) * (k + 1.0 + rhs);
-    }
+  for (const ProductDirection& d : directions) {
+    ops += 4.0 * (d.entries + d.rotations * cols * points / d.extent);
   }
   return ops;
+}
+
+/// Whether `products` products of operands on these spaces, of at most `cols` columns, can reach
+/// `gil_release_min_ops` by `product_ops`, read off their numbers of knots alone.
+///
+/// Every interior breakpoint of the mesh is a knot of an operand, the minimal product repeats it at
+/// most `r + 1` times and at most `r` more copies bring it to Bezier form, and `product_ops` grows
+/// with each of these: its value at the most of each bounds it from above. So a short call is told
+/// without forming the mesh, which costs a small product a measurable part of its time. False for
+/// spaces of different dimension, which every call refuses.
+template <class T>
+bool products_may_be_long(const bspline::BsplineSpace<T>& f, const bspline::BsplineSpace<T>& g,
+                          double cols, double products) {
+  if (f.dim() != g.dim()) {
+    return false;
+  }
+  std::vector<ProductDirection> most;
+  most.reserve(f.dim());
+  for (std::size_t d = 0; d < f.dim(); ++d) {
+    const bspline::BsplineSpace1D<T>& a = f.spaces()[d];
+    const bspline::BsplineSpace1D<T>& b = g.spaces()[d];
+    ProductDirection& direction = most.emplace_back(a.degree(), b.degree());
+    const double r = direction.p + direction.q;
+    direction.add_breakpoints(static_cast<double>(a.knots().size() + b.knots().size()), r + 1.0, r);
+  }
+  return products * product_ops(most, cols) >= gil_release_min_ops;
 }
 
 /// Work of `multiply`, for the GIL decision only: `product_ops` of the product, or for a rational
@@ -176,12 +220,10 @@ double derivative_rational_ops(const bspline::Bspline<T>& b, long long direction
        bspline::detail::boundary_multiplicities<T>(s, s.tolerance()).start >= s.degree())) {
     return 0.0;
   }
-  std::vector<ProductDirection> directions = product_directions<T>(whole.spaces(), whole.spaces());
-  const double weight = product_ops(directions, 1.0);
-  for (std::int64_t& m : directions[d].mults) {
-    ++m;
-  }
-  return weight + 2.0 * product_ops(directions, static_cast<double>(b.rank()));
+  const double weight = product_ops(product_directions<T>(whole.spaces(), whole.spaces()), 1.0);
+  const double numerator = product_ops(product_directions<T>(whole.spaces(), whole.spaces(), d),
+                                       static_cast<double>(b.rank()));
+  return weight + 2.0 * numerator;
 }
 
 template <class T>
@@ -190,14 +232,21 @@ void def_product(nb::class_<bspline::Bspline<T>>& cls) {
   cls.def(
          "multiply",
          [](const B& f, const B& g) {
-           const ReleaseIfLong release(multiply_ops<T>(f, g));  // never reaches the pool
+           // The numerator and the weight at most. Never reaches the pool.
+           const bool may_be_long =
+               products_may_be_long<T>(f.space(), g.space(), static_cast<double>(f.rank()), 2.0);
+           const ReleaseIfLong release(may_be_long ? multiply_ops<T>(f, g) : 0.0);
            return bspline::multiply<T>(f, g);
          },
          nb::arg("other"), "The exact pointwise product, on the minimal product knot vectors.")
       .def(
           "derivative_rational",
           [](const B& b, long long direction) {
-            const ReleaseIfLong release(derivative_rational_ops<T>(b, direction));  // as multiply
+            // The square of the weight and the numerator's two products. Never reaches the pool.
+            const bool may_be_long =
+                products_may_be_long<T>(b.space(), b.space(), static_cast<double>(b.rank()), 3.0);
+            const ReleaseIfLong release(may_be_long ? derivative_rational_ops<T>(b, direction)
+                                                    : 0.0);
             return bspline::derivative_rational<T>(b, direction);
           },
           nb::arg("direction"), "The partial derivative of a rational B-spline (quotient rule).");
