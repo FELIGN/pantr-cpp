@@ -576,6 +576,14 @@ def multiply_ops(f: pantr._pantr.bspline.BsplineF64, g: pantr._pantr.bspline.Bsp
 def derivative_rational_ops(b: pantr._pantr.bspline.BsplineF64, direction: int) -> float:
     """The work estimate `derivative_rational` releases the GIL on."""
 
+def multiply_ops_bound(
+    f: pantr._pantr.bspline.BsplineF64, g: pantr._pantr.bspline.BsplineF64
+) -> float:
+    """The upper bound of `multiply_ops` that tells a short call."""
+
+def derivative_rational_ops_bound(b: pantr._pantr.bspline.BsplineF64) -> float:
+    """The upper bound of `derivative_rational_ops` that tells a short call."""
+
 def unique_knots_and_multiplicity_1d_f32(
     knots: Annotated[
         NDArray[numpy.float32], dict(shape=(None,), order="C", device="cpu", writable=False)
@@ -593,6 +601,14 @@ def multiply_ops_f32(
 
 def derivative_rational_ops_f32(b: pantr._pantr.bspline.BsplineF32, direction: int) -> float:
     """The work estimate `derivative_rational` releases the GIL on."""
+
+def multiply_ops_bound_f32(
+    f: pantr._pantr.bspline.BsplineF32, g: pantr._pantr.bspline.BsplineF32
+) -> float:
+    """The upper bound of `multiply_ops` that tells a short call."""
+
+def derivative_rational_ops_bound_f32(b: pantr._pantr.bspline.BsplineF32) -> float:
+    """The upper bound of `derivative_rational_ops` that tells a short call."""
 
 max_named_cells: int = ...
 

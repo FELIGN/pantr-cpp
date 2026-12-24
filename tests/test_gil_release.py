@@ -88,8 +88,10 @@ from pantr._testing import (
     GIL_RELEASE_MIN_OPS,
     derivative_keep_degree_ops,
     derivative_rational_ops,
+    derivative_rational_ops_bound,
     elevate_degree_ops,
     multiply_ops,
+    multiply_ops_bound,
     oslo_rows,
     reduction_cache_clear,
 )
@@ -2082,6 +2084,62 @@ def test_product_estimate_is_the_hand_count(estimate: Callable[[], float], expec
     projection), which a long call sized well above the threshold does not show.
     """
     assert estimate() == expected
+
+
+def _product_operand(rng: np.random.Generator, kind: str, dim: int, rank: int) -> Bspline:
+    """A random B-spline of small random degrees and knots, its ends as ``kind`` says.
+
+    A clamped or rational one may repeat an interior knot up to ``degree + 1`` times.
+    """
+    spaces = []
+    for _ in range(dim):
+        p = int(rng.integers(0, 5))
+        n = int(rng.integers(1, 9))
+        if kind in ("periodic", "unclamped"):
+            p = max(p, 1)
+            n = max(n, 2 * p + 2)
+            knots = np.arange(-p, n + p + 1) / n
+        else:
+            mults = rng.integers(1, p + 2, n - 1)
+            interior = np.repeat(np.arange(1, n) / n, mults)
+            knots = np.concatenate([np.zeros(p + 1), interior, np.ones(p + 1)])
+        spaces.append(BsplineSpace1D(knots, p, periodic=kind == "periodic"))
+    space = BsplineSpace(spaces)
+    rational = kind == "rational"
+    ctrl = rng.random((*space.num_basis, rank + rational)) + 0.5
+    return Bspline(space, ctrl, is_rational=rational)
+
+
+@pytest.mark.parametrize("kind", ["clamped", "rational", "periodic", "unclamped"])
+def test_product_bound_is_above_the_estimate(kind: str) -> None:
+    """The bound that tells a short product is at least the estimate it stands in for.
+
+    Oracle: the order the two must keep, on random operands of one to three directions. Bug caught:
+    a bound that misses a factor or a knot, which calls a long product short and holds the GIL
+    through it, unseen by a case far above the threshold.
+    """
+    seed = 2105
+    rng = np.random.default_rng(seed)
+    for case in range(150):
+        dim = int(rng.integers(1, 4))
+        rank = int(rng.integers(1, 4))
+        f, g = (_product_operand(rng, kind, dim, rank) for _ in range(2))
+        assert multiply_ops_bound(f, g) >= multiply_ops(f, g) > 0.0, (seed, case)
+        if kind == "rational":
+            estimates = [derivative_rational_ops(f, d) for d in range(dim)]
+            assert derivative_rational_ops_bound(f) >= max(estimates), (seed, case)
+
+
+@pytest.mark.parametrize(("degree", "intervals"), [(3, [4, 4]), (2, [1, 1, 1])])
+def test_product_bound_tells_a_small_net_short(degree: int, intervals: list[int]) -> None:
+    """A small surface or volume product is told short by the bound, without its mesh.
+
+    Oracle: the estimates of these products are orders of magnitude below the threshold. Bug caught:
+    a bound that counts the end knots as breakpoints, whose elements then grow with the power of the
+    dimension, so that no surface is told short.
+    """
+    b = _spline(degree, intervals, 3)
+    assert multiply_ops_bound(b, b) < GIL_RELEASE_MIN_OPS
 
 
 # How many times as long as the refusal of an elevation by one the refusal of ``_MANY_STEPS`` may
