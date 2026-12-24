@@ -1564,10 +1564,12 @@
 ### Fixed
 - **Inserting a knot into a space built with `snap_knots=False` keeps the knots in order** (issue
   #227). Such a space can hold several distinct knots within its tolerance of each other. A value
-  equal or near to any of them but the first was stored as the first, in the place of its own
-  value, so `Bspline.insert_knots` refused with "knots must be non-decreasing" and the C++
+  among them was always stored as the first. At or above the second, that left the knots out of
+  order: `Bspline.insert_knots` refused with "knots must be non-decreasing" and the C++
   `insert_knots_1d` returned unsorted knots with wrong control points. The value is now stored as
-  the nearest of them, the lower on a tie. Insertion into a space built with snapping is unchanged.
+  the nearest of them, the lower on a tie, so one between two of them can give other knots, and
+  control points for them, than before. A periodic direction still stores such knots as the first
+  of them when it is closed again. Insertion into a space built with snapping is unchanged.
   The refusal of a multiplicity above `degree + 1` now ends by listing the values inserted at that
   knot ("Inserted at that knot: [...].").
 - **`quasi_interpolate_thb_spline_distributed` gives the serial coefficients whatever the

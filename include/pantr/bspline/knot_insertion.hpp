@@ -156,9 +156,9 @@ template <StorageFloat T>
                       py_repr_of<T>(merged[wide->first]) + " to " +
                       py_repr_of<T>(merged[wide->last]) + " into one knot" + why);
   }
-  // A space at `tol` stores each class as one value, and the control points are computed for the
-  // knots returned, so a new knot is stored as the nearest existing knot of its class; the existing
-  // knots are kept, so the result refines `knots`.
+  // A snapped space at `tol` stores each class as one value, and the control points are computed
+  // for the knots returned, so a new knot is stored as the nearest existing knot of its class; the
+  // existing knots are kept, so the result refines `knots`.
   detail::snap_inserted_knots<T>(merged, knots, tol);
   return merged;
 }
@@ -651,7 +651,10 @@ template <StorageFloat T>
 /// Returns:
 ///     Bspline<T>: The B-spline with the same geometry and refined knot vectors. A value within
 ///         the direction's tolerance of an existing knot is that knot (as
-///         `compute_inserted_knot_vector`), and every direction keeps its tolerance.
+///         `compute_inserted_knot_vector`), and every direction keeps its tolerance. A periodic
+///         direction is closed by `to_periodic_1d`, which stores each knot class as its first knot:
+///         where only an unsnapped space holds distinct knots in a class, the others move to it,
+///         by up to the tolerance, and the spline with them.
 ///
 /// Raises:
 ///     value_error: `new_knots.size() != dim` ("new_knots sequence length ..."); every direction is

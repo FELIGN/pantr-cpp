@@ -191,11 +191,11 @@ template <StorageFloat T>
 /// formed in `T`, exceeds `tol`) and writes over each inserted member of a class the member that
 /// `knots` held nearest to it, the lower on a tie, or, in a class of inserted knots only, its first
 /// member. The members `knots` held are never written, so the result contains `knots` and the Oslo
-/// recurrence over it is an exact refinement. A space at `tol` stores each class as one value, so
-/// refinement computes its control points for that value: on the knots as merged, an inserted knot
-/// the space then moves would leave the spline moved by up to `tol` times its slope. Where `knots`
-/// already holds one value per class, as a space built with snapping does, that value is the
-/// nearest one and every class of the result holds one value.
+/// recurrence over it is an exact refinement. A snapped space at `tol` stores each class as one
+/// value, so refinement computes its control points for that value: on the knots as merged, an
+/// inserted knot the space then moves would leave the spline moved by up to `tol` times its slope.
+/// Where `knots` already holds one value per class, as a space built with snapping does, that value
+/// is the nearest one and every class of the result holds one value.
 ///
 /// A class of a space built without snapping can hold several values. The nearest is the knot a
 /// bound of `restrict` or `split` is taken as too (`snap_to_knot`), and a value equal to a held

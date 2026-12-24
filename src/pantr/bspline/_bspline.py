@@ -921,7 +921,10 @@ class Bspline:
 
         Returns:
             Bspline: New B-spline with the same geometry and refined knot vectors. Each
-                direction's space keeps its ``tolerance``.
+                direction's space keeps its ``tolerance``. A periodic direction to be
+                refined stores knots within the tolerance of each other, as only
+                ``snap_knots=False`` keeps apart, as the first of them, which can move
+                the spline.
 
         Raises:
             ValueError: If the sequence length does not match ``dim`` (multi-dim case).

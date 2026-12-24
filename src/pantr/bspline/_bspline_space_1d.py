@@ -1060,7 +1060,9 @@ class BsplineSpace1D:
 
         Returns:
             BsplineSpace1D: New space with the inserted knots, at this space's
-                :attr:`tolerance`.
+                :attr:`tolerance`. A periodic space stores knots within the
+                tolerance of each other, as only ``snap_knots=False`` keeps apart,
+                as the first of them.
 
         Raises:
             ValueError: If ``new_knots`` is empty.
