@@ -450,7 +450,7 @@ void scalar_bernstein_product_1d_kernel(std::span<const T> a, std::span<const T>
   const std::size_t p = a.size() - 1;
   const std::size_t q = b.size() - 1;
   const std::size_t r = p + q;
-  // One buffer for the three rows: at low degree an allocation costs as much as the product.
+  // One buffer for the three rows: at low degree, one allocation each slows `compose`.
   std::vector<double> rows((p + 1) + (q + 1) + (r + 1));
   const std::span<double> bp = std::span(rows).first(p + 1);
   const std::span<double> bq = std::span(rows).subspan(p + 1, q + 1);
