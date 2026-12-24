@@ -442,8 +442,8 @@ void restrict_1d_kernel(mdview<const T, 2> ctrl, double lower, double upper, mdv
 ///     out (std::span<T>): Product control points, `p + q + 1` values; overwritten.
 ///
 /// Note:
-///     Inputs are assumed to be correct (no validation performed), `p + q <= bincoeff_max_n`
-///     included. For general use, call `bernstein_product` instead.
+///     Inputs are assumed to be correct (no validation performed).
+///     For general use, call `bernstein_product` instead.
 template <StorageFloat T>
 void scalar_bernstein_product_1d_kernel(std::span<const T> a, std::span<const T> b,
                                         std::span<T> out) {

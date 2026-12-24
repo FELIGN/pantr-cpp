@@ -298,8 +298,8 @@ template <StorageFloat T>
 ///
 /// One parametric direction (`a_shape` of two extents) uses the 1D formula, more use the
 /// tensor-product formula (`bernstein_product_nd`); the two round differently, and this is the
-/// choice `multiply` makes. Coefficients are formed with `binomial_double`, so they are rounded
-/// once from the exact integers.
+/// choice `multiply` makes. Coefficients are formed with `binomial_row`, whose entries are those
+/// of `binomial_double`, rounded once from the exact integers.
 ///
 /// Args:
 ///     a (std::span<const T>): Control points of the first operand, row-major over `a_shape`.
