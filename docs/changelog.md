@@ -1562,6 +1562,20 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **Inserting a knot into a space built with `snap_knots=False` keeps the knots in order** (issue
+  #227). Such a space can hold several distinct knots within its tolerance of each other, and
+  `reverse` can leave them in a space built with snapping. A value among them was always stored as
+  the first. At or above the second, that left the knots out of order: `Bspline.insert_knots`
+  refused with "knots must be non-decreasing" and the C++ `insert_knots_1d` returned unsorted knots
+  with wrong control points. The value is now stored as the nearest of them, the lower on a tie, so
+  one between two of them can give other knots, and control points for them, than before. Insertion
+  into a space that holds no such knots is unchanged.
+  A periodic direction is not fixed: closing it again after any insertion still stores such knots
+  as the first of them, so the others are lost and the values of the spline at those knots can
+  change by much more than rounding. Some values refused there before with "knots must be
+  non-decreasing" are now accepted, with that effect. The refusal of a multiplicity above
+  `degree + 1` now ends by listing the values inserted at such knots ("Inserted at the knots above
+  the maximum: [...].").
 - **`quasi_interpolate_thb_spline_distributed` gives the serial coefficients whatever the
   partition** (issue #225). Where two leaf cells were equally near a function's target point, a
   rank could sample another one than `quasi_interpolate_thb_spline` does, so a few coefficients

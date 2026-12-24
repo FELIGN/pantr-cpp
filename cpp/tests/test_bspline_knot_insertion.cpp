@@ -444,7 +444,8 @@ TEST_CASE_TEMPLATE("knot insertion: a knot joining two knots into one is refused
   CHECK(bs::compute_inserted_knot_vector<T>(sp(k), 2, sp(fresh), tol) ==
         cast_all<T>(std::vector<double>{0, 0, 0, 0.25, 0.25, 0.5, 1, 1, 1}));
   // Existing knots stored apart within the tolerance (a space built without snapping) keep their
-  // values, so the result still contains the input vector; a new knot joins the first of them.
+  // values, so the result still contains the input vector; a new knot as near to both joins the
+  // lower.
   const std::vector<T> apart = cast_all<T>(std::vector<double>{0, 0, 0, 0.5, 0.5 + 4 * u, 1, 1, 1});
   const std::vector<T> beside_apart = cast_all<T>(std::vector<double>{0.25, 0.5 + 2 * u});
   CHECK(bs::compute_inserted_knot_vector<T>(sp(apart), 2, sp(beside_apart), tol) ==
@@ -460,6 +461,88 @@ TEST_CASE_TEMPLATE("knot insertion: a knot joining two knots into one is refused
   CHECK_THROWS_WITH_AS(
       static_cast<void>(bs::compute_inserted_knot_vector<T>(sp(held), 2, sp(elsewhere), tol)),
       doctest::Contains("The knot vector holds the knots from 0.5 to "), pantr::value_error);
+}
+
+TEST_CASE("knot insertion: a value equal to the second knot of a class keeps the knots in order") {
+  // Two stored knots within the tolerance, as a space built without snapping holds them (#227).
+  // Oracle: Boehm's insertion of the stored knot, in exact rationals; 8 (p + 1) u max|P| as above.
+  const std::vector<double> knots{0, 0, 0, 0.5, 0.5 + 1e-15, 1, 1, 1};
+  const std::vector<double> ctrl{0, 1, 2, 3, 4};
+  const std::vector<double> add{knots[4]};
+  const double tol_k = bs::knot_tolerance<double>(sp(knots));
+  REQUIRE(knots[4] - knots[3] <= tol_k);
+  const bs::KnotsAndCtrl<double> got = bs::insert_knots_1d<double>(
+      sp(knots), 2, mdview<const double, 2>(ctrl.data(), 5, 1), sp(add), tol_k);
+  CHECK(got.knots == std::vector<double>{0, 0, 0, 0.5, knots[4], knots[4], 1, 1, 1});
+  const ExactNet want = boehm_insert_all(exact_net(knots, 2, ctrl, 1), add);
+  REQUIRE(got.ctrl.shape()[0] == want.P.size());
+  CHECK(max_error<double>(got.ctrl.flat(), want.P) <= 8.0 * 3.0 * unit_roundoff<double>() * 4.0);
+}
+
+TEST_CASE_TEMPLATE("knot insertion: a new knot is stored as the nearest knot of its class", T,
+                   double, float) {
+  // The class {0.5, 0.5 + 6u, 0.5 + 14u} under the tolerance of [0, 1], 16u. Each expected knot is
+  // the stored one nearest the value, by hand, the lower on a tie, and every sum is exact in `T`.
+  const double u = static_cast<double>(std::numeric_limits<T>::epsilon()) / 2.0;
+  const double tol = 16.0 * u;
+  const double m = 0.5;
+  const std::vector<T> k = cast_all<T>(
+      std::vector<double>{0, 0, 0, 0, 0, 0, m, m + 6 * u, m + 14 * u, 1, 1, 1, 1, 1, 1});
+  const auto insert = [&](const std::vector<double>& add) {
+    return bs::compute_inserted_knot_vector<T>(sp(k), 5, sp(cast_all<T>(add)), tol);
+  };
+  const auto with = [&](const std::vector<double>& stored) {
+    std::vector<T> out = k;
+    for (const double s : stored) {
+      out.push_back(static_cast<T>(s));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  CHECK(insert({m - u}) == with({m}));
+  CHECK(insert({m + 2 * u}) == with({m}));
+  CHECK(insert({m + 3 * u}) == with({m}));
+  CHECK(insert({m + 4 * u}) == with({m + 6 * u}));
+  CHECK(insert({m + 10 * u}) == with({m + 6 * u}));
+  CHECK(insert({m + 11 * u}) == with({m + 14 * u}));
+  CHECK(insert({m + 15 * u}) == with({m + 14 * u}));
+  // Several at once, out of order, on both sides of two stored knots.
+  CHECK(insert({m + 13 * u, m + u, m + 5 * u}) == with({m, m + 6 * u, m + 14 * u}));
+}
+
+TEST_CASE("knot insertion: the multiplicity refusal names the values at every knot above it") {
+  const std::vector<double> k = clamped(2, {0.25, 0.5, 0.5}, 1.0);
+  const std::vector<double> add{0.75, 0.5, 0.5};
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::compute_inserted_knot_vector<double>(sp(k), 2, sp(add), 1e-15)),
+      "Inserting these knots would exceed the maximum multiplicity of 3. Maximum multiplicity "
+      "found: 4. Inserted at the knots above the maximum: [0.5 0.5].",
+      pantr::value_error);
+  // Two knots above the limit, the second of them a tie with the first.
+  const std::vector<double> twice{0.5, 0.75, 0.5, 0.75, 0.25, 0.25, 0.25};
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::compute_inserted_knot_vector<double>(sp(k), 2, sp(twice), 1e-15)),
+      "Inserting these knots would exceed the maximum multiplicity of 3. Maximum multiplicity "
+      "found: 4. Inserted at the knots above the maximum: [0.25 0.25 0.25 0.5 0.5].",
+      pantr::value_error);
+  // An unsnapped space of degree 0 holds classes above its limit: the value is named although a
+  // class it is not in is as large.
+  const double e = 0x1p-52;
+  const std::vector<double> flat{0, 0.25, 0.25 + e, 0.25 + 2 * e, 0.5, 0.5 + e, 1};
+  const std::vector<double> second{0.5 + e};
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(bs::compute_inserted_knot_vector<double>(sp(flat), 0, sp(second), 8 * e)),
+      doctest::Contains("Inserted at the knots above the maximum: [0.5000000000000002]."),
+      pantr::value_error);
+  // A vector over the limit already is refused wherever the value lies, with no value to name.
+  const std::vector<double> over = clamped(2, {0.5, 0.5, 0.5, 0.5}, 1.0);
+  const std::vector<double> elsewhere{0.25};
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(
+          bs::compute_inserted_knot_vector<double>(sp(over), 2, sp(elsewhere), 1e-15)),
+      "Inserting these knots would exceed the maximum multiplicity of 3. Maximum multiplicity "
+      "found: 4.",
+      pantr::value_error);
 }
 
 TEST_CASE_TEMPLATE("knot insertion: a multiplicity past degree + 1 is refused at every degree", T,

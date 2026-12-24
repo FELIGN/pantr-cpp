@@ -188,13 +188,21 @@ template <StorageFloat T>
 /// Move each inserted knot onto the existing knot of its class, in place.
 ///
 /// Groups `merged` exactly as `classify_knots` does (a class ends where the step to the next knot,
-/// formed in `T`, exceeds `tol`) and writes over each inserted member of a class the first member
-/// that `knots` held, or, in a class of inserted knots only, its first member. The members `knots`
-/// held are never written, so the result contains `knots` and the Oslo recurrence over it is an
-/// exact refinement. A space at `tol` stores each class as one value, so refinement computes its
-/// control points for that value: on the knots as merged, an inserted knot the space then moves
-/// would leave the spline moved by up to `tol` times its slope. Where `knots` already holds one
-/// value per class, as a space built with snapping does, every class of the result holds one value.
+/// formed in `T`, exceeds `tol`) and writes over each inserted member of a class the member that
+/// `knots` held nearest to it, the lower on a tie, or, in a class of inserted knots only, its first
+/// member. The members `knots` held are never written, so the result contains `knots` and the Oslo
+/// recurrence over it is an exact refinement. A snapped space at `tol` stores each class as one
+/// value, so refinement computes its control points for that value: on the knots as merged, an
+/// inserted knot the space then moves would leave the spline moved by up to `tol` times its slope.
+/// Where `knots` already holds one value per class, as a space built with snapping does, that value
+/// is the nearest one and every class of the result holds one value.
+///
+/// A class of a space built without snapping can hold several values. The nearest is the knot a
+/// bound of `restrict` or `split` away from the domain ends is taken as too (`snap_to_knot`), and a
+/// value equal to a held member stays that member. The result is sorted: a value goes to one of the
+/// two held members around it, so it passes neither, and of two values between the same two the
+/// greater never goes to the lower while the lesser goes to the upper, since the rounded distances
+/// are monotone in the value.
 ///
 /// Args:
 ///     merged (std::vector<T>&): `knots` with the inserted knots merged in by `std::merge` (an
@@ -226,16 +234,25 @@ void snap_inserted_knots(std::vector<T>& merged, std::span<const T> knots, doubl
       prev = merged[i];
     }
     if (ends) {
-      T value = merged[start];
+      const T first = merged[start];
+      std::optional<T> below;     // the last held member before `k`
+      std::size_t above = start;  // the first held member after `k`, `i` where there is none
       for (std::size_t k = start; k < i; ++k) {
         if (held[k]) {
-          value = merged[k];
-          break;
+          below = merged[k];
+          continue;
         }
-      }
-      for (std::size_t k = start; k < i; ++k) {
-        if (!held[k]) {
-          merged[k] = value;
+        while (above < i && (above < k || !held[above])) {
+          ++above;
+        }
+        const T v = merged[k];
+        if (above == i) {
+          merged[k] = below.value_or(first);  // `first` in a class of inserted knots only
+        } else if (!below.has_value() ||
+                   static_cast<T>(merged[above] - v) < static_cast<T>(v - *below)) {
+          merged[k] = merged[above];
+        } else {
+          merged[k] = *below;
         }
       }
       start = i;
