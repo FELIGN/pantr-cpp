@@ -685,6 +685,36 @@ def derivative_keep_degree_ops(b: Bspline, direction: int) -> float:
     return float(fn(b._h, direction))
 
 
+def multiply_ops(f: Bspline, g: Bspline) -> float:
+    """The work estimate on which ``Bspline.multiply`` releases the GIL.
+
+    Args:
+        f (Bspline): The first operand.
+        g (Bspline): The second operand, of the same dtype.
+
+    Returns:
+        float: The estimated operations, compared with the release threshold.
+    """
+    fn: Any = _t.multiply_ops if f.dtype == np.float64 else _t.multiply_ops_f32
+    return float(fn(f._h, g._h))
+
+
+def derivative_rational_ops(b: Bspline, direction: int) -> float:
+    """The work estimate on which a rational B-spline's ``derivative`` releases the GIL.
+
+    Args:
+        b (Bspline): The B-spline.
+        direction (int): The direction of the derivative.
+
+    Returns:
+        float: The estimated operations, compared with the release threshold.
+    """
+    fn: Any = (
+        _t.derivative_rational_ops if b.dtype == np.float64 else _t.derivative_rational_ops_f32
+    )
+    return float(fn(b._h, direction))
+
+
 def _extraction_intervals(
     knots: npt.NDArray[np.float32 | np.float64], degree: int, tol: float
 ) -> tuple[npt.NDArray[np.float32 | np.float64], int]:
@@ -1402,6 +1432,7 @@ __all__ = [
     "degree_elevate_1d",
     "degree_reduce_1d",
     "derivative_keep_degree_ops",
+    "derivative_rational_ops",
     "elevate_degree_ops",
     "elevation_kernel_counts",
     "elevation_matrix",
@@ -1429,6 +1460,7 @@ __all__ = [
     "locate_newton_refine",
     "locate_parametric_reach",
     "locate_parametric_scale",
+    "multiply_ops",
     "num_stacked_control_points",
     "oslo_matrix",
     "oslo_matrix_f32",

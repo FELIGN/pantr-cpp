@@ -34,9 +34,10 @@ namespace {
 template <class T>
 using Vec = nb::ndarray<const T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
-/// The operations counted for one element of a product beyond its arithmetic: the element's three
-/// boxes and the tables of its Bernstein product live in buffers allocated and freed for that
-/// element, a dozen at least, at some twenty operations each. An admitted heuristic, not derived;
+/// The operations counted for one element of a product beyond its arithmetic: each element
+/// allocates and frees the strides and indices of its box copies, the binomial rows of its
+/// Bernstein product and that product, a dozen buffers at least, at some twenty operations each.
+/// An admitted heuristic, not derived;
 /// without it a product of low degree, whose arithmetic is a small part of an element's cost, would
 /// hold the GIL for many times the length `gil_release_min_ops` stands for.
 inline constexpr double element_buffer_ops = 256.0;
@@ -54,7 +55,8 @@ struct ProductDirection {
 };
 
 /// The directions of the product of two spaces of one dimension, on the mesh the product itself
-/// forms (`bspline::detail::product_mesh`).
+/// forms (`bspline::detail::product_mesh`). Its knot indices mean nothing for a space that is not
+/// clamped, and only its multiplicities are read.
 template <class T>
 std::vector<ProductDirection> product_directions(const std::vector<bspline::BsplineSpace1D<T>>& f,
                                                  const std::vector<bspline::BsplineSpace1D<T>>& g) {
@@ -157,10 +159,10 @@ double multiply_ops(const bspline::Bspline<T>& f, const bspline::Bspline<T>& g) 
 
 /// Work of `derivative_rational`, for the GIL decision only: `product_ops` of the square of the
 /// weight and of the two products of the numerator, whose derivative factors repeat each interior
-/// knot of `direction` once more. It leaves out the derivatives, the opening of a periodic
-/// direction and its closing. Zero for the arguments the call refuses before any work: a
-/// non-rational B-spline, a direction out of range, one of degree 0, or a periodic one whose seam
-/// repeats as often as its degree.
+/// knot of `direction` once more. It leaves out the derivatives, their refinement to a common
+/// space, the opening of a periodic direction and its closing. Zero for the arguments the call
+/// refuses before any work: a non-rational B-spline, a direction out of range, one of degree 0, or
+/// a periodic one whose seam repeats as often as its degree.
 template <class T>
 double derivative_rational_ops(const bspline::Bspline<T>& b, long long direction) {
   if (!b.rational() || direction < 0 || direction >= static_cast<long long>(b.dim())) {
@@ -219,6 +221,10 @@ void def_kernels(nb::module_& m, const std::string& suffix) {
         nb::arg("knots").noconvert(), nb::arg("degree"), nb::arg("tol"), nb::arg("in_domain"),
         "The knot classes of a raw knot vector at an explicit absolute tolerance, as `(knots, "
         "multiplicities)`.");
+  m.def(("multiply_ops" + suffix).c_str(), &multiply_ops<T>, nb::arg("f"), nb::arg("g"),
+        "The work estimate `multiply` releases the GIL on.");
+  m.def(("derivative_rational_ops" + suffix).c_str(), &derivative_rational_ops<T>, nb::arg("b"),
+        nb::arg("direction"), "The work estimate `derivative_rational` releases the GIL on.");
 }
 
 }  // namespace

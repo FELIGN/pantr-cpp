@@ -570,6 +570,12 @@ def unique_knots_and_multiplicity_1d(
 ) -> tuple[NDArray[numpy.float64], NDArray[numpy.int64]]:
     """The knot classes of a raw knot vector at an explicit absolute tolerance, as `(knots, multiplicities)`."""
 
+def multiply_ops(f: pantr._pantr.bspline.BsplineF64, g: pantr._pantr.bspline.BsplineF64) -> float:
+    """The work estimate `multiply` releases the GIL on."""
+
+def derivative_rational_ops(b: pantr._pantr.bspline.BsplineF64, direction: int) -> float:
+    """The work estimate `derivative_rational` releases the GIL on."""
+
 def unique_knots_and_multiplicity_1d_f32(
     knots: Annotated[
         NDArray[numpy.float32], dict(shape=(None,), order="C", device="cpu", writable=False)
@@ -579,6 +585,14 @@ def unique_knots_and_multiplicity_1d_f32(
     in_domain: bool,
 ) -> tuple[NDArray[numpy.float32], NDArray[numpy.int64]]:
     """The knot classes of a raw knot vector at an explicit absolute tolerance, as `(knots, multiplicities)`."""
+
+def multiply_ops_f32(
+    f: pantr._pantr.bspline.BsplineF32, g: pantr._pantr.bspline.BsplineF32
+) -> float:
+    """The work estimate `multiply` releases the GIL on."""
+
+def derivative_rational_ops_f32(b: pantr._pantr.bspline.BsplineF32, direction: int) -> float:
+    """The work estimate `derivative_rational` releases the GIL on."""
 
 max_named_cells: int = ...
 
