@@ -87,11 +87,10 @@ namespace pantr::bspline {
 /// amplified one, and a copy came out near the start and stayed near the end), so a net and its
 /// mirror image get the same verdict up to rounding. So the first copy is removed when its
 /// deviation, or else its change bound, is within this floor: the bound is at most the deviation up
-/// to rounding (and up to the difference between the requested and the stored knot value), so the
-/// deviation is the cheap test made first, and the bound decides only what it would refuse. The
-/// bound is not sharp where the moved basis function peaks below 1: in the even case it equals the
-/// deviation, and a copy whose bound exceeds the floor stays though the spline moves by somewhat
-/// less. Later copies keep the grading below.
+/// to rounding, so the deviation is the cheap test made first, and the bound decides only what it
+/// would refuse. The bound is not sharp where the moved basis function peaks below 1: in the even
+/// case it equals the deviation, and a copy whose bound exceeds the floor stays though the spline
+/// moves by somewhat less. Later copies keep the grading below.
 ///
 /// The ratio is clamped (`detail::removal_floor_growth`) to at least 1, so no copy is graded below
 /// the first and a single removal is graded exactly as before; and to at most
@@ -693,7 +692,7 @@ template <StorageFloat T>
 /// one here (it needs `degree + 2` equal knots).
 ///
 /// Args:
-///     knot_value (double): The knot value being removed.
+///     knot_value (double): The knot being removed, as stored.
 ///     lo (T): The lower knot of the step.
 ///     hi (T): The upper knot of the step.
 ///
@@ -717,7 +716,7 @@ template <StorageFloat T>
 /// Args:
 ///     degree (int): Polynomial degree.
 ///     knots (std::span<const T>): Knot vector.
-///     knot_value (double): The knot value to remove.
+///     knot_value (double): The knot being removed, as stored: `knots[knot_index]`.
 ///     knot_index (std::size_t): The index `r` of the last knot of its class.
 ///     multiplicity (int): The multiplicity `s` of that class.
 ///     num (int): The number of passes.
@@ -821,7 +820,7 @@ template <StorageFloat T>
 /// Args:
 ///     degree (int): Polynomial degree.
 ///     knots (std::span<const T>): Knot vector.
-///     knot_value (double): The knot value to remove.
+///     knot_value (double): The knot being removed, as stored: `knots[knot_index]`.
 ///     knot_index (std::size_t): The index `r` of the last knot of its class.
 ///     multiplicity (int): The multiplicity `s` of that class.
 ///     num (int): The number of passes.
@@ -1201,7 +1200,7 @@ template <StorageFloat T>
   return RemovalResult<T>{std::move(kept), std::move(coarse), removals};
 }
 
-/// Remove a single knot value up to `num` times from a 1D B-spline.
+/// Remove the knot at `knot_index` up to `num` times from a 1D B-spline.
 ///
 /// Implements Algorithm A5.8 from *The NURBS Book* (Piegl and Tiller, 1997). Each removal is
 /// accepted only if the resulting geometric deviation does not exceed `tol`. That deviation can be
@@ -1211,15 +1210,18 @@ template <StorageFloat T>
 /// count falls when `tol` grows, so neither does their maximum.
 ///
 /// Arithmetic. The knots are of the storage type and so are the control points; the blending
-/// weights `alpha` are formed in `double` from the (exact) value and the knots, and every control
-/// point written into `temp` is rounded to the storage type, as the kernel this replaces did.
+/// weights `alpha` are formed in `double` from the knots, the removed value being the stored knot
+/// `knots[knot_index]`, and every control point written into `temp` is rounded to the storage
+/// type, as the kernel this replaces did. That knot is the last of its class, the one
+/// `remove_copies_by_change` removes first too (then the last one left); where the copies are
+/// stored unequal (a space built without snapping, or a raw vector), taking it rather than another
+/// copy is a choice.
 ///
 /// Args:
 ///     degree (int): Polynomial degree.
 ///     knots (std::span<const T>): Knot vector, `n + degree + 2` entries.
 ///     ctrl (mdview<const T, 2>): Control points, extents `(n + 1, rank)`.
-///     knot_value (double): The knot value to remove.
-///     knot_index (std::size_t): The index `r` of the last knot of the class of `knot_value`, with
+///     knot_index (std::size_t): The index `r` of the last knot of the class to remove, with
 ///         `degree + multiplicity <= r <= n` (a knot strictly inside the domain).
 ///     multiplicity (int): The multiplicity `s` of that class, `1 <= s <= degree + 1`.
 ///     num (int): The most removals to attempt. **Load-bearing for memory safety**: see the note.
@@ -1259,12 +1261,14 @@ template <StorageFloat T>
 ///     strictly inside the domain.
 template <StorageFloat T>
 [[nodiscard]] RemovalResult<T> remove_knot_kernel(int degree, std::span<const T> knots,
-                                                  mdview<const T, 2> ctrl, double knot_value,
-                                                  std::size_t knot_index, int multiplicity, int num,
-                                                  double tol,
+                                                  mdview<const T, 2> ctrl, std::size_t knot_index,
+                                                  int multiplicity, int num, double tol,
                                                   RemovalBudget budget = RemovalBudget::fixed,
                                                   const NetOutside<T>& outside = {}) {
   using Index = std::ptrdiff_t;
+  // The value every weight below is formed with: the stored knot, so that all the values a caller
+  // can match it by run the same arithmetic.
+  const auto knot_value = static_cast<double>(knots[knot_index]);
   // The factor each pass multiplies `tol` by; none under a fixed budget, which compares against
   // `tol` itself.
   const std::vector<double> growth =
@@ -1363,10 +1367,10 @@ template <StorageFloat T>
                                               wk[static_cast<std::size_t>(j + order)]);
 
       for (std::size_t d = 0; d < rank; ++d) {
-        // A zero `alpha` here is a division by zero (inf or NaN, not a trap). It needs the knot
-        // value on a knot of an earlier class, or on the next one: the value is within `tol` of its
-        // class and the classes are more than `tol` apart, so it is unreachable for a class found
-        // by `find_knot_index_and_multiplicity` in a space.
+        // A zero `alpha` here is a division by zero (inf or NaN, not a trap). It needs the removed
+        // knot equal to a knot of an earlier class, or of the next one: classes are more than the
+        // space's tolerance apart, so it is unreachable for a class found by
+        // `find_knot_index_and_multiplicity` in a space.
         //
         // Each product is a statement of its own, so no multiply-add is contracted: whether a
         // removal is accepted compares a distance of a few units of round-off with a budget of
@@ -1510,7 +1514,8 @@ inline void check_removal_num(std::optional<long long> num) {
 /// Where one call of `remove_knot_1d` runs the kernel, and how many removals it attempts.
 ///
 /// Attributes:
-///     knot_index (std::size_t): The index `r` of the last knot of the class of the value.
+///     knot_index (std::size_t): The index `r` of the last knot of the class of the value; the
+///         removal is computed with `knots[r]`, not with the value.
 ///     multiplicity (int): The multiplicity `s` of that class.
 ///     num (int): The removals to attempt, `min(s, degree)` or fewer.
 struct RemovalSite {
@@ -1519,7 +1524,9 @@ struct RemovalSite {
   int num = 0;
 };
 
-/// Locate the knot a removal targets, refuse a value the kernel cannot remove, and cap the count.
+/// Locate the knot a removal targets, refuse one the kernel cannot remove, and cap the count.
+///
+/// Once the knot is located, the value only names it in the messages.
 ///
 /// Args:
 ///     knot (const Knot&): The knot at an index, `0 <= i < size`.
@@ -1541,14 +1548,16 @@ template <StorageFloat T, std::invocable<std::size_t> Knot>
                                        double tol_space) {
   const auto [r, s] = locate_knot_class<T>(knot, size, knot_value, tol_space);
 
-  // Boundary knots of the domain cannot be removed.
+  // Boundary knots of the domain cannot be removed. The knot compared is the stored one the kernel
+  // would remove, not the value, so every value that selects a knot is refused or served alike.
+  const auto stored = static_cast<double>(knot(r));
   const auto p = static_cast<std::size_t>(degree);
   const auto domain_lo = static_cast<double>(knot(p));
   const auto domain_hi = static_cast<double>(knot(size - p - 1));
-  if (std::abs(knot_value - domain_lo) <= tol_space) {
+  if (std::abs(stored - domain_lo) <= tol_space) {
     throw value_error("Cannot remove boundary knot " + py_repr(knot_value) + " (domain start).");
   }
-  if (std::abs(knot_value - domain_hi) <= tol_space) {
+  if (std::abs(stored - domain_hi) <= tol_space) {
     throw value_error("Cannot remove boundary knot " + py_repr(knot_value) + " (domain end).");
   }
   // The kernel reads control rows `r - degree - num .. r`: only a class strictly between the class
@@ -1593,7 +1602,9 @@ template <StorageFloat T, std::invocable<std::size_t> Knot>
 ///     knots (std::span<const T>): Knot vector, `n + degree + 2` entries.
 ///     degree (int): Polynomial degree.
 ///     ctrl (mdview<const T, 2>): Control points, extents `(n + 1, rank)`.
-///     knot_value (double): The knot value to remove.
+///     knot_value (double): The knot value to remove. It selects a stored knot within `tol_space`,
+///         and the removal is refused or computed with that knot (`detail::remove_knot_kernel`
+///         says which copy), so all the values that select one knot give one result.
 ///     num (std::optional<long long>): The most removals; no value removes as many as possible, up
 ///         to the multiplicity capped at the degree.
 ///     tol_space (double): Absolute parametric tolerance for the knot comparisons.
@@ -1609,11 +1620,11 @@ template <StorageFloat T, std::invocable<std::size_t> Knot>
 ///     RemovalResult<T>: The new knots, control points and the number of removals.
 ///
 /// Raises:
-///     value_error: `num < 1`; `knot_value` is not found in the knot vector; it is a boundary knot
-///         of the domain, or not strictly inside it (a ghost knot of an unclamped vector); its knot
-///         is repeated more than `degree + 1` times (a raw vector, or a space of degree 0, since a
-///         space of positive degree refuses it; the kernel's scratch rows do not reach it); or the
-///         control points do not match the knots.
+///     value_error: `num < 1`; `knot_value` is not found in the knot vector; the knot it selects is
+///         a boundary knot of the domain, or not strictly inside it (a ghost knot of an unclamped
+///         vector); that knot is repeated more than `degree + 1` times (a raw vector, or a space of
+///         degree 0, since a space of positive degree refuses it; the kernel's scratch rows do not
+///         reach it); or the control points do not match the knots.
 template <StorageFloat T>
 [[nodiscard]] RemovalResult<T> remove_knot_1d(std::span<const T> knots, int degree,
                                               mdview<const T, 2> ctrl, double knot_value,
@@ -1625,8 +1636,8 @@ template <StorageFloat T>
   const detail::RemovalSite site =
       detail::removal_site<T>([knots](std::size_t i) { return knots[i]; }, knots.size(), degree,
                               knot_value, num, tol_space);
-  return detail::remove_knot_kernel<T>(degree, knots, ctrl, knot_value, site.knot_index,
-                                       site.multiplicity, site.num, tol_deviation, budget);
+  return detail::remove_knot_kernel<T>(degree, knots, ctrl, site.knot_index, site.multiplicity,
+                                       site.num, tol_deviation, budget);
 }
 
 namespace detail {
@@ -1832,8 +1843,8 @@ class KnotRemovalSweep {
                                 .after_extents = &after_extents_};
 
     RemovalResult<T> removed =
-        remove_knot_kernel<T>(degree_, window_knots, window_ctrl, knot_value, r - lo,
-                              site.multiplicity, site.num, tol_deviation, budget, outside);
+        remove_knot_kernel<T>(degree_, window_knots, window_ctrl, r - lo, site.multiplicity,
+                              site.num, tol_deviation, budget, outside);
     if (removed.removals > 0) {
       knots_.replace_before_gap(lo, std::span<const T>(removed.knots));
       rows_.replace_before_gap(lo, std::span<const T>(removed.ctrl.data(), removed.ctrl.size()));

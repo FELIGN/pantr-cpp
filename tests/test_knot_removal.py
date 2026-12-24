@@ -1349,3 +1349,221 @@ class TestExplicitToleranceIsHonoredDownToItsFloor:
         assert 0.99 * jump_row <= _exact_net_change(fine, loose, r) <= 1.01 * jump_row
         kept = fine.remove_knots(0.25, num=1, tol=0.9 * jump_row)
         assert kept.space.spaces[0].knots.size == knots.size
+
+
+def _values_naming(knot: np.float32 | np.float64, tol: float) -> list[float]:
+    """Return values of ``knot``'s dtype, other than it, that lie within ``tol`` of it.
+
+    They are its two neighbors in the dtype and, on each side, the values at about half the
+    tolerance and at the tolerance.
+    """
+    dtype = type(knot)
+    values: list[float] = []
+    for side in (-1.0, 1.0):
+        values.append(float(np.nextafter(knot, dtype(side * np.inf))))
+        for fraction in (0.5, 1.0):
+            value = dtype(float(knot) + side * fraction * tol)
+            if abs(value - knot) > dtype(tol):  # rounded past the tolerance
+                value = np.nextafter(value, knot)
+            values.append(float(value))
+    assert all(v != float(knot) and abs(dtype(v) - knot) <= dtype(tol) for v in values)
+    return values
+
+
+def _curve_about_a_knot(
+    degree: int,
+    copies: int,
+    dtype: type[np.float32] | type[np.float64],
+    seed: int,
+    *,
+    redundant: bool,
+) -> Bspline:
+    """Build a curve with a random net and ``copies`` of the knot 0.4.
+
+    A redundant knot is inserted into a curve without it; otherwise the net is drawn over the
+    vector that holds it, and the curve needs it.
+    """
+    ends = [0.0] * (degree + 1), [1.0] * (degree + 1)
+    held = [] if redundant else [0.4] * copies
+    knots = np.array([*ends[0], 0.15, *held, 0.7, *ends[1]], dtype=dtype)
+    space = BsplineSpace1D(knots, degree)
+    rng = np.random.default_rng(seed)
+    ctrl = rng.uniform(-1.0, 1.0, (space.num_basis, 3)).astype(dtype)
+    spline = Bspline(BsplineSpace([space]), ctrl)
+    return spline.insert_knots(np.full(copies, 0.4, dtype=dtype)) if redundant else spline
+
+
+class TestRemovalUsesTheStoredKnot:
+    """A removal is computed with the stored knot a value matched, not with the value.
+
+    Regression for issue #226: the blending weights were formed from the requested value, so a
+    value a few ulps from the knot tested the removal of a knot the spline does not have.
+    """
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_a_value_a_few_ulps_off_keeps_a_knot_the_curve_needs(
+        self, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """The issue's reproduction. Oracle: the call that passes the stored value."""
+        knots = np.array([1, 1, 1.005, 1.01, 1.01], dtype)
+        stored = knots[2]
+        off = stored
+        for _ in range(8):
+            off = np.nextafter(off, dtype(2))
+        middle = (float(off) - float(knots[1])) / (float(knots[3]) - float(knots[1]))
+        ctrl = np.array([0, middle, 1], dtype)[:, None]
+        spline = Bspline(BsplineSpace([BsplineSpace1D(knots, 1)]), ctrl)
+
+        by_stored = spline.remove_knots(float(stored))
+        by_off = spline.remove_knots(float(off))
+
+        assert by_stored.space.spaces[0].num_basis == 3
+        assert by_off.space.spaces[0].num_basis == 3
+        np.testing.assert_array_equal(by_off.control_points, by_stored.control_points)
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize(
+        ("degree", "copies"),
+        [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (3, 3), (5, 1), (5, 3), (5, 5)],
+    )
+    @pytest.mark.parametrize("tol", [None, 10.0])
+    @pytest.mark.parametrize("redundant", [True, False])
+    def test_every_value_naming_a_knot_removes_as_the_stored_value_does(
+        self,
+        dtype: type[np.float32] | type[np.float64],
+        degree: int,
+        copies: int,
+        tol: float | None,
+        redundant: bool,
+    ) -> None:
+        """Every value within the space's tolerance of a knot gives one result, exactly.
+
+        Oracle: the call that passes the stored value. Equality is exact because both calls run
+        the same arithmetic on the same inputs. A redundant knot goes under either ``tol``, and
+        a needed one under the explicit ``tol``, which exceeds what removing it moves.
+        """
+        for seed in range(4):
+            spline = _curve_about_a_knot(degree, copies, dtype, seed, redundant=redundant)
+            space = spline.space.spaces[0]
+            knot = dtype(0.4)
+            assert np.count_nonzero(space.knots == knot) == copies
+            expected = spline.remove_knots(float(knot), tol=tol)
+            if redundant or tol is not None:
+                assert expected.space.spaces[0].knots.size < space.knots.size, f"seed {seed}"
+
+            for value in _values_naming(knot, space.tolerance):
+                result = spline.remove_knots(value, tol=tol)
+
+                message = f"seed {seed}, value {value!r}, stored knot {float(knot)!r}"
+                np.testing.assert_array_equal(
+                    result.space.spaces[0].knots, expected.space.spaces[0].knots, err_msg=message
+                )
+                np.testing.assert_array_equal(
+                    result.control_points, expected.control_points, err_msg=message
+                )
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_unequal_copies_of_a_knot_give_one_result(
+        self, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """With ``snap_knots=False`` the copies can differ; every value naming them still agrees.
+
+        Oracle: the call that passes the first copy, the one the class is matched by. The other
+        values include the last copy.
+        """
+        first = dtype(0.4)
+        last = np.nextafter(np.nextafter(first, dtype(1)), dtype(1))
+        knots = np.array([0, 0, 0, 0, 0.15, first, last, 0.7, 1, 1, 1, 1], dtype=dtype)
+        space = BsplineSpace1D(knots, 3, snap_knots=False)
+        assert space.knots[5] != space.knots[6]
+        for seed in range(4):
+            rng = np.random.default_rng(seed)
+            ctrl = rng.uniform(-1.0, 1.0, (space.num_basis, 3)).astype(dtype)
+            spline = Bspline(BsplineSpace([space]), ctrl)
+            expected = spline.remove_knots(float(first), tol=10.0)
+            assert expected.space.spaces[0].knots.size == knots.size - 2, f"seed {seed}"
+
+            for value in [float(last), *_values_naming(first, space.tolerance)]:
+                result = spline.remove_knots(value, tol=10.0)
+
+                message = f"seed {seed}, value {value!r}"
+                np.testing.assert_array_equal(
+                    result.space.spaces[0].knots, expected.space.spaces[0].knots, err_msg=message
+                )
+                np.testing.assert_array_equal(
+                    result.control_points, expected.control_points, err_msg=message
+                )
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_unequal_copies_of_a_knot_are_removed_as_the_last_one(
+        self, dtype: type[np.float32] | type[np.float64]
+    ) -> None:
+        """With ``snap_knots=False`` the first copy removed is the last one stored.
+
+        Oracle: the same net over the vector whose two copies both equal the last one. The weights
+        of one removal read the knot removed and no other copy, so both calls run the same
+        arithmetic, and the control points are compared exactly.
+        """
+        ends = [0.0] * 4, [1.0] * 4
+        first = dtype(0.4)
+        plain = BsplineSpace1D(np.array([*ends[0], 0.15, 0.7, *ends[1]], dtype=dtype), 3)
+        last = dtype(float(first) + 0.9 * plain.tolerance)
+        unequal, equal = (
+            BsplineSpace1D(
+                np.array([*ends[0], 0.15, copy, last, 0.7, *ends[1]], dtype=dtype),
+                3,
+                snap_knots=False,
+            )
+            for copy in (first, last)
+        )
+        assert unequal.knots[5] == first
+        assert unequal.knots[6] == last
+        ctrl = np.random.default_rng(226).uniform(-1.0, 1.0, (unequal.num_basis, 3)).astype(dtype)
+
+        result = Bspline(BsplineSpace([unequal]), ctrl).remove_knots(float(first), num=1, tol=10.0)
+        expected = Bspline(BsplineSpace([equal]), ctrl).remove_knots(float(last), num=1, tol=10.0)
+
+        assert result.space.spaces[0].knots[5] == first
+        assert result.space.spaces[0].knots.size == unequal.knots.size - 1
+        np.testing.assert_array_equal(result.control_points, expected.control_points)
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize("degree", [1, 2, 3, 5])
+    @pytest.mark.parametrize("repeated", [False, True])
+    @pytest.mark.parametrize("tol", [None, 10.0])
+    def test_a_knot_next_to_the_domain_end_is_not_refused_for_the_value(
+        self,
+        dtype: type[np.float32] | type[np.float64],
+        degree: int,
+        repeated: bool,
+        tol: float | None,
+    ) -> None:
+        """A value that matches an interior knot is not refused for lying near the domain end too.
+
+        The knot is one and a half tolerances below the end, so some values are within the
+        tolerance of both, and match the knot. Oracle: the call that passes the stored value.
+        """
+        ends = [0.0] * (degree + 1), [1.0] * (degree + 1)
+        plain = BsplineSpace1D(np.array([*ends[0], 0.5, *ends[1]], dtype=dtype), degree)
+        knot = dtype(1.0 - 1.5 * plain.tolerance)
+        copies = max(2, degree) if repeated else 1
+        knots = np.array([*ends[0], 0.5, *([knot] * copies), *ends[1]], dtype=dtype)
+        space = BsplineSpace1D(knots, degree)
+        assert np.count_nonzero(space.knots == knot) == copies
+        rng = np.random.default_rng(226)
+        ctrl = rng.uniform(-1.0, 1.0, (space.num_basis, 3)).astype(dtype)
+        spline = Bspline(BsplineSpace([space]), ctrl)
+        values = _values_naming(knot, space.tolerance)
+        assert any(1.0 - value <= space.tolerance for value in values)
+
+        expected = spline.remove_knots(float(knot), tol=tol)
+        for value in values:
+            result = spline.remove_knots(value, tol=tol)
+            np.testing.assert_array_equal(
+                result.space.spaces[0].knots, expected.space.spaces[0].knots, err_msg=repr(value)
+            )
+            np.testing.assert_array_equal(
+                result.control_points, expected.control_points, err_msg=repr(value)
+            )
+        with pytest.raises(ValueError, match=r"Cannot remove boundary knot 1\.0 \(domain end\)"):
+            spline.remove_knots(1.0, tol=tol)

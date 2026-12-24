@@ -1044,7 +1044,10 @@ class Bspline:
                 B-splines, a sequence of length ``dim`` where each element is a
                 1D array-like of knot values to remove in that direction, or
                 ``None`` to skip that direction. At least one direction must
-                have a non-empty array of knot values.
+                have a non-empty array of knot values. A value selects a stored knot
+                within the space's ``tolerance``, and the removal is computed with that
+                knot, not with the value; where the knot's copies are stored unequal
+                (``snap_knots=False``), the first removal is computed with the last of them.
             num (int | None): Maximum number of removals per distinct knot
                 value. ``None`` (default) removes as many as possible (up to
                 the current multiplicity, capped at the degree).
@@ -1052,8 +1055,7 @@ class Bspline:
                 the B-spline's own physical units (projected coordinates, for a rational
                 B-spline). The first copy of a knot removed in a call changes the control
                 net (the knot inserted back), and so the B-spline, by at most ``tol``, up
-                to round-off and any difference between the value in ``knot_values`` and
-                the stored knot. It goes whenever the removal that leaves one control point
+                to round-off. It goes whenever the removal that leaves one control point
                 unmatched changes the net by at most ``tol - floor``: the change is the root
                 sum of squares over the ``n`` control points tested at once, and ``floor``
                 is that of ``None`` below, its ``scale`` the larger of the nets' with and

@@ -1396,3 +1396,149 @@ TEST_CASE_TEMPLATE("knot removal: repeated copies graded on their change leave i
     }
   }
 }
+
+TEST_CASE_TEMPLATE("knot removal: a value a few ulps off keeps a knot the curve needs", T, double,
+                   float) {
+  // The reproduction of issue #226, at both entry points (`remove_knot_1d` and the sweep). Oracle:
+  // the removal asked with the stored knot. The middle control value is the one that would make the
+  // knot redundant if it were the requested value, so a removal computed with that value takes it.
+  const std::vector<double> knots = {1.0, 1.0, 1.005, 1.01, 1.01};
+  const auto stored = static_cast<T>(knots[2]);
+  T off = stored;
+  for (int i = 0; i < 8; ++i) {
+    off = std::nextafter(off, T{2});
+  }
+  const auto lo = static_cast<double>(static_cast<T>(knots[1]));
+  const auto hi = static_cast<double>(static_cast<T>(knots[3]));
+  const std::vector<T> cp = cast_all<T>({0.0, (static_cast<double>(off) - lo) / (hi - lo), 1.0});
+  const bs::Bspline<T> b(bspline_test::space_of<T>({Dir{knots, 1}}), sp(cp), false);
+  const double floor = bs::roundoff_deviation_floor<T>(b.control_points(), 1, 1, 1);
+  const bs::RemovalBudget budget = bs::RemovalBudget::roundoff_floor;
+
+  for (const double value : {static_cast<double>(stored), static_cast<double>(off)}) {
+    CAPTURE(value);
+    for (const OneAtATime<T>& result : {one_at_a_time<T>(b, {value}, std::nullopt, floor, budget),
+                                        swept<T>(b, {value}, std::nullopt, floor, budget)}) {
+      CHECK(result.refusal.empty());
+      CHECK(result.removals == std::vector<int>{0});
+      CHECK(result.knots == knots_of<T>(b, 0));
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("knot removal: every value naming a knot removes as the stored knot does", T,
+                   double, float) {
+  // Oracle: the removal asked with the stored knot, at each entry point. The comparisons are exact:
+  // both calls run the same arithmetic on the same inputs. The values are `double`, as the entry
+  // points take them, so for a `float` spline they include values no `float` holds. The knot is far
+  // enough along the vector that the sweep's window starts inside it, where the knot's index in the
+  // window differs from its index in the vector.
+  std::vector<double> interior;
+  for (int i = 1; i <= 16; ++i) {
+    interior.push_back(static_cast<double>(i) / 17.0);
+  }
+  const double target = 0.9;
+  for (const int p : {1, 2, 3, 5}) {
+    for (const int copies : {1, (std::max)(2, p)}) {
+      for (const bool redundant : {true, false}) {
+        CAPTURE(p);
+        CAPTURE(copies);
+        CAPTURE(redundant);
+        const unsigned seed = 226U + static_cast<unsigned>(10 * p + copies);
+        CAPTURE(seed);
+        const std::vector<double> added(static_cast<std::size_t>(copies), target);
+        std::vector<double> with_target = interior;
+        if (!redundant) {
+          with_target.insert(with_target.end(), added.begin(), added.end());
+          std::sort(with_target.begin(), with_target.end());
+        }
+        const bs::Bspline<T> drawn = bspline_test::scaled<T>(
+            make_spline<T>({{clamped(p, with_target), p}}, 2, false, seed), 1.0 / 3.0);
+        const bs::Bspline<T> b = redundant ? insert_in<T>(drawn, 0, added) : drawn;
+        const double tol_space = b.space().spaces()[0].tolerance();
+        const auto stored = static_cast<double>(static_cast<T>(target));
+        const std::vector<double> values = {
+            std::nextafter(stored, 0.0), std::nextafter(stored, 1.0), stored - 0.9 * tol_space,
+            stored - 0.5 * tol_space,    stored + 0.5 * tol_space,    stored + 0.9 * tol_space};
+        const double floor = bs::roundoff_deviation_floor<T>(b.control_points(), 2, p, 1);
+
+        for (const auto& budgeted : {std::pair{1.0e9, bs::RemovalBudget::fixed},
+                                     std::pair{floor, bs::RemovalBudget::roundoff_floor}}) {
+          const double tol = budgeted.first;
+          const bs::RemovalBudget budget = budgeted.second;
+          CAPTURE(tol);
+          const OneAtATime<T> one = one_at_a_time<T>(b, {stored}, std::nullopt, tol, budget);
+          const OneAtATime<T> sweep = swept<T>(b, {stored}, std::nullopt, tol, budget);
+          REQUIRE(one.removals.size() == 1);
+          REQUIRE(sweep.removals.size() == 1);
+          // Something is removed, but for a needed knot under the default floor.
+          if (redundant || budget == bs::RemovalBudget::fixed) {
+            CHECK(one.removals[0] >= 1);
+          }
+          for (const double value : values) {
+            CAPTURE(value);
+            const OneAtATime<T> one_off = one_at_a_time<T>(b, {value}, std::nullopt, tol, budget);
+            const OneAtATime<T> sweep_off = swept<T>(b, {value}, std::nullopt, tol, budget);
+            CHECK(one_off.removals == one.removals);
+            CHECK(one_off.knots == one.knots);
+            CHECK(one_off.ctrl == one.ctrl);
+            CHECK(sweep_off.removals == sweep.removals);
+            CHECK(sweep_off.knots == sweep.knots);
+            CHECK(sweep_off.ctrl == sweep.ctrl);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("knot removal: a value near a domain end is judged by the knot it matches", T,
+                   double, float) {
+  // Oracle: the removal asked with the stored knot, or the refusal of the domain end itself. The
+  // knot is one and a half tolerances from an end, so a value halfway between is within the
+  // tolerance of both, and matches the lower one: the interior knot at the domain's end, the
+  // boundary knot at its start. The comparisons are exact: both calls run the same arithmetic on
+  // the same inputs.
+  const int p = 2;
+  const double tol_space =
+      bspline_test::space_of<T>({Dir{clamped(p, {0.5}), p}}).spaces()[0].tolerance();
+  for (const bool at_end : {true, false}) {
+    CAPTURE(at_end);
+    const double knot = at_end ? 1.0 - 1.5 * tol_space : 1.5 * tol_space;
+    const std::vector<double> interior =
+        at_end ? std::vector<double>{0.5, knot} : std::vector<double>{knot, 0.5};
+    const bs::Bspline<T> b = make_spline<T>({{clamped(p, interior), p}}, 2, false, 226U);
+    REQUIRE(b.space().spaces()[0].tolerance() == tol_space);
+    REQUIRE(static_cast<double>(static_cast<T>(knot)) == knot);
+    const double between = at_end ? 1.0 - 0.75 * tol_space : 0.75 * tol_space;
+    const double beyond = at_end ? knot - 0.75 * tol_space : knot + 0.75 * tol_space;
+    const auto remove = [&b](bool sweep, double value) {
+      return sweep ? swept<T>(b, {value}, std::nullopt, 1.0e9, bs::RemovalBudget::fixed)
+                   : one_at_a_time<T>(b, {value}, std::nullopt, 1.0e9, bs::RemovalBudget::fixed);
+    };
+    for (const bool sweep : {false, true}) {
+      CAPTURE(sweep);
+      const OneAtATime<T> stored = remove(sweep, knot);
+      CHECK(stored.refusal.empty());
+      CHECK(stored.removals == std::vector<int>{1});
+      std::vector<double> same = {beyond};
+      if (at_end) {
+        same.push_back(between);
+      } else {
+        CHECK(remove(sweep, between).refusal ==
+              "Cannot remove boundary knot " + pantr::py_repr(between) + " (domain start).");
+      }
+      for (const double value : same) {
+        CAPTURE(value);
+        const OneAtATime<T> off = remove(sweep, value);
+        CHECK(off.refusal.empty());
+        CHECK(off.removals == stored.removals);
+        CHECK(off.knots == stored.knots);
+        CHECK(off.ctrl == stored.ctrl);
+      }
+      const double end = at_end ? 1.0 : 0.0;
+      CHECK(remove(sweep, end).refusal == "Cannot remove boundary knot " + pantr::py_repr(end) +
+                                              (at_end ? " (domain end)." : " (domain start)."));
+    }
+  }
+}

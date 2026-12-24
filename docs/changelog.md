@@ -1562,6 +1562,15 @@
   in a separate package; until then pantr has none of its own.
 
 ### Fixed
+- **`Bspline.remove_knots` computes a removal with the stored knot a value matches, not with the
+  value** (issue #226). A value within the space's tolerance of a knot, but not equal to it, tested
+  the removal of a knot the B-spline does not have, so it could remove a knot the curve needs, with
+  `tol=None` too, and change it. Values that match one stored knot now give the same result;
+  where a knot's copies are stored unequal (`snap_knots=False`), the first removal is computed with
+  the last copy. The refusal of a boundary knot reads the stored knot too: a value that matches an
+  interior knot is no longer refused for lying within the tolerance of the domain end as well.
+  Which knot a value matches is unchanged. The C++ `pantr::bspline::detail::remove_knot_kernel` no
+  longer takes the knot value.
 - **`quasi_interpolate_thb_spline_distributed` gives the serial coefficients whatever the
   partition** (issue #225). Where two leaf cells were equally near a function's target point, a
   rank could sample another one than `quasi_interpolate_thb_spline` does, so a few coefficients
