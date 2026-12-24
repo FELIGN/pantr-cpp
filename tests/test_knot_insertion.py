@@ -1144,6 +1144,135 @@ class TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps:
         assert self._max_change(bsp, refined, 4001) <= bound
 
 
+class TestInsertIntoAnUnsnappedClass:
+    """Inserting into a class of distinct stored knots keeps the knots in order (#227).
+
+    A space built with ``snap_knots=False`` can hold distinct knots within its tolerance of each
+    other. A value inserted among them is stored as the nearest of them, the lower on a tie, so the
+    knots stay sorted, every original one is kept and the control points are an exact refinement.
+    The oracles are the exact knot vector, by hand or as a sorted union, and the input spline, which
+    an insertion does not change: the two are compared at the knots, inside the class and between,
+    against the bound of :class:`TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps`.
+    """
+
+    @staticmethod
+    def _assert_same_spline(before: Bspline, after: Bspline) -> None:
+        """Check that ``after`` evaluates to ``before``, at the knots and between them.
+
+        Args:
+            before (Bspline): The input spline.
+            after (Bspline): The refined spline.
+        """
+        space = before.space.spaces[0]
+        dtype = before.control_points.dtype
+        lo, hi = space.domain
+        inside = space.knots[(space.knots >= lo) & (space.knots <= hi)]
+        beside = np.concatenate([np.nextafter(inside, lo), np.nextafter(inside, hi)])
+        t = np.concatenate([np.linspace(lo, hi, 201, dtype=dtype), inside, beside])
+        bound = 64.0 * float(np.finfo(dtype).eps) * float(np.max(np.abs(before.control_points)))
+        change = float(np.max(np.abs(after.evaluate(t) - before.evaluate(t))))
+        assert change <= bound
+
+    @pytest.mark.parametrize(
+        ("value", "stored"),
+        [
+            (0.5, 0.5),
+            (0.5 + 1e-15, 0.5 + 1e-15),
+            (0.5 + 1.2e-15, 0.5 + 1e-15),
+            (0.5 + 2e-16, 0.5),
+            (0.5 - 2e-16, 0.5),
+        ],
+    )
+    def test_a_value_is_stored_as_the_nearest_knot_of_its_class(
+        self, value: float, stored: float
+    ) -> None:
+        """The issue's space takes each stored knot, a value above both, between and below."""
+        knots = np.array([0, 0, 0, 0.5, 0.5 + 1e-15, 1, 1, 1])
+        space = BsplineSpace1D(knots, 2, snap_knots=False)
+        assert space.knots[4] - space.knots[3] <= space.tolerance, "the premise: one class"
+        bsp = Bspline(BsplineSpace([space]), np.arange(5.0)[:, None])
+
+        refined = bsp.insert_knots([value])
+
+        want = np.sort(np.append(knots, stored))
+        np.testing.assert_array_equal(refined.space.spaces[0].knots, want)
+        np.testing.assert_array_equal(space.insert_knots([value]).knots, want)
+        self._assert_same_spline(bsp, refined)
+
+    @pytest.mark.parametrize("degree", [2, 3])
+    def test_a_periodic_space_takes_the_second_knot_of_a_class(self, degree: int) -> None:
+        """A periodic direction, refined in open form, accepts the value and stays periodic.
+
+        Closing the open form stores each class as its first knot, so the knots are only checked
+        for order, and the spline against the tolerance of the other periodic insertions here.
+        """
+        uniform = create_uniform_periodic_knots(6, degree, degree - 1, (0.0, 1.0), np.float64)
+        value = float(uniform[degree + 3]) + 1e-15
+        space = BsplineSpace1D(
+            np.sort(np.append(uniform, value)), degree, periodic=True, snap_knots=False
+        )
+        assert value in space.knots, "the premise: the second knot is stored apart"
+        rng = np.random.default_rng(2)
+        bsp = Bspline(BsplineSpace([space]), rng.standard_normal((space.num_basis, 1)))
+
+        refined = bsp.insert_knots([value])
+
+        assert refined.space.spaces[0].periodic
+        assert np.all(np.diff(refined.space.spaces[0].knots) >= 0.0)
+        t = np.append(np.linspace(0.0, 1.0, 201), space.knots[degree : -degree - 1])
+        np.testing.assert_allclose(refined.evaluate(t), bsp.evaluate(t), rtol=0.0, atol=1e-12)
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize("seed", range(20))
+    def test_random_classes_keep_every_knot_in_order(
+        self, dtype: type[np.floating], seed: int
+    ) -> None:
+        """Random spaces with two or three knots in one tolerance, and values inside the class.
+
+        Each insertion returns sorted knots that hold every original one, or refuses in a message
+        naming the values, exactly where the class would hold more than ``degree + 1`` knots.
+        """
+        rng = np.random.default_rng([227, seed])
+        accepted = 0
+        for _ in range(20):
+            degree = int(rng.integers(1, 6))
+            start = float(rng.choice([0.0, -3.0, 100.0]))
+            ends = np.array([start, start + 1.0], dtype=dtype)
+            tol = BsplineSpace1D(np.repeat(ends, degree + 1), degree).tolerance
+            first = dtype(start + rng.uniform(0.3, 0.7))
+            spacing = np.abs(np.spacing(first))
+            steps = int(tol / float(spacing))
+            width = int(rng.integers(2, steps + 1))
+            offsets = [0, width] if rng.integers(2) else [0, int(rng.integers(1, width)), width]
+            members = np.array([first + dtype(k) * spacing for k in offsets], dtype=dtype)
+            others = np.array([start + 0.125, start + 0.875], dtype=dtype)
+            knots = np.sort(np.concatenate([np.repeat(ends, degree + 1), others, members]))
+            if len(members) > degree + 1:
+                continue
+            space = BsplineSpace1D(knots, degree, snap_knots=False)
+            np.testing.assert_array_equal(space.knots, knots)
+            assert members[-1] - members[0] <= space.tolerance, "the premise: one class"
+            ctrl = rng.uniform(-1.0, 1.0, (space.num_basis, 2)).astype(dtype)
+            bsp = Bspline(BsplineSpace([space]), ctrl)
+            count = int(rng.integers(1, 4))
+            picks = rng.integers(0, width + 1, count)
+            values = np.array([first + dtype(k) * spacing for k in picks], dtype=dtype)
+
+            if len(members) + count > degree + 1:
+                with pytest.raises(ValueError, match="maximum multiplicity") as info:
+                    bsp.insert_knots(values)
+                assert all(str(v) in str(info.value) for v in values), str(info.value)
+                continue
+            refined = bsp.insert_knots(values)
+            nearest = [members[int(np.argmin(np.abs(members - v)))] for v in values]
+            np.testing.assert_array_equal(
+                refined.space.spaces[0].knots, np.sort(np.concatenate([knots, nearest]))
+            )
+            self._assert_same_spline(bsp, refined)
+            accepted += 1
+        assert accepted > 0, "the premise: some insertions are accepted"
+
+
 class TestPeriodicBsplineSubdivide:
     """Test that Bspline.subdivide preserves periodicity and geometry."""
 
