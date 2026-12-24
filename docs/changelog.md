@@ -395,6 +395,9 @@
   (`sys.getswitchinterval()`), as the other calls that never use the thread pool do. They held it
   for the whole call, however large the input. `BsplineSpace1D.insert_knots` and `subdivide` build
   the new space inside the call that releases it.
+- **`Bezier.compose` with a one-dimensional inner map, and `multiply` of Beziers and B-splines, are
+  faster** (issue #21): each row of binomial coefficients is formed once per product, by one
+  recurrence along the row, where every coefficient ran a recurrence of its own.
 - **A tensor-product grid's `collect_cell_bounds`, `cell_quadrature` and `partition_grid`, and
   `cell_quadrature` with a cell selection on a hierarchical grid, release the GIL when long**: from
   a fixed amount of work, about the default switch interval (`sys.getswitchinterval()`), as the
