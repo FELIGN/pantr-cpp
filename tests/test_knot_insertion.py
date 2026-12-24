@@ -1150,6 +1150,8 @@ class TestInsertIntoAnUnsnappedClass:
     A space built with ``snap_knots=False`` can hold distinct knots within its tolerance of each
     other. A value inserted among them is stored as the nearest of them, the lower on a tie, so the
     knots stay sorted, every original one is kept and the control points are an exact refinement.
+    That holds for a non-periodic space only: refining a periodic one
+    keeps only the first knot of each class.
     The oracles are the exact knot vector, by hand or as a sorted union, and the input spline, which
     an insertion does not change: the two are compared at the knots, inside the class and between,
     against the bound of :class:`TestInsertKnotsKeepsTheSplineWhereTheSpaceSnaps`.
@@ -1200,14 +1202,16 @@ class TestInsertIntoAnUnsnappedClass:
         self._assert_same_spline(bsp, refined)
 
     @pytest.mark.parametrize("degree", [2, 3])
-    def test_a_periodic_space_takes_the_second_knot_of_a_class(self, degree: int) -> None:
-        """A periodic direction, refined in open form, accepts the value and stays periodic.
+    def test_a_periodic_space_stores_a_class_as_its_first_knot(self, degree: int) -> None:
+        """A periodic direction accepts the second knot of a class and loses it.
 
-        Closing the open form stores each class as its first knot, so the knots are only checked
-        for order, and the spline against the tolerance of the other periodic insertions here.
+        Closing the refined open form stores each class as its first knot. This pins that known
+        limit on the knots inside the domain. The spline is not compared, since it is not preserved
+        in general.
         """
         uniform = create_uniform_periodic_knots(6, degree, degree - 1, (0.0, 1.0), np.float64)
-        value = float(uniform[degree + 3]) + 1e-15
+        first = float(uniform[degree + 3])
+        value = first + 1e-15
         space = BsplineSpace1D(
             np.sort(np.append(uniform, value)), degree, periodic=True, snap_knots=False
         )
@@ -1218,9 +1222,11 @@ class TestInsertIntoAnUnsnappedClass:
         refined = bsp.insert_knots([value])
 
         assert refined.space.spaces[0].periodic
-        assert np.all(np.diff(refined.space.spaces[0].knots) >= 0.0)
-        t = np.append(np.linspace(0.0, 1.0, 201), space.knots[degree : -degree - 1])
-        np.testing.assert_allclose(refined.evaluate(t), bsp.evaluate(t), rtol=0.0, atol=1e-12)
+        for knots in (refined.space.spaces[0].knots, space.insert_knots([value]).knots):
+            inside = knots[(knots >= 0.0) & (knots <= 1.0)]
+            np.testing.assert_array_equal(
+                inside, np.sort(np.append(uniform[degree:-degree], [first, first]))
+            )
 
     @pytest.mark.parametrize("dtype", [np.float64, np.float32])
     @pytest.mark.parametrize("seed", range(20))

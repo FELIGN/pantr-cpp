@@ -916,15 +916,17 @@ class Bspline:
                 Repeated values in an array insert the same knot multiple times.
                 A value within the direction's tolerance of an existing knot is
                 that knot: its multiplicity is raised and its value kept. In a
-                space built with ``snap_knots=False``, which can hold several
-                knots within the tolerance of each other, it is the nearest one.
+                non-periodic direction built with ``snap_knots=False``, which can
+                hold several knots within the tolerance of each other, it is the
+                nearest one.
 
         Returns:
             Bspline: New B-spline with the same geometry and refined knot vectors. Each
-                direction's space keeps its ``tolerance``. A periodic direction to be
-                refined stores knots within the tolerance of each other, as only
-                ``snap_knots=False`` keeps apart, as the first of them, which can move
-                the spline.
+                direction's space keeps its ``tolerance``. The geometry can change in
+                a periodic direction whose space, built with ``snap_knots=False``,
+                holds distinct knots within the tolerance of each other: refining it,
+                at any value, stores them all as the first of them, and the values of
+                the spline at those knots can change by much more than rounding.
 
         Raises:
             ValueError: If the sequence length does not match ``dim`` (multi-dim case).

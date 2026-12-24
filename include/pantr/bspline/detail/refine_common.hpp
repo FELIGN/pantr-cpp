@@ -198,11 +198,11 @@ template <StorageFloat T>
 /// is the nearest one and every class of the result holds one value.
 ///
 /// A class of a space built without snapping can hold several values. The nearest is the knot a
-/// bound of `restrict` or `split` is taken as too (`snap_to_knot`), and a value equal to a held
-/// member stays that member. The result is sorted: a value goes to one of the two held members
-/// around it, so it passes neither, and of two values between the same two the greater never goes
-/// to the lower while the lesser goes to the upper, since the rounded distances are monotone in the
-/// value.
+/// bound of `restrict` or `split` away from the domain ends is taken as too (`snap_to_knot`), and a
+/// value equal to a held member stays that member. The result is sorted: a value goes to one of the
+/// two held members around it, so it passes neither, and of two values between the same two the
+/// greater never goes to the lower while the lesser goes to the upper, since the rounded distances
+/// are monotone in the value.
 ///
 /// Args:
 ///     merged (std::vector<T>&): `knots` with the inserted knots merged in by `std::merge` (an

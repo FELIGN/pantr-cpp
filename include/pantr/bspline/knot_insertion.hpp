@@ -609,7 +609,8 @@ template <StorageFloat T>
 ///
 /// Returns:
 ///     BsplineSpace1D<T>: The refined space, at the input's tolerance, as `insert_knots` keeps
-///         it.
+///         it. Refining a periodic space stores each knot class as its first knot, so the result
+///         does not hold the other distinct knots of a class, which only an unsnapped space has.
 ///
 /// Raises:
 ///     value_error: As `insert_knots` refuses the direction, the refusals that read the control
@@ -664,8 +665,9 @@ template <StorageFloat T>
 ///         the direction's tolerance of an existing knot is that knot (as
 ///         `compute_inserted_knot_vector`), and every direction keeps its tolerance. A periodic
 ///         direction is closed by `to_periodic_1d`, which stores each knot class as its first knot:
-///         where only an unsnapped space holds distinct knots in a class, the others move to it,
-///         by up to the tolerance, and the spline with them.
+///         where a class holds distinct knots, as only an unsnapped space has, the others move to
+///         it, wherever the values are inserted, and the spline is not preserved in general. Its
+///         values at the knots of such a class can change by much more than rounding.
 ///
 /// Raises:
 ///     value_error: `new_knots.size() != dim` ("new_knots sequence length ..."); every direction is

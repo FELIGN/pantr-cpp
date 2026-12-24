@@ -1054,15 +1054,15 @@ class BsplineSpace1D:
                 exceed ``degree + 1``.  Repeated values in ``new_knots`` insert
                 that knot multiple times in one call.  A value within the
                 tolerance of an existing knot is that knot: its multiplicity is
-                raised and its value kept.  In a space built with
-                ``snap_knots=False``, which can hold several knots within the
-                tolerance of each other, it is the nearest one.
+                raised and its value kept.  In a non-periodic space built
+                with ``snap_knots=False``, which can hold several knots within
+                the tolerance of each other, it is the nearest one.
 
         Returns:
             BsplineSpace1D: New space with the inserted knots, at this space's
-                :attr:`tolerance`. A periodic space stores knots within the
-                tolerance of each other, as only ``snap_knots=False`` keeps apart,
-                as the first of them.
+                :attr:`tolerance`. Where a periodic space, built with
+                ``snap_knots=False``, holds distinct knots within the tolerance of
+                each other, the result holds the first of them in place of each.
 
         Raises:
             ValueError: If ``new_knots`` is empty.
