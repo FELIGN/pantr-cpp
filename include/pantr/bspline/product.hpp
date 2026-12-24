@@ -637,16 +637,16 @@ template <StorageFloat T, std::invocable<const linalg::RowMatrix<T>&> Solve>
 ///
 /// Issue #190 truncated each block at numpy's cutoff for the block's size, `lstsq_rcond(k, k)`,
 /// smaller since `k < n`, keeping the directions whose singular values fall between the two. In
-/// one converted direction the whole system's cutoff leaves the values within a few rounding
-/// errors of the block-size cutoff's on uniform operands of high degree. In two converted
-/// directions the block-size cutoff cost them (issue #223): `double` products unclamped in both
-/// directions of high degree, with random coefficients, missed the suite's `multiply` tolerance on
-/// more seeds and by more, with far larger coefficients, than with the whole system's cutoff,
-/// which misses it on about as many seeds as the previous release did (observed). That the loss
-/// is the rounding of the right-hand side amplified along a pair of kept directions by the product
-/// of their two singular values' reciprocals, one from each direction, is inferred. Singular
-/// values lie close to the cutoff on some operands, so which side one falls on can change with
-/// the number of intervals, the rounding of the knots or the SVD.
+/// one converted direction both cutoffs leave the values of uniform operands of high degree at
+/// rounding level, the whole system's at most a few tens of rounding errors farther (observed).
+/// In two converted directions the block-size cutoff cost them (issue #223): `double` products
+/// unclamped in both directions of high degree, with random coefficients, missed the suite's
+/// `multiply` tolerance on more seeds and by more, with far larger coefficients, than with the
+/// whole system's cutoff, which misses it on about as many seeds as the previous release did
+/// (observed). That the loss is the rounding of the right-hand side amplified along a pair of kept
+/// directions by the product of their two singular values' reciprocals, one from each direction,
+/// is inferred. Singular values lie close to the cutoff on some operands, so which side one falls
+/// on can change with the number of intervals, the rounding of the knots or the SVD.
 ///
 /// The floor `eps(T)` binds in `float`, and is a heuristic that serves one class of operands at
 /// the cost of another (issue #190), observed rather than derived. A direction kept at singular
