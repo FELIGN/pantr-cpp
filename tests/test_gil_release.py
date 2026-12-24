@@ -2115,8 +2115,9 @@ def test_product_bound_is_above_the_estimate(kind: str) -> None:
     """The bound that tells a short product is at least the estimate it stands in for.
 
     Oracle: the order the two must keep, on random operands of one to three directions. Bug caught:
-    a bound that misses a factor or a knot, which calls a long product short and holds the GIL
-    through it, unseen by a case far above the threshold.
+    a bound the estimate passes, which calls a long product short and holds the GIL through it. The
+    operands are small, so a bound a little too low can still pass here:
+    ``test_product_bound_is_the_hand_count`` pins its value.
     """
     seed = 2105
     rng = np.random.default_rng(seed)
@@ -2128,6 +2129,40 @@ def test_product_bound_is_above_the_estimate(kind: str) -> None:
         if kind == "rational":
             estimates = [derivative_rational_ops(f, d) for d in range(dim)]
             assert derivative_rational_ops_bound(f) >= max(estimates), (seed, case)
+
+
+@pytest.mark.parametrize(
+    ("bound", "expected"),
+    [
+        # 4 and 6 knots between the ends, so 10 breakpoints per direction, each repeated 7 times in
+        # degree 6 with k = 6: 11^2 elements, an extent of 7 + 10 * 7, 10 * 6 * 7 rotations. Two
+        # products.
+        pytest.param(
+            lambda: multiply_ops_bound(
+                _spline(3, [5, 5], 3, periodic=True), _spline(3, [7, 7], 3, periodic=True)
+            ),
+            2
+            * (
+                11**2 * (2 * 3 * 16**2 + 3 * (2 * 16 + 49) + 256)
+                + 2 * 4 * (10 * 6 * 7**2 + 10 * 6 * 7 * 3 * (7 + 10 * 7))
+            ),
+            id="multiply, periodic surfaces",
+        ),
+        # Twice the 4 interior knots of a curve of 5 intervals, counted likewise. Three products.
+        pytest.param(
+            lambda: derivative_rational_ops_bound(_rational_spline([5], 3)),
+            3 * (9 * (2 * 3 * 16 + 3 * (4 + 4 + 7) + 256) + 4 * (8 * 6 * 7**2 + 8 * 6 * 7 * 3)),
+            id="rational derivative, a clamped curve",
+        ),
+    ],
+)
+def test_product_bound_is_the_hand_count(bound: Callable[[], float], expected: int) -> None:
+    """The bounds that tell a short product are the counts their documentation gives.
+
+    Oracle: hand counts, as ``test_product_estimate_is_the_hand_count``. Bug caught: a breakpoint,
+    copy or product left out of the bound, which only a product near the threshold would show.
+    """
+    assert bound() == expected
 
 
 @pytest.mark.parametrize(("degree", "intervals"), [(3, [4, 4]), (2, [1, 1, 1])])

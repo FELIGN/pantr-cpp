@@ -400,7 +400,7 @@
 - **`Bezier.compose` with a one-dimensional inner map, and `Bezier.multiply`, are faster** (issue
   #21): each row of binomial coefficients is formed once per product, by one recurrence along the
   row, where every coefficient ran a recurrence of its own. The gain grows with the degree; with an
-  inner map of degree 1 and an outer of degree 4 or less, the allocation of the rows makes `compose`
+  inner map of degree 1 and an outer of low degree, the allocation of the rows makes `compose`
   slightly slower.
 - **A tensor-product grid's `collect_cell_bounds`, `cell_quadrature` and `partition_grid`, and
   `cell_quadrature` with a cell selection on a hierarchical grid, release the GIL when long**: from
