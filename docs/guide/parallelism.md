@@ -123,9 +123,10 @@ the fits, projections and quasi-interpolants, a tensor-product grid's `collect_c
 mapping of the rule in a hierarchical grid's `cell_quadrature` without one, the tree of any grid's
 first `query_aabb` or `cell_bvh`, which is built serially, the B-spline refinements and
 modifications (`insert_knots`, `subdivide`, `restrict`, `split`, `to_open_bspline`, `to_periodic`,
-`elevate_degree`, `reduce_degree`, `remove_knots`, a non-rational B-spline's `derivative`, and
-`BsplineSpace1D.insert_knots` and `subdivide`), and the CAD constructions `make_compat`,
-`create_ruled`, `create_revolution`, `create_coons_surface`, `create_coons_volume` and `join`)
+`elevate_degree`, `reduce_degree`, `remove_knots`, `derivative`, and
+`BsplineSpace1D.insert_knots` and `subdivide`), `Bspline.multiply`, and the CAD constructions
+`make_compat`, `create_ruled`, `create_revolution`, `create_coons_surface`, `create_coons_volume`
+and `join`)
 release it only when they are long. The CAD primitives (`create_line`, `create_circle`,
 `create_bilinear`, `create_trilinear`) build a handful of control points and keep it. Several
 Python threads then run PaNTr kernels concurrently, as in this pattern. A call that releases the GIL does so on every platform the wheels
@@ -137,6 +138,10 @@ The estimates bound the work from below, and the one for a degree reduction's fi
 exact operator is conservative: it counts only the assembly of the Gram matrices, so a cold
 reduction of middle degree can keep the GIL for its whole first call. `Bspline.reduce_degree` does
 not count that build at all.
+The estimate of `Bspline.multiply`, and of a rational B-spline's `derivative`, which counts the
+products it forms, leaves out opening the operands and converting the product to a periodic or
+unclamped direction, so a call that spends its time there can keep the GIL for longer than the
+threshold.
 The estimates of `make_compat`, and of `create_ruled` and `join`, which count its work as part of
 theirs, count beside elevation, opening and dtype widening only the search that merges the inputs'
 knot classes and the knots they can show are missing from an input; those of `create_coons_surface`

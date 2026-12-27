@@ -37,8 +37,7 @@ namespace detail {
 ///     NdArray<T>: The coefficients of the product, extents `(*(p + q) + 1, 1)`.
 ///
 /// Note:
-///     Inputs are assumed to be correct (no validation performed), `p + q <= bincoeff_max_n`
-///     included for the 1D kernel.
+///     Inputs are assumed to be correct (no validation performed).
 template <StorageFloat T>
 [[nodiscard]] NdArray<T> scalar_product(const NdArray<T>& a, const NdArray<T>& b,
                                         bool use_1d_kernel) {
@@ -138,11 +137,12 @@ template <StorageFloat T>
 /// A 1D `inner` forms its products with the scalar 1D kernel, whose binomial coefficients
 /// `C(r, k)` run up to the full composed degree `r = sum(outer degrees) * inner degree`: the
 /// powers of the inner map climb to `outer degree[d] * inner degree`, and the cross-direction
-/// products multiply the per-direction functions together. The exact-integer binomial kernel
-/// wraps silently past `bincoeff_max_n`, so the envelope is checked on the composed degree. It is
-/// *multiplicative* in the operands, which makes it bind at far lower degrees than that of degree
-/// elevation: an outer of degree 6 composed with an inner of degree 11 already asks for `C(66,
-/// k)`. Two configurations are exempt:
+/// products multiply the per-direction functions together. A composed degree past
+/// `bincoeff_max_n`, the envelope of the exact-integer kernel `bincoeff`, is refused, as in the
+/// previous release; `fill_binomial_row`, which forms these coefficients, does not wrap there. The
+/// envelope is *multiplicative* in the operands, which makes it bind at far lower degrees than that
+/// of degree elevation: an outer of degree 6 composed with an inner of degree 11 already asks for
+/// `C(66, k)`. Two configurations are exempt:
 ///
 ///   - An inner map of several directions takes `bernstein_product_nd`, whose binomials come from
 ///     `binomial_double` and cannot wrap.

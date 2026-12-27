@@ -1,0 +1,169 @@
+{
+ "protocol": {
+  "k": 10,
+  "repeats": 30,
+  "threads": [
+   1,
+   8
+  ],
+  "cpus": "0-7",
+  "ranks": 1,
+  "mpiexec": null,
+  "reference": "before",
+  "argv": [
+   "benchmarks/compare.py",
+   "--out-dir",
+   "<absolute path>",
+   "--side",
+   "before=<before src>",
+   "--side",
+   "after=<after src>",
+   "--reference",
+   "before",
+   "--k",
+   "10",
+   "--threads",
+   "1",
+   "8",
+   "--cpus",
+   "0-7",
+   "--filter",
+   "^S2\\.bezier_multiply_rational\\.p8"
+  ]
+ },
+ "sides": {
+  "before": {
+   "commit": "c791992a5d49bdcd6b675c2e0848e04f2b2b1658",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": null,
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  },
+  "after": {
+   "commit": "81bf0cda1f90f59934f902f527dedd1539c29108",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": null,
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  }
+ },
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Gold 6148 CPU @ 2.40GHz",
+  "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+  "affinity": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "governor": "schedutil"
+ },
+ "cases": {
+  "S2.bezier_multiply_rational.p8@t1": {
+   "what": {
+    "before": "multiply, rational degree-8 curves, rank 2",
+    "after": "multiply, rational degree-8 curves, rank 2"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 5876.503959462292,
+     "range_ns": 181.8066666666664,
+     "process_medians_ns": [
+      5808.041818181819,
+      5960.993710691824,
+      5933.353159851302,
+      5833.356655290103,
+      5887.342519685039,
+      5989.848484848485,
+      5912.202797202797,
+      5854.714521452145,
+      5865.665399239544,
+      5860.341155234657
+     ]
+    },
+    "after": {
+     "statistic_ns": 3920.043590901273,
+     "range_ns": 115.81095800524918,
+     "process_medians_ns": [
+      3871.5983412322275,
+      3855.525,
+      3926.2034120734907,
+      3914.5540935672516,
+      3872.2200557103065,
+      3931.9529085872573,
+      3884.597222222222,
+      3950.0768261964736,
+      3925.533088235294,
+      3971.3359580052493
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S2.bezier_multiply_rational.p8@t8": {
+   "what": {
+    "before": "multiply, rational degree-8 curves, rank 2",
+    "after": "multiply, rational degree-8 curves, rank 2"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 5947.828790726817,
+     "range_ns": 297.23559322033907,
+     "process_medians_ns": [
+      5964.757510729614,
+      5962.37030075188,
+      5933.287280701755,
+      5971.309963099631,
+      6108.0,
+      5810.764406779661,
+      5971.8601532567045,
+      5835.946808510638,
+      5848.689252336449,
+      5881.399659863946
+     ]
+    },
+    "after": {
+     "statistic_ns": 3918.397872960373,
+     "range_ns": 86.4388811079989,
+     "process_medians_ns": [
+      3890.681216931217,
+      3894.3533007334963,
+      3920.352564102564,
+      3916.443181818182,
+      3912.875730994152,
+      3977.120098039216,
+      3943.589285714286,
+      3906.0626506024096,
+      3957.873873873874,
+      3923.9043126684637
+     ],
+     "flagged": false
+    }
+   }
+  }
+ }
+}

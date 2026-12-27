@@ -1,0 +1,333 @@
+{
+ "protocol": {
+  "k": 10,
+  "repeats": 30,
+  "threads": [
+   1,
+   8
+  ],
+  "cpus": "0-7",
+  "ranks": 1,
+  "mpiexec": null,
+  "reference": "before",
+  "argv": [
+   "benchmarks/compare.py",
+   "--out-dir",
+   "<absolute path>",
+   "--side",
+   "before=<before src>",
+   "--side",
+   "after=<after src>",
+   "--reference",
+   "before",
+   "--k",
+   "10",
+   "--threads",
+   "1",
+   "8",
+   "--cpus",
+   "0-7",
+   "--filter",
+   "^S7\\.detect_interfaces"
+  ]
+ },
+ "sides": {
+  "before": {
+   "commit": "fe830f1c301ecf14831153f4dd9b58769548359a",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": null,
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  },
+  "after": {
+   "commit": "a5cada833b1c487a51f97c3b3f9fd1842f862b01-dirty",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": null,
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  }
+ },
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Gold 6148 CPU @ 2.40GHz",
+  "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+  "affinity": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "governor": "schedutil"
+ },
+ "cases": {
+  "S7.detect_interfaces.tiny@t1": {
+   "what": {
+    "before": "detect_interfaces, 1 x 2 patches",
+    "after": "detect_interfaces, 1 x 2 patches"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 11499.773521790841,
+     "range_ns": 10911.58725319396,
+     "process_medians_ns": [
+      11118.960365853658,
+      11857.871710526317,
+      11490.832278481012,
+      11385.574193548387,
+      11174.653846153846,
+      22030.54761904762,
+      11508.71476510067,
+      11673.523489932886,
+      11250.228658536585,
+      11647.360759493671
+     ]
+    },
+    "after": {
+     "statistic_ns": 11029.442523986132,
+     "range_ns": 9906.627980268568,
+     "process_medians_ns": [
+      20631.786516853932,
+      11027.54746835443,
+      11049.729032258065,
+      11176.396774193548,
+      10725.158536585364,
+      11481.330578512396,
+      10977.031746031746,
+      11010.65868263473,
+      11031.337579617833,
+      10909.44578313253
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S7.detect_interfaces.medium@t1": {
+   "what": {
+    "before": "detect_interfaces, 4 x 4 patches",
+    "after": "detect_interfaces, 4 x 4 patches"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 298166.39285714284,
+     "range_ns": 9137.428571428522,
+     "process_medians_ns": [
+      297027.5714285714,
+      299494.0,
+      300953.85714285716,
+      298456.7857142857,
+      294646.0,
+      297876.0,
+      297593.35714285716,
+      294466.7142857143,
+      299981.64285714284,
+      303604.14285714284
+     ]
+    },
+    "after": {
+     "statistic_ns": 251981.4375,
+     "range_ns": 10586.791666666686,
+     "process_medians_ns": [
+      255829.25,
+      251443.6875,
+      250327.55555555556,
+      253438.625,
+      252926.6875,
+      260022.125,
+      252519.1875,
+      250524.375,
+      249758.375,
+      249435.3333333333
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S7.detect_interfaces.large@t1": {
+   "what": {
+    "before": "detect_interfaces, 8 x 8 patches",
+    "after": "detect_interfaces, 8 x 8 patches"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 3254058.25,
+     "range_ns": 290822.0,
+     "process_medians_ns": [
+      3236799.0,
+      3287726.5,
+      3174131.5,
+      3246796.5,
+      3262571.0,
+      3297026.5,
+      3423875.0,
+      3133053.0,
+      3261320.0,
+      3240757.5
+     ]
+    },
+    "after": {
+     "statistic_ns": 2467434.75,
+     "range_ns": 171274.0,
+     "process_medians_ns": [
+      2449317.0,
+      2350449.5,
+      2491781.0,
+      2433567.0,
+      2503549.5,
+      2488426.5,
+      2447590.5,
+      2496823.0,
+      2332275.5,
+      2485552.5
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S7.detect_interfaces.tiny@t8": {
+   "what": {
+    "before": "detect_interfaces, 1 x 2 patches",
+    "after": "detect_interfaces, 1 x 2 patches"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 11383.786927575908,
+     "range_ns": 10544.50941160067,
+     "process_medians_ns": [
+      11371.155487804877,
+      11396.418367346938,
+      11459.75,
+      11090.909638554218,
+      11112.12893081761,
+      11150.641975308641,
+      11599.057823129253,
+      11584.961267605635,
+      21556.420454545456,
+      11011.911042944786
+     ]
+    },
+    "after": {
+     "statistic_ns": 11302.533210761496,
+     "range_ns": 10217.015969607317,
+     "process_medians_ns": [
+      11395.243150684932,
+      20984.471590909092,
+      10767.455621301775,
+      11326.57251908397,
+      10847.96129032258,
+      11278.493902439024,
+      12068.436241610738,
+      20760.94382022472,
+      10807.520467836257,
+      10965.031055900621
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S7.detect_interfaces.medium@t8": {
+   "what": {
+    "before": "detect_interfaces, 4 x 4 patches",
+    "after": "detect_interfaces, 4 x 4 patches"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 297962.21428571426,
+     "range_ns": 12005.92857142858,
+     "process_medians_ns": [
+      297530.7857142857,
+      301408.64285714284,
+      303470.0714285714,
+      298393.64285714284,
+      293091.5714285714,
+      295946.7142857143,
+      295979.0,
+      305097.5,
+      296157.7142857143,
+      298871.85714285716
+     ]
+    },
+    "after": {
+     "statistic_ns": 255514.28125,
+     "range_ns": 214828.6777777778,
+     "process_medians_ns": [
+      260467.5625,
+      464319.4,
+      251973.875,
+      260721.0625,
+      256047.9375,
+      250860.9375,
+      252871.0625,
+      255726.9375,
+      249490.72222222222,
+      255301.625
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S7.detect_interfaces.large@t8": {
+   "what": {
+    "before": "detect_interfaces, 8 x 8 patches",
+    "after": "detect_interfaces, 8 x 8 patches"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 1205908.75,
+     "range_ns": 37017.25,
+     "process_medians_ns": [
+      1221244.25,
+      1217736.0,
+      1191346.75,
+      1210143.5,
+      1201674.0,
+      1200264.5,
+      1200409.5,
+      1228364.0,
+      1198346.0,
+      1211497.5
+     ]
+    },
+    "after": {
+     "statistic_ns": 1016343.875,
+     "range_ns": 72178.0,
+     "process_medians_ns": [
+      1037924.0,
+      1017946.75,
+      1004836.0,
+      1048261.75,
+      1038016.75,
+      1012852.5,
+      976083.75,
+      1014741.0,
+      1014048.3333333333,
+      1018140.5
+     ],
+     "flagged": false
+    }
+   }
+  }
+ }
+}

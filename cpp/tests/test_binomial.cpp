@@ -124,3 +124,27 @@ TEST_CASE("binomial: binomial_double edge cases and errors") {
   CHECK_THROWS_WITH_AS(static_cast<void>(pantr::binomial_double(1030, 515)),
                        "int too large to convert to float", std::overflow_error);
 }
+
+TEST_CASE("binomial: binomial_row holds the values of binomial_double at every entry") {
+  // Rows whose recurrence stays exact, the first ones past 2^53 (57) and past 64 bits (68), rows a
+  // recurrence run past 2^53 gets wrong while its product still fits 64 bits at first (91, 179,
+  // 309, 747), and the largest whose entries all fit a double (1029). `binomial_double` is itself
+  // held to Pascal's triangle and to Python's math.comb above.
+  std::vector<std::size_t> rows;
+  for (std::size_t n = 0; n <= 75; ++n) {
+    rows.push_back(n);
+  }
+  rows.insert(rows.end(), {91, 179, 200, 309, 747, 1029});
+  for (const std::size_t n : rows) {
+    CAPTURE(n);
+    const std::vector<double> row = pantr::binomial_row(n);
+    REQUIRE(row.size() == n + 1);
+    for (std::size_t k = 0; k <= n; ++k) {
+      CAPTURE(k);
+      CHECK(row[k] == pantr::binomial_double(static_cast<long long>(n), static_cast<long long>(k)));
+    }
+  }
+  // The middle entries of a longer row pass the largest double.
+  CHECK_THROWS_WITH_AS(static_cast<void>(pantr::binomial_row(1030)),
+                       "int too large to convert to float", std::overflow_error);
+}

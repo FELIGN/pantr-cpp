@@ -8,11 +8,14 @@
 #include "pantr/core/exact_rational.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pantr {
 
@@ -142,6 +145,53 @@ inline void check_bincoeff_envelope(long long n, std::string_view what) {
     throw std::overflow_error("int too large to convert to float");
   }
   return rounded;
+}
+
+/// Write the row `C(n, 0), ..., C(n, n)`, each entry the value `binomial_double` gives.
+///
+/// The recurrence `C(n, k) = C(n, k - 1) * (n - k + 1) / k` runs once over half the row, one
+/// product and one quotient per entry where a call per entry takes `min(k, n - k)` of each, and the
+/// other half is its mirror image. Its running value is an integer, so every division is exact.
+/// While that value is at most `2^53` it converts to `double` exactly, and the next product, below
+/// `2^53 n`, fits in 64 bits for `n <= 2048`; the entries past the first value above `2^53`, and
+/// every entry of a longer row, come from `binomial_double`.
+///
+/// Args:
+///     row (std::span<double>): The `n + 1` coefficients, at least one; overwritten.
+///
+/// Raises:
+///     std::overflow_error: An entry rounds beyond the largest `double`.
+inline void fill_binomial_row(std::span<double> row) {
+  constexpr std::uint64_t two_pow_53 = std::uint64_t{1} << 53;
+  constexpr std::size_t max_n = 2048;  // 2^53 * 2048 = 2^64 bounds the product, strictly for k >= 2
+  const std::size_t n = row.size() - 1;
+  std::uint64_t value = 1;
+  bool exact = n <= max_n;
+  for (std::size_t k = 0; k <= n / 2; ++k) {
+    if (exact && k > 0) {
+      value = value * static_cast<std::uint64_t>(n - k + 1) / static_cast<std::uint64_t>(k);
+      exact = value <= two_pow_53;
+    }
+    row[k] = exact ? static_cast<double>(value)
+                   : binomial_double(static_cast<long long>(n), static_cast<long long>(k));
+    row[n - k] = row[k];
+  }
+}
+
+/// Compute the row `C(n, 0), ..., C(n, n)`, as `fill_binomial_row` writes it.
+///
+/// Args:
+///     n (std::size_t): Upper index.
+///
+/// Returns:
+///     std::vector<double>: The `n + 1` coefficients.
+///
+/// Raises:
+///     std::overflow_error: An entry rounds beyond the largest `double`.
+[[nodiscard]] inline std::vector<double> binomial_row(std::size_t n) {
+  std::vector<double> row(n + 1);
+  fill_binomial_row(row);
+  return row;
 }
 
 }  // namespace pantr

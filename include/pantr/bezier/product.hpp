@@ -23,23 +23,11 @@ namespace pantr::bezier {
 
 namespace detail {
 
-/// The binomial coefficients `C(n, 0..n)`, each `binomial_double` rounded once more to `T`.
-template <StorageFloat T>
-[[nodiscard]] std::vector<T> binomials_as(std::size_t n) {
-  std::vector<T> c(n + 1);
-  for (std::size_t i = 0; i <= n; ++i) {
-    c[i] = static_cast<T>(binomial_double(static_cast<long long>(n), static_cast<long long>(i)));
-  }
-  return c;
-}
-
-/// The reciprocals `1 / C(n, 0..n)`, each formed in `double` and rounded to `T`.
-template <StorageFloat T>
-[[nodiscard]] std::vector<T> inverse_binomials_as(std::size_t n) {
-  std::vector<T> c(n + 1);
-  for (std::size_t i = 0; i <= n; ++i) {
-    c[i] =
-        static_cast<T>(1.0 / binomial_double(static_cast<long long>(n), static_cast<long long>(i)));
+/// The reciprocals `1 / C(n, 0..n)`.
+[[nodiscard]] inline std::vector<double> inverse_binomial_row(std::size_t n) {
+  std::vector<double> c = binomial_row(n);
+  for (double& v : c) {
+    v = 1.0 / v;
   }
   return c;
 }
@@ -85,9 +73,9 @@ template <StorageFloat T>
 template <StorageFloat T>
 [[nodiscard]] NdArray<T> product_1d_formula(std::span<const T> f, std::span<const T> g,
                                             std::size_t p, std::size_t q, std::size_t rank) {
-  const std::vector<double> cp = binomials_as<double>(p);
-  const std::vector<double> cq = binomials_as<double>(q);
-  const std::vector<double> inv_cr = inverse_binomials_as<double>(p + q);
+  const std::vector<double> cp = binomial_row(p);
+  const std::vector<double> cq = binomial_row(q);
+  const std::vector<double> inv_cr = inverse_binomial_row(p + q);
   NdArray<T> out({p + q + 1, rank});
   T* d = out.data();
   for (std::size_t i = 0; i <= p; ++i) {
@@ -133,9 +121,9 @@ template <StorageFloat T>
   std::vector<std::vector<double>> inv_binom_r(ndim);
   std::vector<std::size_t> r_ext(ndim);
   for (std::size_t d = 0; d < ndim; ++d) {
-    binom_p[d] = binomials_as<double>(p[d]);
-    binom_q[d] = binomials_as<double>(q[d]);
-    inv_binom_r[d] = inverse_binomials_as<double>(p[d] + q[d]);
+    binom_p[d] = binomial_row(p[d]);
+    binom_q[d] = binomial_row(q[d]);
+    inv_binom_r[d] = inverse_binomial_row(p[d] + q[d]);
     r_ext[d] = p[d] + q[d] + 1;
   }
   const std::vector<double> w_f = outer_product(binom_p);
@@ -310,8 +298,8 @@ template <StorageFloat T>
 ///
 /// One parametric direction (`a_shape` of two extents) uses the 1D formula, more use the
 /// tensor-product formula (`bernstein_product_nd`); the two round differently, and this is the
-/// choice `multiply` makes. Coefficients are formed with `binomial_double`, so they are rounded
-/// once from the exact integers.
+/// choice `multiply` makes. Coefficients are formed with `binomial_row`, whose entries are those
+/// of `binomial_double`, rounded once from the exact integers.
 ///
 /// Args:
 ///     a (std::span<const T>): Control points of the first operand, row-major over `a_shape`.

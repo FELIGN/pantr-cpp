@@ -57,8 +57,8 @@ until the call is long enough to tell, which is at least the floor.
 
 The cases cover the Bezier operations that reach the thread pool, the reductions and fits that run
 exact or dense solves, the grids' serial passes over their cells, and the B-spline refinements,
-modifications and CAD constructions. ``l2_project_bspline`` releases it too but is absent: its
-sum-factorised solves are short beside sampling the user's function, so the call does not tell a
+modifications, products and CAD constructions. ``l2_project_bspline`` releases it too but is absent:
+its sum-factorised solves are short beside sampling the user's function, so the call does not tell a
 held GIL from a released one.
 
 A short call keeps the GIL: releasing it while another thread is CPU-bound costs the caller about
@@ -87,7 +87,11 @@ from pantr._ext import ext
 from pantr._testing import (
     GIL_RELEASE_MIN_OPS,
     derivative_keep_degree_ops,
+    derivative_rational_ops,
+    derivative_rational_ops_bound,
     elevate_degree_ops,
+    multiply_ops,
+    multiply_ops_bound,
     oslo_rows,
     reduction_cache_clear,
 )
@@ -655,6 +659,24 @@ def _on_spline(
     return setup
 
 
+def _rational_spline(
+    intervals: list[int], rank: int, *, periodic: bool = False, continuity: int | None = None
+) -> Bspline:
+    """A rational cubic B-spline of uniform knots, of ``rank`` coordinates beside the weight."""
+    space = create_uniform_space(3, intervals, continuity=continuity, periodic=periodic)
+    return Bspline(space, _rng().random((*space.num_basis, rank + 1)) + 0.5, is_rational=True)
+
+
+def _rational_derivative(intervals: int, *, rank: int = 3) -> _Setup:
+    """Differentiate a rational cubic surface, of ``rank`` without the weight, in direction 0."""
+
+    def setup() -> Callable[[], object]:
+        b = _rational_spline([intervals, intervals], rank)
+        return lambda: b.derivative(0)
+
+    return setup
+
+
 def _to_periodic(intervals: int, continuity: int | None = None) -> _Setup:
     """Convert the open form of a periodic cubic curve back to periodic form."""
 
@@ -1007,6 +1029,18 @@ SETUPS: dict[str, _Sized] = {
     "derivative keep_degree": lambda s: _on_spline(
         3, [897, 897], 3 * s, lambda b: b.derivative(0, keep_degree=True)
     ),
+    # ``product_ops`` for two bicubic surfaces, elements and projection both counted: 45^2 elements
+    # of 2 * 3 * 16^2 + 3 * (2 * 16 + 49) + 256, and per direction 44 breakpoints of
+    # 4 * 2 * 3 * (3 + 3 * (7 + 44 * 4)): 5.3e6.
+    "Bspline.multiply": lambda s: _on_spline(3, [45, 45], 3 * s, lambda b: b.multiply(b)),
+    # At high degree the projection's QR dominates, cubic in the degree: per interior knot,
+    # 4 * 15 * 16 * (16 + 3) for the degree-32 square of a degree-16 curve, where an element counts
+    # 2 * 3 * 17^2 + 3 * (2 * 17 + 33) + 256: 4.5e6. Counting the elements alone, 4.8e5, would keep
+    # the GIL.
+    "Bspline.multiply degree 16": lambda s: _on_spline(16, [220 * s], 3, lambda b: b.multiply(b)),
+    # As Bspline.multiply, once with one column for the square of the weight and twice with the
+    # rank's for the two products of the numerator: 5.4e6.
+    "rational derivative": lambda s: _rational_derivative(30, rank=3 * s),
     # refinement_ops for the 800 in-domain knots the coarser degree-7 one lacks:
     # 9021 * (1607 * 8 - 56).
     "refine_to_common_space_1d": lambda s: _refine_to_common(7, 800, 1600, 3000, rank=3 * s),
@@ -1730,6 +1764,8 @@ SHORT_CALLS: dict[str, _Setup] = {
     "derivative keep_degree": _on_spline(
         3, [88, 88], 3, lambda b: b.derivative(0, keep_degree=True)
     ),
+    "Bspline.multiply": _on_spline(3, [11, 11], 3, lambda b: b.multiply(b)),
+    "rational derivative": _rational_derivative(8, rank=2),
     # Knots that do not nest: each receives about 120, the estimate counts the one of difference.
     "refine_to_common_space_1d": _refine_to_common(3, 120, 121, 97),
     "make_compat": _make_compat((3, [100, 100]), (3, [101, 101])),
@@ -1945,6 +1981,200 @@ def test_a_refused_elevation_estimates_no_work(name: str) -> None:
     b = build()
     assert refused(b) == 0.0
     assert accepted(b) >= GIL_RELEASE_MIN_OPS
+
+
+def _other_domain() -> Bspline:
+    """The cubic surface of 60 by 60 intervals and rank 3, on the domain [0, 1] x [0, 2]."""
+    space = create_uniform_space(3, [60, 60], domain=[(0.0, 1.0), (0.0, 2.0)])
+    return Bspline(space, _rng().random((*space.num_basis, 3)))
+
+
+# As ``_REFUSED_ESTIMATES``, for the products: the estimate of a refused call and that of the same
+# call one argument away from the refusal. The Python wrapper refuses some of these before the
+# binding sees them, and a refusal is too short for ``SHORT_CALLS`` to tell a GIL released
+# around it.
+_REFUSED_PRODUCT_ESTIMATES: dict[str, Callable[[], tuple[float, float]]] = {
+    "multiply, another rank": lambda: (
+        multiply_ops(_spline(3, [60, 60], 3), _spline(3, [60, 60], 2)),
+        multiply_ops(_spline(3, [60, 60], 3), _spline(3, [60, 60], 3)),
+    ),
+    "multiply, another dimension": lambda: (
+        multiply_ops(_spline(3, [60, 60], 3), _spline(3, [60], 3)),
+        multiply_ops(_spline(3, [60, 60], 3), _spline(3, [60, 60], 3)),
+    ),
+    "multiply, another domain": lambda: (
+        multiply_ops(_spline(3, [60, 60], 3), _other_domain()),
+        multiply_ops(_other_domain(), _other_domain()),
+    ),
+    # Of degree 0, one copy of the seam is already discontinuous, and so is the product's.
+    "multiply, a discontinuous periodic seam": lambda: (
+        multiply_ops(
+            _spline(3, [90, 90], 3, periodic=True), _spline(0, [90, 90], 3, periodic=True)
+        ),
+        multiply_ops(
+            _spline(3, [90, 90], 3, periodic=True), _spline(1, [90, 90], 3, periodic=True)
+        ),
+    ),
+    "derivative, not rational": lambda: (
+        derivative_rational_ops(_spline(3, [60, 60], 4), 0),
+        derivative_rational_ops(_rational_spline([60, 60], 3), 0),
+    ),
+    "derivative, direction out of range": lambda: (
+        derivative_rational_ops(_rational_spline([60, 60], 3), 2),
+        derivative_rational_ops(_rational_spline([60, 60], 3), 1),
+    ),
+    "derivative, a C^0 periodic seam": lambda: (
+        derivative_rational_ops(_rational_spline([60, 60], 3, periodic=True, continuity=0), 0),
+        derivative_rational_ops(_rational_spline([60, 60], 3, periodic=True), 0),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(_REFUSED_PRODUCT_ESTIMATES))
+def test_a_refused_product_estimates_no_work(name: str) -> None:
+    """A product refused before any work estimates none; the accepted one reaches the threshold.
+
+    Oracle: the refusals ``multiply_ops`` and ``derivative_rational_ops``
+    (``bindings/src/bspline_product.cpp``) document as counting no work; the accepted call beside
+    each shows that the input would release the GIL. Bug caught: an estimate that counts the work of
+    a refused call, or reads the second operand past its last direction.
+    """
+    refused, accepted = _REFUSED_PRODUCT_ESTIMATES[name]()
+    assert refused == 0.0
+    assert accepted >= GIL_RELEASE_MIN_OPS
+
+
+@pytest.mark.parametrize(
+    ("estimate", "expected"),
+    [
+        # 45^2 elements and 2 * 44 breakpoints, as the "Bspline.multiply" entry of SETUPS counts.
+        pytest.param(
+            lambda: multiply_ops(_spline(3, [45, 45], 3), _spline(3, [45, 45], 3)),
+            45**2 * (2 * 3 * 16**2 + 3 * (2 * 16 + 49) + 256)
+            + 2 * 44 * (4 * 2 * 3 * (3 + 3 * (7 + 44 * 4))),
+            id="multiply",
+        ),
+        # A curve of 5 cubic intervals: 4 breakpoints of multiplicity 4 in degree 6, so k = 2. The
+        # weight is a second product, of one column.
+        pytest.param(
+            lambda: multiply_ops(_rational_spline([5], 3), _rational_spline([5], 3)),
+            5 * (2 * 3 * 16 + 3 * (4 + 4 + 7) + 256)
+            + 4 * (4 * 2 * 3 * (3 + 3))
+            + 5 * (2 * 16 + (4 + 4 + 7) + 256)
+            + 4 * (4 * 2 * 3 * (3 + 1)),
+            id="rational multiply",
+        ),
+        # The same curve: the weight's square, then two products whose breakpoints have
+        # multiplicity 5, so k = 1.
+        pytest.param(
+            lambda: derivative_rational_ops(_rational_spline([5], 3), 0),
+            5 * (2 * 16 + (4 + 4 + 7) + 256)
+            + 4 * (4 * 2 * 3 * (3 + 1))
+            + 2 * (5 * (2 * 3 * 16 + 3 * (4 + 4 + 7) + 256) + 4 * (4 * 1 * 2 * (2 + 3))),
+            id="rational derivative",
+        ),
+    ],
+)
+def test_product_estimate_is_the_hand_count(estimate: Callable[[], float], expected: int) -> None:
+    """The estimates of the products are the operations counted by hand from their documentation.
+
+    Oracle: hand counts of the elements' coefficient pairs, box copies and buffers, and of the
+    Givens rotations of the projection, each an integer a float64 holds exactly. Bug caught: a term
+    lost or miscounted (the weight's product, the repeated knot of a derivative factor, the
+    projection), which a long call sized well above the threshold does not show.
+    """
+    assert estimate() == expected
+
+
+def _product_operand(rng: np.random.Generator, kind: str, dim: int, rank: int) -> Bspline:
+    """A random B-spline of small random degrees and knots, its ends as ``kind`` says.
+
+    A clamped or rational one may repeat an interior knot up to ``degree + 1`` times.
+    """
+    spaces = []
+    for _ in range(dim):
+        p = int(rng.integers(0, 5))
+        n = int(rng.integers(1, 9))
+        if kind in ("periodic", "unclamped"):
+            p = max(p, 1)
+            n = max(n, 2 * p + 2)
+            knots = np.arange(-p, n + p + 1) / n
+        else:
+            mults = rng.integers(1, p + 2, n - 1)
+            interior = np.repeat(np.arange(1, n) / n, mults)
+            knots = np.concatenate([np.zeros(p + 1), interior, np.ones(p + 1)])
+        spaces.append(BsplineSpace1D(knots, p, periodic=kind == "periodic"))
+    space = BsplineSpace(spaces)
+    rational = kind == "rational"
+    ctrl = rng.random((*space.num_basis, rank + rational)) + 0.5
+    return Bspline(space, ctrl, is_rational=rational)
+
+
+@pytest.mark.parametrize("kind", ["clamped", "rational", "periodic", "unclamped"])
+def test_product_bound_is_above_the_estimate(kind: str) -> None:
+    """The bound that tells a short product is at least the estimate it stands in for.
+
+    Oracle: the order the two must keep, on random operands of one to three directions. Bug caught:
+    a bound the estimate passes, which calls a long product short and holds the GIL through it. The
+    operands are small, so a bound a little too low can still pass here:
+    ``test_product_bound_is_the_hand_count`` pins its value.
+    """
+    seed = 2105
+    rng = np.random.default_rng(seed)
+    for case in range(150):
+        dim = int(rng.integers(1, 4))
+        rank = int(rng.integers(1, 4))
+        f, g = (_product_operand(rng, kind, dim, rank) for _ in range(2))
+        assert multiply_ops_bound(f, g) >= multiply_ops(f, g) > 0.0, (seed, case)
+        if kind == "rational":
+            estimates = [derivative_rational_ops(f, d) for d in range(dim)]
+            assert derivative_rational_ops_bound(f) >= max(estimates), (seed, case)
+
+
+@pytest.mark.parametrize(
+    ("bound", "expected"),
+    [
+        # 4 and 6 knots between the ends, so 10 breakpoints per direction, each repeated 7 times in
+        # degree 6 with k = 6: 11^2 elements, an extent of 7 + 10 * 7, 10 * 6 * 7 rotations. Two
+        # products.
+        pytest.param(
+            lambda: multiply_ops_bound(
+                _spline(3, [5, 5], 3, periodic=True), _spline(3, [7, 7], 3, periodic=True)
+            ),
+            2
+            * (
+                11**2 * (2 * 3 * 16**2 + 3 * (2 * 16 + 49) + 256)
+                + 2 * 4 * (10 * 6 * 7**2 + 10 * 6 * 7 * 3 * (7 + 10 * 7))
+            ),
+            id="multiply, periodic surfaces",
+        ),
+        # Twice the 4 interior knots of a curve of 5 intervals, counted likewise. Three products.
+        pytest.param(
+            lambda: derivative_rational_ops_bound(_rational_spline([5], 3)),
+            3 * (9 * (2 * 3 * 16 + 3 * (4 + 4 + 7) + 256) + 4 * (8 * 6 * 7**2 + 8 * 6 * 7 * 3)),
+            id="rational derivative, a clamped curve",
+        ),
+    ],
+)
+def test_product_bound_is_the_hand_count(bound: Callable[[], float], expected: int) -> None:
+    """The bounds that tell a short product are the counts their documentation gives.
+
+    Oracle: hand counts, as ``test_product_estimate_is_the_hand_count``. Bug caught: a breakpoint,
+    copy or product left out of the bound, which only a product near the threshold would show.
+    """
+    assert bound() == expected
+
+
+@pytest.mark.parametrize(("degree", "intervals"), [(3, [4, 4]), (2, [1, 1, 1])])
+def test_product_bound_tells_a_small_net_short(degree: int, intervals: list[int]) -> None:
+    """A small surface or volume product is told short by the bound, without its mesh.
+
+    Oracle: the estimates of these products are orders of magnitude below the threshold. Bug caught:
+    a bound that counts the end knots as breakpoints, whose elements then grow with the power of the
+    dimension, so that no surface is told short.
+    """
+    b = _spline(degree, intervals, 3)
+    assert multiply_ops_bound(b, b) < GIL_RELEASE_MIN_OPS
 
 
 # How many times as long as the refusal of an elevation by one the refusal of ``_MANY_STEPS`` may

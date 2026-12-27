@@ -36,7 +36,9 @@ module.
   estimates of them (:func:`elevation_work_estimate`, :class:`ElevationWork`), and the estimates
   ``elevate_degree`` and the degree-keeping derivative release the GIL on
   (:func:`elevate_degree_ops`, :func:`derivative_keep_degree_ops`), which no timing can read on a
-  loaded host.
+  loaded host. Likewise those of ``Bspline.multiply`` and the rational derivative, and the upper
+  bounds that tell a short call without them (:func:`multiply_ops`, :func:`derivative_rational_ops`,
+  :func:`multiply_ops_bound`, :func:`derivative_rational_ops_bound`).
 - The knot-removal helpers behind ``Bspline.remove_knots``: the control-point scale, the round-off
   floor, the stacked-point count, the homogeneous tolerance and the knot-class lookup.
 - The Bezier, Lagrange and cardinal extraction operators and the cardinal intervals of a raw knot
@@ -683,6 +685,67 @@ def derivative_keep_degree_ops(b: Bspline, direction: int) -> float:
         else _t.derivative_keep_degree_ops_f32
     )
     return float(fn(b._h, direction))
+
+
+def multiply_ops(f: Bspline, g: Bspline) -> float:
+    """The work estimate on which ``Bspline.multiply`` releases the GIL.
+
+    Args:
+        f (Bspline): The first operand.
+        g (Bspline): The second operand, of the same dtype.
+
+    Returns:
+        float: The estimated operations, compared with the release threshold.
+    """
+    fn: Any = _t.multiply_ops if f.dtype == np.float64 else _t.multiply_ops_f32
+    return float(fn(f._h, g._h))
+
+
+def multiply_ops_bound(f: Bspline, g: Bspline) -> float:
+    """The upper bound of :func:`multiply_ops` by which ``Bspline.multiply`` tells a short call.
+
+    Args:
+        f (Bspline): The first operand.
+        g (Bspline): The second operand, of the same dtype.
+
+    Returns:
+        float: The bound, read off the degrees and the numbers of knots.
+    """
+    fn: Any = _t.multiply_ops_bound if f.dtype == np.float64 else _t.multiply_ops_bound_f32
+    return float(fn(f._h, g._h))
+
+
+def derivative_rational_ops(b: Bspline, direction: int) -> float:
+    """The work estimate on which a rational B-spline's ``derivative`` releases the GIL.
+
+    Args:
+        b (Bspline): The B-spline.
+        direction (int): The direction of the derivative.
+
+    Returns:
+        float: The estimated operations, compared with the release threshold.
+    """
+    fn: Any = (
+        _t.derivative_rational_ops if b.dtype == np.float64 else _t.derivative_rational_ops_f32
+    )
+    return float(fn(b._h, direction))
+
+
+def derivative_rational_ops_bound(b: Bspline) -> float:
+    """The upper bound of :func:`derivative_rational_ops`, whatever the direction.
+
+    Args:
+        b (Bspline): The B-spline.
+
+    Returns:
+        float: The bound, read off the degrees and the numbers of knots.
+    """
+    fn: Any = (
+        _t.derivative_rational_ops_bound
+        if b.dtype == np.float64
+        else _t.derivative_rational_ops_bound_f32
+    )
+    return float(fn(b._h))
 
 
 def _extraction_intervals(
@@ -1402,6 +1465,8 @@ __all__ = [
     "degree_elevate_1d",
     "degree_reduce_1d",
     "derivative_keep_degree_ops",
+    "derivative_rational_ops",
+    "derivative_rational_ops_bound",
     "elevate_degree_ops",
     "elevation_kernel_counts",
     "elevation_matrix",
@@ -1429,6 +1494,8 @@ __all__ = [
     "locate_newton_refine",
     "locate_parametric_reach",
     "locate_parametric_scale",
+    "multiply_ops",
+    "multiply_ops_bound",
     "num_stacked_control_points",
     "oslo_matrix",
     "oslo_matrix_f32",

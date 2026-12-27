@@ -433,8 +433,8 @@ void restrict_1d_kernel(mdview<const T, 2> ctrl, double lower, double upper, mdv
 ///
 ///     c_k = 1 / C(p + q, k) sum_{i = max(0, k - q)}^{min(p, k)} C(p, i) C(q, k - i) a_i b_{k - i}.
 ///
-/// The convolution accumulates each term in `double` and stores the partial sum in `T`; the
-/// normalization by `C(p + q, k)` is parallel over `k`.
+/// The convolution accumulates each term in `double` and stores the partial sum in `T`. The three
+/// rows of binomial coefficients are formed once per call (`fill_binomial_row`).
 ///
 /// Args:
 ///     a (std::span<const T>): Control points of the first curve, `p + 1` values.
@@ -442,39 +442,35 @@ void restrict_1d_kernel(mdview<const T, 2> ctrl, double lower, double upper, mdv
 ///     out (std::span<T>): Product control points, `p + q + 1` values; overwritten.
 ///
 /// Note:
-///     Inputs are assumed to be correct (no validation performed), `p + q <= bincoeff_max_n`
-///     included. For general use, call `bernstein_product` instead.
+///     Inputs are assumed to be correct (no validation performed).
+///     For general use, call `bernstein_product` instead.
 template <StorageFloat T>
 void scalar_bernstein_product_1d_kernel(std::span<const T> a, std::span<const T> b,
                                         std::span<T> out) {
   const std::size_t p = a.size() - 1;
   const std::size_t q = b.size() - 1;
   const std::size_t r = p + q;
-  auto bc = [](std::size_t n, std::size_t k) {
-    return bincoeff(static_cast<long long>(n), static_cast<long long>(k));
-  };
-  std::vector<double> bq(q + 1);
-  for (std::size_t j = 0; j <= q; ++j) {
-    bq[j] = bc(q, j);
-  }
+  // One buffer for the three rows: at low degree, one allocation each slows `compose`.
+  std::vector<double> rows((p + 1) + (q + 1) + (r + 1));
+  const std::span<double> bp = std::span(rows).first(p + 1);
+  const std::span<double> bq = std::span(rows).subspan(p + 1, q + 1);
+  const std::span<double> br = std::span(rows).last(r + 1);
+  fill_binomial_row(bp);
+  fill_binomial_row(bq);
+  fill_binomial_row(br);
   for (std::size_t k = 0; k <= r; ++k) {
     out[k] = static_cast<T>(0);
   }
   for (std::size_t i = 0; i <= p; ++i) {
-    const double ai_scaled = static_cast<double>(a[i]) * bc(p, i);
+    const double ai_scaled = static_cast<double>(a[i]) * bp[i];
     for (std::size_t j = 0; j <= q; ++j) {
       out[i + j] = static_cast<T>(static_cast<double>(out[i + j]) +
                                   ai_scaled * static_cast<double>(b[j]) * bq[j]);
     }
   }
-  // One quotient and a binomial recurrence of `min(k, r - k)` steps per entry.
-  const double ops = 2.0 + static_cast<double>(r);
-  parallel::parallel_for(r + 1, parallel::WorkEstimate{ops},
-                         [&](std::size_t begin, std::size_t end) {
-                           for (std::size_t k = begin; k < end; ++k) {
-                             out[k] = static_cast<T>(static_cast<double>(out[k]) / bc(r, k));
-                           }
-                         });
+  for (std::size_t k = 0; k <= r; ++k) {
+    out[k] = static_cast<T>(static_cast<double>(out[k]) / br[k]);
+  }
 }
 
 }  // namespace pantr::bezier::detail

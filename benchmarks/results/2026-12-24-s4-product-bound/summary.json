@@ -1,0 +1,290 @@
+{
+ "protocol": {
+  "k": 10,
+  "repeats": 30,
+  "threads": [
+   1
+  ],
+  "cpus": "0-7",
+  "ranks": 1,
+  "mpiexec": null,
+  "reference": "before",
+  "argv": [
+   "benchmarks/compare.py",
+   "--out-dir",
+   "<absolute path>",
+   "--side",
+   "before=<before src>",
+   "--side",
+   "after=<after src>",
+   "--reference",
+   "before",
+   "--k",
+   "10",
+   "--threads",
+   "1",
+   "--cpus",
+   "0-7",
+   "--filter",
+   "^S4\\.bspline_multiply"
+  ]
+ },
+ "sides": {
+  "before": {
+   "commit": "c791992a5d49bdcd6b675c2e0848e04f2b2b1658",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": null,
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  },
+  "after": {
+   "commit": "a5cada833b1c487a51f97c3b3f9fd1842f862b01-dirty",
+   "extension": "pantr._pantr_v4 (v4, _pantr_v4.abi3.so)",
+   "mpi_library": null,
+   "rank_affinity": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  }
+ },
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Gold 6148 CPU @ 2.40GHz",
+  "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+  "affinity": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "governor": "schedutil"
+ },
+ "cases": {
+  "S4.bspline_multiply.tiny@t1": {
+   "what": {
+    "before": "multiply two 1-interval cubics",
+    "after": "multiply two 1-interval cubics"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 14649.021087928464,
+     "range_ns": 910.1618487394953,
+     "process_medians_ns": [
+      14626.446721311475,
+      15054.655737704918,
+      14671.595454545455,
+      14263.96,
+      15025.231578947369,
+      15008.844537815126,
+      15174.121848739494,
+      14465.807692307691,
+      14400.01550387597,
+      14390.345528455284
+     ]
+    },
+    "after": {
+     "statistic_ns": 15032.58592479675,
+     "range_ns": 8553.163403614457,
+     "process_medians_ns": [
+      14713.97177419355,
+      15099.135593220339,
+      23056.975903614457,
+      15152.264957264957,
+      14553.936507936509,
+      14503.8125,
+      15080.459349593497,
+      14794.60569105691,
+      14984.712500000001,
+      15470.221428571429
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S4.bspline_multiply.medium@t1": {
+   "what": {
+    "before": "multiply two 10-interval cubics",
+    "after": "multiply two 10-interval cubics"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 50885.89743589744,
+     "range_ns": 2047.7097953216362,
+     "process_medians_ns": [
+      50732.88461538461,
+      51684.067567567574,
+      51032.28205128205,
+      50117.02631578947,
+      51682.57142857143,
+      51419.59210526316,
+      52164.73611111111,
+      50207.794871794875,
+      50212.5641025641,
+      50739.51282051282
+     ]
+    },
+    "after": {
+     "statistic_ns": 50344.32051282051,
+     "range_ns": 1897.6669871794875,
+     "process_medians_ns": [
+      49381.6875,
+      50566.89743589744,
+      50474.320512820515,
+      50292.30769230769,
+      49237.5125,
+      49595.846153846156,
+      51135.179487179485,
+      50396.33333333333,
+      51109.71052631579,
+      50163.42307692308
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S4.bspline_multiply.large@t1": {
+   "what": {
+    "before": "multiply two 100-interval cubics",
+    "after": "multiply two 100-interval cubics"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 288260.25,
+     "range_ns": 10879.14285714284,
+     "process_medians_ns": [
+      288340.85714285716,
+      289963.4285714285,
+      287321.0,
+      286393.2142857143,
+      292866.0714285714,
+      286788.64285714284,
+      297272.35714285716,
+      288179.64285714284,
+      289022.0,
+      287148.71428571426
+     ]
+    },
+    "after": {
+     "statistic_ns": 274614.6517857143,
+     "range_ns": 3041.5714285714203,
+     "process_medians_ns": [
+      274994.4375,
+      276397.5714285714,
+      275337.4375,
+      274311.0625,
+      273356.0,
+      273606.75,
+      275898.75,
+      273658.4375,
+      274728.875,
+      274500.4285714286
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S4.bspline_multiply_surface.tiny@t1": {
+   "what": {
+    "before": "multiply two bicubic surfaces of 1 x 1 intervals",
+    "after": "multiply two bicubic surfaces of 1 x 1 intervals"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 23831.37665612767,
+     "range_ns": 1439.0095163261758,
+     "process_medians_ns": [
+      23369.939759036144,
+      23903.771604938273,
+      23914.34375,
+      23736.939024390245,
+      24703.37323943662,
+      24064.672839506173,
+      24808.94927536232,
+      23722.493902439026,
+      23758.98170731707,
+      23395.518072289156
+     ]
+    },
+    "after": {
+     "statistic_ns": 23996.25925925926,
+     "range_ns": 1560.2925880738148,
+     "process_medians_ns": [
+      23812.29375,
+      24467.326923076922,
+      24176.0125,
+      24298.898734177215,
+      23077.40361445783,
+      23828.08024691358,
+      24637.696202531646,
+      24164.438271604937,
+      23608.80487804878,
+      23801.706250000003
+     ],
+     "flagged": false
+    }
+   }
+  },
+  "S4.bspline_multiply_surface.medium@t1": {
+   "what": {
+    "before": "multiply two bicubic surfaces of 4 x 4 intervals",
+    "after": "multiply two bicubic surfaces of 4 x 4 intervals"
+   },
+   "sides": {
+    "before": {
+     "statistic_ns": 163383.63461538462,
+     "range_ns": 10632.856643356616,
+     "process_medians_ns": [
+      160073.0,
+      164467.73076923075,
+      164504.61538461538,
+      159424.46153846156,
+      163415.07692307694,
+      163352.1923076923,
+      170057.31818181818,
+      162940.57692307694,
+      164876.03846153844,
+      162646.0
+     ]
+    },
+    "after": {
+     "statistic_ns": 158114.34615384613,
+     "range_ns": 7259.653846153873,
+     "process_medians_ns": [
+      159033.11538461538,
+      157505.53846153847,
+      155720.96153846156,
+      162072.07692307694,
+      156102.88461538462,
+      159975.1923076923,
+      158929.73076923078,
+      157963.65384615384,
+      154812.42307692306,
+      158265.03846153844
+     ],
+     "flagged": false
+    }
+   }
+  }
+ }
+}
